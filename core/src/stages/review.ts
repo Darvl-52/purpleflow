@@ -183,7 +183,7 @@ export async function stageReview(k: Kernel, run: RunFile) {
   run.feedback = { source: 'review', text: reviewFeedback(k, review) };
   const loop = reviewLoop(run, review);
   if (loop) return k.stopOnLoop(run, loop);
-  k.nextImplementOrLimit(run, `Ревьюер оставил блокирующие замечания, а ${run.implAttemptsUsed} попытки реализации исчерпаны.`);
+  k.nextImplementOrLimit(run, `Ревьюер оставил блокирующие замечания, а ${run.implAttemptsUsed} попытки реализации исчерпаны.`, 'review');
 }
 
 /**

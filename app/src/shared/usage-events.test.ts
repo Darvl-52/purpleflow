@@ -4,6 +4,7 @@ import type { CoreCommand, CoreEvent, RunFile } from '@purpleflow/core';
 import { presetOf } from './presets';
 import {
   UsageQueue,
+  downgradeUsage,
   usageFromCommand,
   usageFromCoreEvent,
   usageFromRunStart,
@@ -16,21 +17,14 @@ const event = (name: string): UsageEvent => ({ name, occurredAt: '2026-11-09T13:
 
 const RID = '5f0a4c1e-8c2d-4a7b-9f3e-2a1b0c9d8e7f';
 
-test('команды превращаются в события без текста задачи и комментариев; ворота — из контекста', () => {
+test('из команд — только PR; решения на воротах пишет ядро', () => {
   const start = {
     type: 'run.start',
     input: { projectPath: '/secret', task: 'секрет', testCommand: 'npm test', mode: 'bug' },
   } as CoreCommand;
   assert.equal(usageFromCommand(start), null, 'run_started — по самому прогону, после старта');
-  assert.deepEqual(usageFromCommand({ type: 'gate.reject', runId: RID, comment: 'секрет' }, { gate: 'gate1' }), {
-    name: 'gate_decided',
-    props: { runId: RID, gate: 'gate1', decision: 'reject' },
-  });
-  // Прогон стоит не на воротах (или неизвестно где) — без gate, сервер такое тоже примет.
-  assert.deepEqual(usageFromCommand({ type: 'gate.approve', runId: RID }, { gate: 'implement' }), {
-    name: 'gate_decided',
-    props: { runId: RID, decision: 'approve' },
-  });
+  assert.equal(usageFromCommand({ type: 'gate.reject', runId: RID, comment: 'секрет' }), null);
+  assert.equal(usageFromCommand({ type: 'gate.approve', runId: RID }), null);
   assert.deepEqual(usageFromCommand({ type: 'run.pr', runId: RID, base: 'main' }), { name: 'pr_created', props: { runId: RID } });
   assert.equal(usageFromCommand({ type: 'run.stop', runId: RID }), null);
 });
@@ -84,13 +78,44 @@ test('события ядра сводятся к разрешённым пол�
       runId: RID,
       gate: 'limit',
       message: 'секрет',
-      limit: { cause: 'loop', attempts: 2, max: 3 },
+      limit: { cause: 'loop', attempts: 2, max: 3, trigger: 'review' },
+      autopilot: true,
     }),
-    { name: 'gate_waiting', props: { runId: RID, gate: 'limit', cause: 'loop', attempts: 2, limit: 3 } },
+    {
+      name: 'gate_waiting',
+      props: { runId: RID, gate: 'limit', cause: 'loop', attempts: 2, limit: 3, trigger: 'review', autopilot: true },
+    },
   );
-  assert.deepEqual(usageFromCoreEvent({ type: 'gate.waiting', runId: RID, gate: 'gate1' }), {
+  assert.deepEqual(usageFromCoreEvent({ type: 'gate.waiting', runId: RID, gate: 'gate1', autopilot: false }), {
     name: 'gate_waiting',
-    props: { runId: RID, gate: 'gate1' },
+    props: { runId: RID, gate: 'gate1', autopilot: false },
+  });
+  assert.deepEqual(
+    usageFromCoreEvent({
+      type: 'gate.decided',
+      runId: RID,
+      gate: 'limit',
+      decision: 'approve',
+      by: 'autopilot',
+      limit: { cause: 'attempts', attempts: 3, max: 3, trigger: 'checks' },
+    }),
+    {
+      name: 'gate_decided',
+      props: {
+        runId: RID,
+        gate: 'limit',
+        decision: 'approve',
+        by: 'autopilot',
+        cause: 'attempts',
+        attempts: 3,
+        limit: 3,
+        trigger: 'checks',
+      },
+    },
+  );
+  assert.deepEqual(usageFromCoreEvent({ type: 'gate.left', runId: RID, gate: 'limit', via: 'control_replan' }), {
+    name: 'gate_left',
+    props: { runId: RID, gate: 'limit', via: 'control_replan' },
   });
   assert.deepEqual(usageFromCoreEvent({ type: 'run.finished', runId: RID, status: 'stopped', message: 'секрет', reason: 'stage_failed' }), {
     name: 'run_finished',
@@ -126,6 +151,60 @@ test('сбой сети оставляет события, отказ серве
   result = 'rejected';
   await q.flush();
   assert.equal(q.size, 0);
+});
+
+test('отказ сервера: пачка уходит урезанной до старого белого списка, неизвестное старому серверу — не уходит', () => {
+  const at = '2026-11-30T10:00:00.000Z';
+  const waiting = {
+    name: 'gate_waiting',
+    occurredAt: at,
+    props: { runId: RID, gate: 'limit', cause: 'attempts', trigger: 'checks', autopilot: true },
+  };
+  assert.deepEqual(downgradeUsage(waiting), { ...waiting, props: { runId: RID, gate: 'limit', cause: 'attempts' } });
+  const agy = { name: 'run_started', occurredAt: at, props: { runId: RID, mode: 'review', agent: 'agy', proxy: true } };
+  assert.deepEqual(downgradeUsage(agy)?.props, { runId: RID, proxy: true });
+  const plain = { name: 'tests_finished', occurredAt: at, props: { runId: RID, passed: true } };
+  assert.equal(downgradeUsage(plain), plain);
+  assert.equal(downgradeUsage({ name: 'gate_left', occurredAt: at, props: { via: 'stop' } }), null);
+});
+
+test('одно плохое событие не топит пачку: сначала урезанная пачка, затем деление пополам', async () => {
+  // Сервер знает только события ok и отклоняет пачку, если в ней есть хоть одно другое.
+  const accepted: string[] = [];
+  const server = async (batch: UsageEvent[]): Promise<UsageSendResult> => {
+    if (batch.some((e) => e.name !== 'ok')) return 'rejected';
+    accepted.push(...batch.map((e) => String(e.props?.n)));
+    return 'sent';
+  };
+  // Урезать нечего — сразу делим.
+  const q = new UsageQueue(server, (e) => e);
+  for (let n = 0; n < 6; n += 1) q.push({ name: n === 3 ? 'bad' : 'ok', occurredAt: 'x', props: { n } });
+  await q.flush();
+  assert.deepEqual(accepted.sort(), ['0', '1', '2', '4', '5']);
+  assert.equal(q.size, 0);
+
+  // Урезанная пачка (без неизвестного события) принята одним запросом.
+  accepted.length = 0;
+  let calls = 0;
+  const q2 = new UsageQueue(
+    async (b) => (calls++, server(b)),
+    (e) => (e.name === 'bad' ? null : e),
+  );
+  for (let n = 0; n < 6; n += 1) q2.push({ name: n === 3 ? 'bad' : 'ok', occurredAt: 'x', props: { n } });
+  await q2.flush();
+  assert.equal(calls, 2);
+  assert.deepEqual(accepted.sort(), ['0', '1', '2', '4', '5']);
+
+  // Сбой сети посреди деления — неотправленное остаётся в очереди.
+  // Запросы: вся пачка (отказ) → [bad, 1] (отказ) → [bad] (отказ, выброшено) → [1] — сеть упала.
+  let left = 3;
+  const q3 = new UsageQueue(
+    async (b) => (left-- > 0 ? server(b) : 'failed'),
+    (e) => e,
+  );
+  for (let n = 0; n < 4; n += 1) q3.push({ name: n === 0 ? 'bad' : 'ok', occurredAt: 'x', props: { n } });
+  await q3.flush();
+  assert.equal(q3.size, 3);
 });
 
 test('одновременные отправки не дублируют события, переполнение вытесняет старые', async () => {

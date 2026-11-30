@@ -2,9 +2,24 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { ReviewItem, RunFile } from '@purpleflow/core';
 import { toolNeeded } from '../../lib/tools';
-import { currentStage, originSummary, stripAnsi, unstableText, withPicked } from './util';
+import { currentStage, isBalanceError, limitReason, originSummary, stripAnsi, unstableText, withPicked } from './util';
 
 const item = (p: Partial<ReviewItem>) => ({ file: null, line: null, message: 'м', ...p }) as ReviewItem;
+
+test('limitReason: что исчерпало попытки; без причины — null', () => {
+  assert.equal(limitReason('checks', 3), 'Проверки остались красными после 3 попыток реализации.');
+  assert.equal(limitReason('review', 21), 'Ревьюер оставил блокирующие замечания после 21 попытки реализации.');
+  assert.equal(limitReason('visual', 2), 'Визуальная проверка снова нашла проблемы после 2 попыток реализации.');
+  assert.match(limitReason('refactor_tests', 3) ?? '', /меняет тесты/);
+  assert.equal(limitReason(undefined, 3), null);
+});
+
+test('isBalanceError: нехватка токенов и пробный баланс — да, прочие сбои — нет', () => {
+  assert.ok(isBalanceError('claude: закончились токены или кредиты на балансе PurpleSchool.'));
+  assert.ok(isBalanceError('codex: Модель «gpt-6-sol» недоступна на пробном балансе. Оформите подписку'));
+  assert.ok(!isBalanceError('claude: нет соединения с прокси PurpleSchool. Проверьте сеть.'));
+  assert.ok(!isBalanceError(undefined));
+});
 
 test('currentStage: завершённый — на приёмке, лимит — в строке упавшей стадии', () => {
   assert.equal(currentStage({ status: 'finished', next: 'finish', attempts: [] } as unknown as RunFile), 'gate2');

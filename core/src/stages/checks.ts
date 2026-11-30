@@ -501,7 +501,7 @@ export async function stageTests(k: Kernel, run: RunFile) {
         source: 'tests',
         text: `Это рефакторинг: поведение и тесты менять нельзя. Верни эти файлы тестов к исходному виду (git checkout ${run.baseCommit.slice(0, 8)} -- <файл>) и добейся зелёных проверок без их правки:\n${touched.map((f) => `- ${f}`).join('\n')}`,
       };
-      k.nextImplementOrLimit(run, 'Рефакторинг снова и снова меняет тесты.');
+      k.nextImplementOrLimit(run, 'Рефакторинг снова и снова меняет тесты.', 'refactor_tests');
       return;
     }
   }
@@ -630,7 +630,7 @@ export async function stageTests(k: Kernel, run: RunFile) {
     // Проверки зелёные, а ревью вернуло те же замечания — круг; красные проверки — обычная попытка, это не спор с ревьюером.
     const loop = result.passed ? reviewLoop(run, review) : null;
     if (loop) return k.stopOnLoop(run, loop);
-    k.nextImplementOrLimit(run, `${why}, а ${run.implAttemptsUsed} попытки реализации исчерпаны.`);
+    k.nextImplementOrLimit(run, `${why}, а ${run.implAttemptsUsed} попытки реализации исчерпаны.`, result.passed ? 'review' : 'checks');
     return;
   }
 
@@ -656,7 +656,7 @@ export async function stageTests(k: Kernel, run: RunFile) {
     run.implAttemptsLimit = Math.max(run.implAttemptsLimit, run.implAttemptsUsed + 3);
     run.feedback.text = `В ветку влита свежая ${run.pr?.base ?? 'базовая ветка'}, и проверки покраснели. Почини так, чтобы работали и изменения задачи, и новый код базовой ветки.\n\n${run.feedback.text}`;
   }
-  k.nextImplementOrLimit(run, `Проверки красные после ${run.implAttemptsUsed} попыток реализации.`);
+  k.nextImplementOrLimit(run, `Проверки красные после ${run.implAttemptsUsed} попыток реализации.`, 'checks');
 }
 
 /** Рефакторинг начинается с зелёных проверок: иначе нечем доказать, что поведение не изменилось. */

@@ -417,12 +417,10 @@ const getRun = (id: string) => callHost('getRun', [id]).catch(() => null) as Pro
 
 handle('core:call', async (_e, method: CoreMethod, args: unknown[]) => {
   const cmd = method === 'dispatch' ? (args[0] as CoreCommand) : null;
-  // На каких воротах стоял прогон — узнаём до решения: после него прогон уже ушёл дальше.
-  const gate = cmd && cmd.type.startsWith('gate.') && 'runId' in cmd && usageRecording() ? (await getRun(cmd.runId))?.next : undefined;
   const result = await callHost(method, args);
-  // После успеха: отклонённая команда в статистику не попадает.
+  // После успеха: отклонённая команда в статистику не попадает. Решения на воротах пишет ядро (gate.decided).
   if (cmd) {
-    recordUsageCommand(cmd, { gate });
+    recordUsageCommand(cmd);
     // Агент, модель и пресет — по самому прогону: ядро могло пересадить роль с выключенного CLI.
     if (cmd.type === 'run.start' && usageRecording())
       void getRun((result as { runId: string }).runId).then((run) => run && recordRunStart(run, Boolean(coreSettings().proxy.baseUrl)));

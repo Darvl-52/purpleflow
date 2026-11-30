@@ -1,8 +1,22 @@
-import type { CheckResult, ReviewItem, RunFile, StageId } from '@purpleflow/core';
+import type { CheckResult, LimitTrigger, ReviewItem, RunFile, StageId } from '@purpleflow/core';
 import { limitRow } from '../../lib/stages';
 
 /** Заголовок попытки в файле лога (orchestrator STAGE_TITLES). */
 export const LOG_TITLE: Partial<Record<StageId, string>> = { implement: 'Реализация', finish: 'Завершение', clarify: 'Уточнение' };
+
+/** Почему исчерпаны попытки — одной фразой для ворот limit; причина неизвестна (старый прогон) — null. */
+export function limitReason(trigger: LimitTrigger | undefined, attempts: number): string | null {
+  const n = `${attempts} ${attempts % 10 === 1 && attempts % 100 !== 11 ? 'попытки' : 'попыток'}`;
+  if (trigger === 'checks') return `Проверки остались красными после ${n} реализации.`;
+  if (trigger === 'review') return `Ревьюер оставил блокирующие замечания после ${n} реализации.`;
+  if (trigger === 'visual') return `Визуальная проверка снова нашла проблемы после ${n} реализации.`;
+  if (trigger === 'refactor_tests') return 'Рефакторинг снова и снова меняет тесты, а их трогать нельзя.';
+  return null;
+}
+
+/** Стадия упала из-за баланса PurpleSchool: кончились токены или модель недоступна на пробном балансе. */
+export const isBalanceError = (message: string | undefined) =>
+  Boolean(message && /закончились токены или кредиты на балансе PurpleSchool|недоступна на пробном балансе/.test(message));
 
 /** Строка ганта, в которой сейчас прогон (или итоговая — для завершённого). */
 export function currentStage(run: RunFile): StageId {

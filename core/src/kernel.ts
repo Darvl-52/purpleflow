@@ -15,7 +15,18 @@ import { type BasePrep, type CoreOptions, type Listener, StopSignal, type Tools 
 import { STAGE_TITLES, isGate } from './stage-info.js';
 import { RunStore } from './store.js';
 import { setTraceFile } from './trace.js';
-import type { CoreEvent, FinishReason, PreviewState, ReviewItem, RunFile, StageAttempt, StageId } from './types.js';
+import type {
+  CoreEvent,
+  FinishReason,
+  GateId,
+  GateLeftVia,
+  LimitTrigger,
+  PreviewState,
+  ReviewItem,
+  RunFile,
+  StageAttempt,
+  StageId,
+} from './types.js';
 import { AGENT_KINDS, enabledAgents, type AgentKind } from './types.js';
 
 /** Операции движка, которые нужны стадиям и сервисам; связываются в Orchestrator, чтобы модули не зависели от движка. */
@@ -82,6 +93,12 @@ export class Kernel {
   on(fn: Listener): () => void {
     this.listeners.add(fn);
     return () => this.listeners.delete(fn);
+  }
+
+  /** Прогон уходит с ворот без решения на них — для статистики: иначе ворота выглядели бы оставленными без ответа. */
+  leaveGate(run: Pick<RunFile, 'id' | 'status' | 'next'>, via: GateLeftVia) {
+    if (run.status !== 'waiting' || !isGate(run.next)) return;
+    this.emit({ type: 'gate.left', runId: run.id, gate: run.next as GateId, via });
   }
 
   emit(e: CoreEvent) {
@@ -208,6 +225,7 @@ export class Kernel {
    */
   stopOnLoop(run: RunFile, items: ReviewItem[]) {
     run.stuck = { items };
+    run.limitTrigger = 'review';
     run.next = 'limit';
     run.message = `Исполнитель и ревьюер ходят по кругу: ${items.length === 1 ? 'замечание не исправлено' : `${items.length} замечания не исправлены`} и после попытки. Уточните замечание (увидят исполнитель и ревьюер), примите результат как есть или остановите прогон.`;
     this.log(
@@ -218,12 +236,13 @@ export class Kernel {
     this.save(run);
   }
 
-  nextImplementOrLimit(run: RunFile, limitMessage: string) {
+  nextImplementOrLimit(run: RunFile, limitMessage: string, trigger: LimitTrigger) {
     if (run.implAttemptsUsed < run.implAttemptsLimit) {
       run.next = 'implement';
       this.save(run);
       return;
     }
+    run.limitTrigger = trigger;
     run.next = 'limit';
     run.message = `${limitMessage} Дать ещё одну попытку или остановить прогон?`;
     this.save(run);

@@ -61,6 +61,7 @@ export async function answer(k: Kernel, id: string, answers: { q: string; a: str
       endedAt: new Date().toISOString(),
       summary: clean.length ? `Ответов: ${clean.length}` : 'Без ответов',
     });
+  k.emit({ type: 'gate.decided', runId: id, gate: 'gate0', decision: 'answer', by: 'human' });
   if (clean.length) k.log(r, c.mint('✓ ответы человека:\n') + clean.map((x) => `  • ${x.q} — ${x.a}`).join('\n') + '\n');
   r.message = undefined;
   r.next = 'plan';

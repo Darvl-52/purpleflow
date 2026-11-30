@@ -440,6 +440,7 @@ export async function stop(k: Kernel, id: string, { background = true }: { backg
     if (r.status === 'running' || r.status === 'waiting') {
       for (const a of r.attempts)
         if (a.stage === 'baseline' && a.status === 'running') Object.assign(a, { status: 'stopped', endedAt: new Date().toISOString() });
+      k.leaveGate(r, 'stop');
       r.status = 'stopped';
       r.message = 'Остановлено пользователем';
       k.save(r);
@@ -501,6 +502,8 @@ export async function skipChecks(k: Kernel, id: string) {
   k.log(r, c.amber('↷ проверки пропущены человеком — дальше ревью') + '\n');
   r.feedback = undefined;
   r.message = undefined;
+  k.leaveGate(before, 'skip_checks');
+  r.limitTrigger = undefined;
   // Большая задача: пропуск проверок этапа не должен терять остальные этапы.
   if (!startNextPhase(k, r)) {
     r.next = afterChecks(r, await needsReview(k, r));
@@ -613,6 +616,7 @@ export async function deleteRun(k: Kernel, id: string, deleteBranch: boolean) {
     if (r.root && isInside(k.store.worktreesDir(), r.root.dir)) await removeRepoWorktrees(git, r, deleteBranch);
   }
   for (const dir of [attachmentsDir(k, id), path.join(k.opts.dataDir, 'visual', id)]) fs.rmSync(dir, { recursive: true, force: true });
+  if (r) k.leaveGate(r, 'delete');
   k.store.forget(id);
   k.emit({ type: 'run.deleted', runId: id });
   void pump(k);

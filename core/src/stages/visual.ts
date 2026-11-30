@@ -228,7 +228,7 @@ export async function stageVisual(k: Kernel, run: RunFile) {
         result.blocking.map((i) => `- ${formatItem(i)}`).join('\n') +
         (shots.length ? '\n\nСкриншоты:\n' + shots.map((x) => `- ${x.file} — ${x.caption}`).join('\n') : ''),
     };
-    k.nextImplementOrLimit(run, 'Визуальная проверка снова нашла проблемы, а попытки реализации исчерпаны.');
+    k.nextImplementOrLimit(run, 'Визуальная проверка снова нашла проблемы, а попытки реализации исчерпаны.', 'visual');
   } finally {
     live?.stop();
     k.emit({ type: 'visual.frame', runId: run.id, frame: null });

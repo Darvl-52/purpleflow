@@ -45,6 +45,9 @@ export interface VisualResult {
 
 export type GateId = 'gate0' | 'gate1' | 'gate2' | 'limit';
 
+/** Что исчерпало попытки реализации: красные проверки, замечания ревью, визуальная проверка или рефакторинг, меняющий тесты. */
+export type LimitTrigger = 'checks' | 'review' | 'visual' | 'refactor_tests';
+
 /** queued — ждёт свободного места: одновременно агенты ведут не больше maxParallel прогонов. */
 export type RunStatus = 'queued' | 'running' | 'waiting' | 'stopped' | 'cancelled' | 'finished';
 
@@ -285,6 +288,8 @@ export interface RunFile {
    * Прогон остановлен на решении человека раньше лимита попыток; снимается решением.
    */
   stuck?: { items: ReviewItem[] };
+  /** Что исчерпало попытки реализации — для ворот limit; снимается решением на них. */
+  limitTrigger?: LimitTrigger;
   /** Уточнения человека к замечаниям ревью: их видит и ревьюер на следующих кругах, чтобы не настаивать на том же. */
   reviewGuidance?: string[];
   runCommand?: string;

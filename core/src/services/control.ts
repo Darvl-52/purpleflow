@@ -73,6 +73,8 @@ export async function control(k: Kernel, id: string, action: ControlAction) {
   } else {
     await replan(k, r, text, action.keepCode !== false);
   }
+  k.leaveGate(before, action.kind === 'replan' ? 'control_replan' : 'control_restart');
+  r.limitTrigger = undefined;
   r.status = 'running';
   k.save(r);
   void k.engine.drive(r);

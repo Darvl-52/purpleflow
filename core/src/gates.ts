@@ -9,9 +9,10 @@ import { getChangeDocs } from './services/runs.js';
 import { STAGE_TITLES, isGate } from './stage-info.js';
 import { mapFilesToPlan, summarizeChanges } from './stages/review.js';
 import { traced } from './trace.js';
-import type { Feedback, GateId, LineComment, RunFile } from './types.js';
+import type { Feedback, GateDecisionKind, GateId, GateLimitInfo, LineComment, RunFile } from './types.js';
 
-type GateDecision = 'approve' | 'reject' | 'cancel' | 'accept' | 'fix';
+type GateDecision = Exclude<GateDecisionKind, 'answer'>;
+type DecidedBy = 'human' | 'autopilot';
 
 /**
  * Решение автопилота с паузой, чтобы человек успел увидеть гейт. За паузу человек мог нажать «Стоп», принять сам или удалить прогон:
@@ -21,13 +22,20 @@ async function autoDecide(k: Kernel, id: string, gate: GateId, failure: string, 
   await new Promise((res) => setTimeout(res, 800));
   const r = k.store.load(id);
   if (!r || r.status !== 'waiting' || r.next !== gate || k.decidingGates.has(id)) return;
-  await decide(k, id, 'approve', comment).catch((e) => {
+  await decide(k, id, 'approve', comment, undefined, 'autopilot').catch((e) => {
     const now = k.store.load(id);
     if (now) k.warn(now, `${failure}: ${(e as Error).message}`);
   });
 }
 
-export async function decide(k: Kernel, id: string, decision: GateDecision, comment?: string, lineComments?: LineComment[]) {
+export async function decide(
+  k: Kernel,
+  id: string,
+  decision: GateDecision,
+  comment?: string,
+  lineComments?: LineComment[],
+  by: DecidedBy = 'human',
+) {
   if (k.decidingGates.has(id)) throw new Error('Решение на этом гейте уже обрабатывается');
   const before = k.mustLoad(id);
   if (!isGate(before.next) || (before.status !== 'waiting' && before.status !== 'stopped'))
@@ -44,7 +52,7 @@ export async function decide(k: Kernel, id: string, decision: GateDecision, comm
   if (decision === 'accept' && gate !== 'limit') throw new Error('Принять как есть можно только после исчерпания попыток');
   k.decidingGates.add(id);
   try {
-    await applyDecision(k, before, gate, decision, comment, lineComments);
+    await applyDecision(k, before, gate, decision, by, comment, lineComments);
   } finally {
     k.decidingGates.delete(id);
   }
@@ -55,6 +63,7 @@ async function applyDecision(
   before: RunFile,
   gate: GateId,
   decision: GateDecision,
+  by: DecidedBy,
   comment?: string,
   lineComments?: LineComment[],
 ) {
@@ -88,9 +97,13 @@ async function applyDecision(
     gateAttempt.endedAt = new Date().toISOString();
     gateAttempt.summary = decision === 'approve' ? 'Принято' : decision === 'reject' ? 'Возвращено' : 'Отменено';
   }
+  // Решение — в статистику сейчас, до продолжения: следующие ворота могут открыться синхронно в drive,
+  // и тогда их ожидание оказалось бы раньше этого решения.
+  k.emit({ type: 'gate.decided', runId: id, gate, decision, by, ...(gate === 'limit' ? { limit: limitInfo(r) } : {}) });
   r.message = undefined;
   const loop = gate === 'limit' ? r.stuck : undefined;
   r.stuck = undefined;
+  r.limitTrigger = undefined;
   const human = (text: string): Feedback => ({ source: 'human', text, lineComments: lineComments?.length ? lineComments : undefined });
 
   if (decision === 'fix') {
@@ -223,6 +236,16 @@ export function gateMessage(k: Kernel, run: RunFile): string | undefined {
   return undefined;
 }
 
+/** Почему прогон на воротах limit: круг или исчерпанные попытки, сколько их и что их исчерпало. */
+export function limitInfo(run: RunFile): GateLimitInfo {
+  return {
+    cause: run.stuck ? 'loop' : 'attempts',
+    attempts: run.implAttemptsUsed,
+    max: run.implAttemptsLimit,
+    ...(run.limitTrigger ? { trigger: run.limitTrigger } : {}),
+  };
+}
+
 export function waitGate(k: Kernel, run: RunFile, gate: GateId, message?: string) {
   const open = run.attempts.find((a) => a.stage === gate && a.status === 'running');
   if (!open) k.begin(run, gate);
@@ -238,11 +261,14 @@ export function waitGate(k: Kernel, run: RunFile, gate: GateId, message?: string
   run.message = message;
   k.save(run);
   k.log(run, c.amber(`◆ ${STAGE_TITLES[gate]}: ждём решения человека`) + '\n');
-  const limit =
-    gate === 'limit'
-      ? { cause: run.stuck ? ('loop' as const) : ('attempts' as const), attempts: run.implAttemptsUsed, max: run.implAttemptsLimit }
-      : undefined;
-  k.emit({ type: 'gate.waiting', runId: run.id, gate, message, ...(limit ? { limit } : {}) });
+  k.emit({
+    type: 'gate.waiting',
+    runId: run.id,
+    gate,
+    message,
+    ...(gate === 'limit' ? { limit: limitInfo(run) } : {}),
+    autopilot: Boolean(run.autopilot),
+  });
   if (gate === 'gate2' && run.mode !== 'review') {
     void summarizeChanges(k, run.id).catch(traced('summarizeChanges'));
     void mapFilesToPlan(k, run.id).catch(traced('mapFilesToPlan'));

@@ -819,13 +819,51 @@ test('попытки исчерпаны: ещё попытка с прошлой
   // Ворота limit сообщают причину и попытки — для статистики: кончились попытки или исполнитель с ревьюером ходят по кругу.
   const loop = save({ status: 'running', next: 'implement', implAttemptsUsed: 2, implAttemptsLimit: 3, stuck: { items: [] } });
   waitGate(k, loop, 'limit');
-  const out = save({ status: 'running', next: 'implement', implAttemptsUsed: 3, implAttemptsLimit: 3 });
+  const out = save({ status: 'running', next: 'implement', implAttemptsUsed: 3, implAttemptsLimit: 3, limitTrigger: 'checks' });
   waitGate(k, out, 'limit');
   const limits = events.flatMap((e) => (e.type === 'gate.waiting' && e.gate === 'limit' ? [e.limit] : []));
   assert.deepEqual(limits, [
     { cause: 'loop', attempts: 2, max: 3 },
-    { cause: 'attempts', attempts: 3, max: 3 },
+    { cause: 'attempts', attempts: 3, max: 3, trigger: 'checks' },
   ]);
+});
+
+test('решение на воротах — событие ядра раньше продолжения прогона; автопилот помечен', unix, async (t) => {
+  const { k, save } = gates(t);
+  const order: string[] = [];
+  k.on((e) => {
+    if (e.type === 'gate.decided') order.push(`decided:${e.gate}:${e.decision}:${e.by}`);
+  });
+  // Продолжение прогона может сразу открыть следующие ворота: решение должно попасть в статистику до них.
+  k.engine = { ...k.engine, drive: async () => void order.push('drive') };
+  const run = save({ status: 'waiting', next: 'limit', implAttemptsUsed: 3, implAttemptsLimit: 3, limitTrigger: 'review' });
+  const events: CoreEvent[] = [];
+  k.on((e) => events.push(e));
+  await decide(k, run.id, 'accept');
+  assert.deepEqual(order, ['decided:limit:accept:human', 'drive']);
+  const decided = events.find((e) => e.type === 'gate.decided');
+  assert.deepEqual(decided && 'limit' in decided ? decided.limit : null, { cause: 'attempts', attempts: 3, max: 3, trigger: 'review' });
+  assert.equal(k.mustLoad(run.id).limitTrigger, undefined, 'причина снимается решением');
+
+  const auto = save({ status: 'waiting', next: 'gate1' });
+  await decide(k, auto.id, 'approve', 'Автопилот', undefined, 'autopilot');
+  assert.equal(order.at(-2), 'decided:gate1:approve:autopilot');
+});
+
+test('уход с ворот без решения: «Стоп» на воротах пишет gate.left, прогон не на воротах — нет', unix, async (t) => {
+  const { core, k, save } = gates(t);
+  const left: string[] = [];
+  k.on((e) => {
+    if (e.type === 'gate.left') left.push(`${e.gate}:${e.via}`);
+  });
+  const waiting = save({ status: 'waiting', next: 'limit' });
+  await core.dispatch({ type: 'run.stop', runId: waiting.id });
+  assert.equal(k.mustLoad(waiting.id).status, 'stopped');
+  // Уже остановленный на воротах прогон с ворот не уходит второй раз.
+  await core.dispatch({ type: 'run.stop', runId: waiting.id });
+  const queued = save({ status: 'queued', next: 'plan' });
+  await core.dispatch({ type: 'run.stop', runId: queued.id });
+  assert.deepEqual(left, ['limit:stop']);
 });
 
 test('отмена на плане: прогон отменён, фоновые проверки прекращены', unix, async (t) => {

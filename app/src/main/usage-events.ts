@@ -6,7 +6,6 @@ import {
   usageFromCoreEvent,
   usageFromRunStart,
   usageFromSetup,
-  type CommandContext,
   type UsageEvent,
   type UsageSendResult,
 } from '../shared/usage-events';
@@ -47,7 +46,7 @@ function record(draft: Omit<UsageEvent, 'occurredAt'> | null) {
 }
 
 export const recordUsage = (name: string) => record({ name });
-export const recordUsageCommand = (cmd: CoreCommand, ctx?: CommandContext) => record(usageFromCommand(cmd, ctx));
+export const recordUsageCommand = (cmd: CoreCommand) => record(usageFromCommand(cmd));
 export const recordUsageEvent = (e: CoreEvent) => record(usageFromCoreEvent(e));
 export const recordRunStart = (run: RunFile, proxy: boolean) => record(usageFromRunStart(run, proxy));
 export const recordSetup = (step: unknown, reason?: unknown) => record(usageFromSetup(step, reason));

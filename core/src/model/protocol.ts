@@ -4,6 +4,7 @@ import type { ChatFile } from './chat.js';
 import type {
   ControlAction,
   GateId,
+  LimitTrigger,
   LineComment,
   ManagerMessage,
   PreviewState,
@@ -32,6 +33,20 @@ export type FinishReason =
   | 'limit_stop'
   | 'cancelled';
 
+/** Решение человека (или автопилота) на воротах. answer — ответы на вопросы уточнения. */
+export type GateDecisionKind = 'approve' | 'reject' | 'cancel' | 'accept' | 'fix' | 'answer';
+
+/** Как прогон ушёл с ворот, не получив на них решения. */
+export type GateLeftVia = 'control_restart' | 'control_replan' | 'skip_checks' | 'stop' | 'delete';
+
+/** Почему прогон встал на воротах limit: что исчерпало попытки и сколько их было. */
+export interface GateLimitInfo {
+  cause: 'attempts' | 'loop';
+  attempts: number;
+  max: number;
+  trigger?: LimitTrigger;
+}
+
 export type CoreEvent =
   | { type: 'stage.started'; runId: string; stage: StageId; attempt: number }
   | { type: 'agent.output'; runId: string; stage: StageId; text: string }
@@ -43,8 +58,14 @@ export type CoreEvent =
       gate: GateId;
       message?: string;
       /** Ворота limit: кончились попытки реализации или исполнитель и ревьюер ходят по кругу. */
-      limit?: { cause: 'attempts' | 'loop'; attempts: number; max: number };
+      limit?: GateLimitInfo;
+      /** Прогон идёт на автопилоте: на воротах может решить он сам. */
+      autopilot?: boolean;
     }
+  /** Решение на воротах — от человека или автопилота; пишется до продолжения прогона, раньше следующих ворот. */
+  | { type: 'gate.decided'; runId: string; gate: GateId; decision: GateDecisionKind; by: 'human' | 'autopilot'; limit?: GateLimitInfo }
+  /** Прогон ушёл с ворот без решения на них: «Переделать попытку», «Вернуться к плану», «Пропустить проверки», «Стоп», удаление. */
+  | { type: 'gate.left'; runId: string; gate: GateId; via: GateLeftVia }
   | { type: 'stage.failed'; runId: string; stage: StageId; error: string }
   | { type: 'run.finished'; runId: string; status: RunStatus; message?: string; reason?: FinishReason }
   /** Кадр браузера агента визуальной проверки (JPEG base64); null — трансляция закончилась. */

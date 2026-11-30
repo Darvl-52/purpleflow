@@ -33,7 +33,7 @@ import { StageDrawer } from './run/StageDrawer';
 import { useRunGate } from './run/useRunGate';
 import { useStageDrawer } from './run/useStageDrawer';
 import { MergeCheckNote, useMergeCheck } from './run/MergeCheckNote';
-import { currentStage, reviewFixText, unstableText, withPicked } from './run/util';
+import { currentStage, limitReason, reviewFixText, unstableText, withPicked } from './run/util';
 
 type View = 'timeline' | 'log' | 'browser' | 'code' | 'notes' | 'files' | 'git' | 'pr';
 
@@ -201,6 +201,7 @@ export function RunScreen({ runId }: { runId: string }) {
           onAccept={gate === 'limit' ? () => act('accept', () => dispatch({ type: 'gate.accept', runId })) : undefined}
           acceptTo={gate === 'limit' ? acceptTarget(run) : undefined}
           stuck={gate === 'limit' ? run.stuck?.items : undefined}
+          limitReason={gate === 'limit' ? limitReason(run.limitTrigger, run.implAttemptsUsed) : undefined}
           codeReview={
             codeReview
               ? {

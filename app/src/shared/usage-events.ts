@@ -1,4 +1,4 @@
-import type { CoreCommand, CoreEvent, RunFile } from '@purpleflow/core';
+import type { CoreCommand, CoreEvent, GateLimitInfo, RunFile } from '@purpleflow/core';
 import { presetOf } from './presets';
 
 /**
@@ -13,17 +13,6 @@ export interface UsageEvent {
 }
 
 type UsageDraft = Omit<UsageEvent, 'occurredAt'>;
-
-const GATE_DECISIONS: Partial<Record<CoreCommand['type'], string>> = {
-  'gate.approve': 'approve',
-  'gate.reject': 'reject',
-  'gate.answer': 'answer',
-  'gate.fix': 'fix',
-  'gate.accept': 'accept',
-  'gate.cancel': 'cancel',
-};
-
-const GATES: readonly string[] = ['gate0', 'gate1', 'gate2', 'limit'];
 
 /** Как на сервере: имя модели без пробелов и путей; иное не отправляем — сервер отклонил бы всю пачку. */
 const MODEL_NAME = /^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,79}$/;
@@ -52,21 +41,19 @@ export function usageFromSetup(step: unknown, reason?: unknown): UsageDraft | nu
   return { name: 'setup_failed', props: { step: step as string, reason: r } };
 }
 
-/** Что ещё известно о команде: на каких воротах стоял прогон, когда человек принял решение. */
-export interface CommandContext {
-  gate?: string;
+/**
+ * Команда, которую ядро успешно выполнило. run_started — отдельно, по самому прогону (usageFromRunStart);
+ * решения на воротах — событием ядра gate.decided: оно приходит раньше следующих ворот и покрывает автопилот.
+ */
+export function usageFromCommand(cmd: CoreCommand): UsageDraft | null {
+  if (cmd.type === 'run.pr') return { name: 'pr_created', props: { runId: cmd.runId } };
+  return null;
 }
 
-/** Команда, которую ядро успешно выполнило. run_started — отдельно, по самому прогону (usageFromRunStart). */
-export function usageFromCommand(cmd: CoreCommand, ctx: CommandContext = {}): UsageDraft | null {
-  const runId = 'runId' in cmd ? cmd.runId : undefined;
-  if (cmd.type === 'run.pr') return { name: 'pr_created', props: runId ? { runId } : {} };
-  const decision = GATE_DECISIONS[cmd.type];
-  if (!decision) return null;
-  return {
-    name: 'gate_decided',
-    props: { ...(runId ? { runId } : {}), ...(ctx.gate && GATES.includes(ctx.gate) ? { gate: ctx.gate } : {}), decision },
-  };
+/** Ворота limit: причина, попытки и что их исчерпало. */
+function limitProps(limit: GateLimitInfo | undefined) {
+  if (!limit) return {};
+  return { cause: limit.cause, attempts: limit.attempts, limit: limit.max, ...(limit.trigger ? { trigger: limit.trigger } : {}) };
 }
 
 /** Старт прогона: режим, пресет, агент и модель исполнителя, уровень рассуждений, идёт ли через AI-прокси PurpleSchool. */
@@ -96,9 +83,17 @@ export function usageFromCoreEvent(e: CoreEvent): UsageDraft | null {
         props: {
           runId: e.runId,
           gate: e.gate,
-          ...(e.limit ? { cause: e.limit.cause, attempts: e.limit.attempts, limit: e.limit.max } : {}),
+          ...limitProps(e.limit),
+          ...(e.autopilot !== undefined ? { autopilot: e.autopilot } : {}),
         },
       };
+    case 'gate.decided':
+      return {
+        name: 'gate_decided',
+        props: { runId: e.runId, gate: e.gate, decision: e.decision, by: e.by, ...limitProps(e.limit) },
+      };
+    case 'gate.left':
+      return { name: 'gate_left', props: { runId: e.runId, gate: e.gate, via: e.via } };
     case 'tests.result':
       return {
         name: 'tests_finished',
@@ -120,6 +115,48 @@ export function usageFromCoreEvent(e: CoreEvent): UsageDraft | null {
 /** sent — принято; rejected — сервер отказал, повтор не поможет; failed — стоит повторить позже. */
 export type UsageSendResult = 'sent' | 'rejected' | 'failed';
 
+/**
+ * Белый список, который сервер уже принимает (automation до review/agy, gate_left, by, trigger и autopilot).
+ * Новое поле сначала выкатывается на сервере; пока не выкатилось, пачку с ним сервер отклоняет целиком —
+ * тогда событие уходит урезанным до этого списка, а не теряется вместе с соседями по пачке.
+ */
+const SERVER_RULES: Record<string, Record<string, true | readonly string[]>> = {
+  app_opened: {},
+  app_first_launch: {},
+  setup_completed: {},
+  setup_step: { step: true },
+  setup_failed: { step: true, reason: true },
+  run_started: {
+    runId: true,
+    mode: ['quick', 'bug', 'task', 'epic', 'refactor'],
+    preset: true,
+    agent: ['claude', 'codex', 'opencode'],
+    model: true,
+    effort: true,
+    proxy: true,
+  },
+  gate_waiting: { runId: true, gate: true, cause: true, attempts: true, limit: true },
+  gate_decided: { runId: true, gate: true, decision: true },
+  tests_finished: { runId: true, passed: true, durationMs: true },
+  review_finished: { runId: true, hasBlocking: true },
+  stage_failed: { runId: true, stage: true },
+  run_finished: { runId: true, status: true, reason: true },
+  pr_created: { runId: true },
+};
+
+/** Событие в том виде, который примет и старый сервер: то же самое, если урезать нечего; null — такого события он не знает. */
+export function downgradeUsage(e: UsageEvent): UsageEvent | null {
+  const rules = Object.hasOwn(SERVER_RULES, e.name) ? SERVER_RULES[e.name] : null;
+  if (!rules) return null;
+  const props = Object.fromEntries(
+    Object.entries(e.props ?? {}).filter(([k, v]) => {
+      const rule = Object.hasOwn(rules, k) ? rules[k] : undefined;
+      return rule === true || (Array.isArray(rule) && rule.includes(v as string));
+    }),
+  );
+  return Object.keys(props).length === Object.keys(e.props ?? {}).length ? e : { ...e, props };
+}
+
 const BATCH_SIZE = 50;
 const MAX_QUEUED = 500;
 
@@ -127,7 +164,10 @@ export class UsageQueue {
   private items: UsageEvent[] = [];
   private flushing: Promise<void> | null = null;
 
-  constructor(private readonly send: (batch: UsageEvent[]) => Promise<UsageSendResult>) {}
+  constructor(
+    private readonly send: (batch: UsageEvent[]) => Promise<UsageSendResult>,
+    private readonly downgrade: (e: UsageEvent) => UsageEvent | null = downgradeUsage,
+  ) {}
 
   get size() {
     return this.items.length;
@@ -151,9 +191,41 @@ export class UsageQueue {
   private async drain() {
     while (this.items.length > 0) {
       const batch = this.items.slice(0, BATCH_SIZE);
-      if ((await this.send(batch)) === 'failed') return;
+      const done = new Set<UsageEvent>();
+      const ok = await this.deliver(batch, done);
       // Пока шла отправка, очередь могла быть очищена выключателем.
-      this.items = this.items.filter((item) => !batch.includes(item));
+      this.items = this.items.filter((item) => !done.has(item));
+      if (!ok) return;
     }
+  }
+
+  /**
+   * Сервер отклоняет пачку целиком из-за одного незнакомого поля или значения. Тогда пачка уходит урезанной
+   * до того, что он уже принимает, а если и так нет — делится пополам, пока не останется одно плохое событие:
+   * выбрасывается только оно. done — отправленные и выброшенные; false — сбой сети, остальное повторим позже.
+   */
+  private async deliver(batch: UsageEvent[], done: Set<UsageEvent>): Promise<boolean> {
+    const result = await this.send(batch);
+    if (result === 'failed') return false;
+    if (result === 'sent') {
+      for (const e of batch) done.add(e);
+      return true;
+    }
+    const lowered = batch.map((e) => this.downgrade(e));
+    if (lowered.some((e, i) => e !== batch[i])) {
+      const fallback = lowered.filter((e): e is UsageEvent => e !== null);
+      const second = fallback.length ? await this.send(fallback) : 'sent';
+      if (second === 'failed') return false;
+      if (second === 'sent') {
+        for (const e of batch) done.add(e);
+        return true;
+      }
+    }
+    if (batch.length === 1) {
+      done.add(batch[0]);
+      return true;
+    }
+    const mid = Math.ceil(batch.length / 2);
+    return (await this.deliver(batch.slice(0, mid), done)) && (await this.deliver(batch.slice(mid), done));
   }
 }
