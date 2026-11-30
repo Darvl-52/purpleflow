@@ -1,7 +1,7 @@
 // Вкладка «Система»: токены макета (цвета, числа, шрифты), темы и стили текста. Меняешь значение —
 // меняется весь макет; правки — операциями, одна правка — один ⌘Z.
 import { useMemo, useState, type ReactNode } from 'react';
-import { Library, Link2, Moon, Plus, Trash2, Type, X } from 'lucide-react';
+import { FileCode, Library, Link2, Moon, Plus, Trash2, Type, X } from 'lucide-react';
 import type { DesignOp, PenNode, RawPen } from '@purpleflow/design';
 import { pathOf } from '../lib/designDoc';
 import {
@@ -302,7 +302,10 @@ export function DesignSystem({
   imports,
   frame,
   onSelect,
+  onExportTokens,
 }: {
+  /** Выгрузить токены для кода (CSS-переменные, тема Tailwind, JSON). */
+  onExportTokens: (format: 'css' | 'tailwind' | 'json') => void;
   /** Библиотеки макета по псевдониму — для проверки. */
   imports: Record<string, RawPen>;
   /** Фрейм верхнего уровня выделенного — проверить его одного, задать строгость. */
@@ -356,6 +359,7 @@ export function DesignSystem({
           </div>
         </div>
       )}
+      <TokensExport onExport={onExportTokens} />
       <DesignLint mock={mock} imports={imports} version={version} frame={frame} commit={commit} library={library} onSelect={onSelect} />
       {library && (
         <TokenSet
@@ -426,4 +430,39 @@ function TokenValue({
       />
     );
   return <TextField label={label} value={String(v ?? '')} onCommit={(x) => onCommit(x)} />;
+}
+
+/** «Токены для кода»: выгрузить в проект CSS-переменные, тему Tailwind или JSON — в макете и в коде одни имена. */
+function TokensExport({ onExport }: { onExport: (format: 'css' | 'tailwind' | 'json') => void }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="ds-export">
+      <button type="button" className="insp-add" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <FileCode size={13} /> Токены для кода…
+      </button>
+      {open && (
+        <div className="ds-export-row">
+          {(
+            [
+              ['css', 'CSS-переменные'],
+              ['tailwind', 'Тема Tailwind'],
+              ['json', 'JSON'],
+            ] as const
+          ).map(([f, label]) => (
+            <button
+              key={f}
+              type="button"
+              className="ds-chip is-btn"
+              onClick={() => {
+                setOpen(false);
+                onExport(f);
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
 }

@@ -1,14 +1,19 @@
 // Общие блоки промптов: задача с уточнениями, правила режима, этап, обратная связь.
 import type { Kernel } from '../kernel.js';
+import { mockupBlock, mockupsIn } from './mockups.js';
 
 import type { Feedback, RunFile } from '../types.js';
 
 /** Задача с ответами на вопросы уточнения — её видят все стадии. */
-export function taskText(k: Kernel, run: RunFile): string {
+export function taskText(k: Kernel, run: RunFile, withMockups = false): string {
   const a = run.clarify?.answers?.filter((x) => x.a.trim());
-  if (!a?.length) return run.task;
-  return `${run.task}\n\nУточнения от человека:\n${a.map((x) => `- ${x.q} — ${x.a}`).join('\n')}`;
+  const base = a?.length ? `${run.task}\n\nУточнения от человека:\n${a.map((x) => `- ${x.q} — ${x.a}`).join('\n')}` : run.task;
+  // Макеты задачи (упомянутые и приложенные .pen) — как по ним верстать; инструменты — в agentBase.
+  return withMockups ? base + mockupBlock(k, runMockups(run)) : base;
 }
+
+/** Макеты .pen задачи: приложенные и упомянутые в тексте. */
+export const runMockups = (run: RunFile): string[] => mockupsIn(run.task, run.projectPath, run.attachments ?? []);
 
 /** Правила режима — дополнение к системному промпту роли (prompts/<role>.<mode>.md). */
 export function modeRules(k: Kernel, role: 'planner' | 'executor' | 'review' | 'visual', run: RunFile): string {

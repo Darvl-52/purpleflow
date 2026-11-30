@@ -82,7 +82,7 @@ export async function stagePlan(k: Kernel, run: RunFile) {
 
   const prompt = k.prompts.render('plan.md', {
     changeId: run.changeId,
-    task: taskText(k, run),
+    task: taskText(k, run, true),
     attachments: attachmentsBlock(k, run),
     testCommand: run.testCommand || 'не задана',
     feedback: feedbackBlock(k, run.feedback),

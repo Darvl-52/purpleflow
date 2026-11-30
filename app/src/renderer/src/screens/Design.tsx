@@ -940,6 +940,13 @@ function DesignEditor({ chatId }: { chatId: string }) {
                 onConnect={(f) => void connectLibrary(f)}
                 onExtract={() => void extractLocal()}
                 imports={libImports}
+                onExportTokens={(f) =>
+                  file &&
+                  void bridge.design
+                    .exportTokens(file, f, chat.projectPath)
+                    .then((p) => p && setNote(`Токены сохранены: ${shortPath(p)}`))
+                    .catch((e) => setNote(cleanErr(e)))
+                }
                 frame={root}
                 onSelect={(p) => {
                   const n = doc ? nodeAt(doc, p) : null;
@@ -1203,6 +1210,8 @@ function blockRef(n: PenNode, file: string): { label: string; full: string } {
   if (n.$.component) lines.push(`- экземпляр компонента ${n.$.component}`);
   lines.push(`- размер: ${Math.round(n.$.w)}×${Math.round(n.$.h)}, на холсте: ${Math.round(n.$.ax)}, ${Math.round(n.$.ay)}`);
   lines.push(`- свойства — design_node с адресом \`${path}\``);
+  // Путь к макету: вставили блок в обычный чат или задачу — макет подключится к агенту (только чтение).
+  lines.push(`- файл макета: \`${file}\``);
   // Пробелы в имени — внутри «»: так метку узнаёт поле ввода.
   return { label: `${kind.replace(/\s+/g, '')}${short ? ` «${short.replace(/[«»]/g, '"')}»` : ''}`, full: lines.join('\n') };
 }

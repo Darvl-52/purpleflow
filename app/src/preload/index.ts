@@ -101,6 +101,7 @@ const bridge: PurpleFlowBridge = {
     pickImage: () => ipcRenderer.invoke('design:pick-image'),
     clipboard: () => ipcRenderer.invoke('design:clipboard'),
     libraries: (dir) => ipcRenderer.invoke('design:libraries', dir),
+    exportTokens: (file, format, dir) => ipcRenderer.invoke('design:export-tokens', file, format, dir),
     createLibrary: (file, raw) => ipcRenderer.invoke('design:create-library', file, raw),
     thumb: (file) => ipcRenderer.invoke('design:thumb', file),
     turns: (file, session) => ipcRenderer.invoke('design:turns', file, session),

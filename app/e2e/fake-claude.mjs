@@ -2,6 +2,7 @@
 // Маркеры в тексте задачи задают сценарий: СЛОМАЙ_АГЕНТА — агент падает с сообщением в stderr.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 const args = process.argv.slice(2);
@@ -212,6 +213,43 @@ if (/ДИЗАЙН_СИСТЕМА/.test(prompt)) {
   const brand = /\$ds:brand = \S+/.exec(overview)?.[0] ?? 'нет ds:brand';
   const set = await call('design_variable', { name: 'ds:accent', value: { type: 'color', value: '#FF8800' } });
   reply(`${lib} | ${brand} | ${set}`);
+}
+
+// ВЕРСТКА: обычный чат с макетом — MCP дизайна только на чтение: каркас кода, токены и ассеты в проект, сверка,
+// правка макета отклоняется. В ответе — что вернули инструменты.
+if (/ВЕРСТКА/.test(prompt)) {
+  const cfg = opt('--mcp-config');
+  const server = cfg ? JSON.parse(cfg).mcpServers?.['purpleflow-design'] : null;
+  if (!server) reply('MCP дизайна не подключён');
+  const rpc = async (method, params) => {
+    const r = await fetch(server.url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+    });
+    return (await r.json()).result;
+  };
+  const call = async (name, args) => (await rpc('tools/call', { name, arguments: args }))?.content ?? [];
+  const tools = ((await rpc('tools/list', {}))?.tools ?? []).map((t) => t.name);
+  const code = (await call('design_code', { path: 'home1', format: 'jsx' }))[0]?.text ?? '';
+  const tokens = (await call('design_tokens', { format: 'css', out: '../src/tokens.css' }))[0]?.text ?? '';
+  const assets = (await call('design_assets', { paths: ['btn01'], format: 'png', scale: 1, out: '../assets' }))[0]?.text ?? '';
+  const set = (await call('design_set', { changes: [{ path: 'ttl01', props: { content: 'нельзя' } }] }))[0]?.text ?? '';
+  // Сверка: экспорт фрейма как «скриншот страницы» — сам с собой, отличий нет.
+  const shotDir = fs.mkdtempSync(path.join(os.tmpdir(), 'shot-'));
+  await call('design_export', { path: 'home1', format: 'png', scale: 1, out: shotDir });
+  const shot = path.join(shotDir, fs.readdirSync(shotDir)[0] ?? 'none.png');
+  const cmp = await call('design_compare', { path: 'home1', image: shot });
+  reply(
+    [
+      `Инструменты: ${tools.includes('design_set') ? 'есть правка' : 'только чтение'}, code=${tools.includes('design_code')}`,
+      `Код: ${code.includes('display: "flex"') || code.includes('position: "relative"') ? 'каркас есть' : code.slice(0, 200)}`,
+      `Токены: ${tokens}`,
+      `Ассеты: ${assets.split('\n')[0]}`,
+      `Правка: ${set}`,
+      `Сверка: ${cmp.find((c) => c.type === 'text')?.text.split('\n')[0] ?? 'нет'} картинка=${cmp.some((c) => c.type === 'image')}`,
+    ].join('\n'),
+  );
 }
 
 // ДИЗАЙН_ПРОВЕРКА: агент проверяет макет на согласованность с системой и привязывает найденное (design_lint, fix).

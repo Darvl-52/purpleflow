@@ -770,6 +770,51 @@ test('дизайн: свойства — растянуть и по содерж
   }
 });
 
+test('вёрстка по макету: @макет в обычном чате — только чтение, каркас кода, токены и ассеты в проект, сверка', async () => {
+  const box = makeSandbox();
+  fs.mkdirSync(path.join(box.repo, 'design'));
+  const file = path.join(box.repo, 'design', 'landing.pen');
+  fs.writeFileSync(file, JSON.stringify({ ...PEN, variables: { brand: { type: 'color', value: '#8A74EE' } } }, null, 2));
+  const before = fs.readFileSync(file, 'utf8');
+  const l = await launch(box);
+  const { page } = l;
+  try {
+    await page.getByRole('button', { name: 'Проекты' }).click();
+    await openRepoProject(page);
+    await page.getByRole('button', { name: 'Создать', exact: true }).first().click();
+    await page.getByRole('menuitem', { name: /Чат/ }).click();
+    const input = page.locator('.chat-compose textarea');
+    await input.fill(`ВЕРСТКА по макету @${file}`);
+    await input.press('Enter');
+
+    // Макет — у чата: чип над полем ввода, агент получил MCP дизайна только на чтение.
+    await expect(page.locator('.chat-file.is-mockup')).toContainText('landing.pen');
+    const answer = page.locator('.chat-msg.is-assistant').last();
+    await expect(answer).toContainText('Сверка:', { timeout: 30_000 });
+    await expect(answer).toContainText('Инструменты: только чтение, code=true');
+    await expect(answer).toContainText('Код: каркас есть');
+    await expect(answer).toContainText('Правка: Макет здесь только для чтения');
+    await expect(answer).toContainText('Сверка: Отличается 0% пикселей');
+    await expect(answer).toContainText('картинка=true');
+    // Токены и ассеты — в проекте; макет не тронут.
+    expect(fs.readFileSync(path.join(box.repo, 'src', 'tokens.css'), 'utf8')).toContain('--brand: #8A74EE;');
+    expect(fs.readdirSync(path.join(box.repo, 'assets'))).toEqual(['кнопка.png']);
+    expect(fs.readFileSync(file, 'utf8')).toBe(before);
+    // Агенту .pen не надо «открыть и прочитать»: в промпте — блок «Макет», а не список упомянутых файлов.
+    const call = box.calls().find((c) => c.prompt.includes('ВЕРСТКА'))!;
+    expect(call.prompt).toContain('## Макет');
+    expect(call.prompt).not.toContain('Файлы, которые упомянул человек');
+
+    // Отключить макет — чип пропадает.
+    await page.getByRole('button', { name: 'Отключить макет landing.pen' }).click();
+    await expect(page.locator('.chat-file.is-mockup')).toHaveCount(0);
+    expect(l.errors).toEqual([]);
+  } finally {
+    await quit(l);
+    box.cleanup();
+  }
+});
+
 test('дизайн: правка мышью — перетаскивание, размер, текст, инспектор, клавиши, отмена и повтор', async () => {
   const box = makeSandbox();
   const file = path.join(box.repo, 'm.pen');

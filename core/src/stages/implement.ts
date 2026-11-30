@@ -29,7 +29,7 @@ export async function stageImplement(k: Kernel, run: RunFile) {
   const extra = self?.block ?? '';
   const prompt0 = k.prompts.render(tpl(k, 'implement', run), {
     changeId: run.changeId,
-    task: taskText(k, run),
+    task: taskText(k, run, true),
     attachments: attachmentsBlock(k, run) + (await startFilesBlock(k, run)),
     testCommand: run.testCommand || 'не задана',
     attempt: run.implAttemptsUsed,

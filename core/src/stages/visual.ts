@@ -15,7 +15,7 @@ import { agentBase, agentModel, claudeModel } from '../services/agents.js';
 import { attachmentsBlock } from '../services/attachments.js';
 import { getProjectConfig } from '../services/projects.js';
 import { workDir } from '../services/repos.js';
-import { modeRules, taskText } from '../services/prompting.js';
+import { modeRules, runMockups, taskText } from '../services/prompting.js';
 import { getChangeDocs } from '../services/runs.js';
 import { prepareApp } from '../services/workspace.js';
 import { repoChangedFiles } from '../services/repos.js';
@@ -98,7 +98,7 @@ export async function stageVisual(k: Kernel, run: RunFile) {
     const prompt = k.prompts.render('visual.md', {
       url,
       dir,
-      task: taskText(k, run),
+      task: taskText(k, run, true),
       attachments: attachmentsBlock(k, run),
       proposal: docs.proposal || '(нет плана — быстрая правка, ориентируйся на задачу)',
       specs: docs.specs.map((x) => x.content).join('\n\n') || '(нет)',
@@ -120,6 +120,7 @@ export async function stageVisual(k: Kernel, run: RunFile) {
       systemPrompt:
         k.prompts.raw('visual.system.md') +
         modeRules(k, 'visual', run) +
+        (runMockups(run).length ? `\n\n${k.prompts.raw('visual.mockup.md')}` : '') +
         (live
           ? `\n\nБраузер уже открыт на ${url} и подключён к pw — не вызывай \`pw open\`, переходи командой \`pw goto <url>\`. Человек смотрит на этот экран вживую.`
           : ''),

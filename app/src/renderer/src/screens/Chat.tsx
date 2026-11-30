@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import {
   ArrowUp,
+  PenTool,
   Brain,
   Clock,
   Eye,
@@ -210,6 +211,8 @@ export function ChatScreen({
   useEffect(() => input.current?.focus(), [chatId]);
 
   const dirs = chat ? (chat.dirs ?? []) : draftDirs;
+  // Макеты, по которым верстают в этом чате (упомянули @файл.pen или вставили блок макета).
+  const mockups = chat && !chat.design ? (chat.mockups ?? []) : [];
   const setDirs = (next: string[]) => {
     setError(null);
     if (!chat) return setDraftDirs(next);
@@ -609,8 +612,24 @@ export function ChatScreen({
               }}
             >
               {mention.menu}
-              {(files.length > 0 || dirs.length > 0) && (
+              {(files.length > 0 || dirs.length > 0 || mockups.length > 0) && (
                 <div className="chat-files">
+                  {mockups.map((m) => (
+                    <span key={m} className="chat-file is-mockup" title={`Макет — агент верстает по нему (только чтение): ${m}`}>
+                      <PenTool size={14} />
+                      <span>{baseName(m)}</span>
+                      <button
+                        type="button"
+                        aria-label={`Отключить макет ${baseName(m)}`}
+                        onClick={() =>
+                          chat &&
+                          bridge.core.updateChat(chat.id, { mockups: mockups.filter((x) => x !== m) }).catch((e) => setError(cleanErr(e)))
+                        }
+                      >
+                        <X size={12} />
+                      </button>
+                    </span>
+                  ))}
                   {dirs.map((d) => (
                     <span key={d} className="chat-file is-dir" title={d}>
                       <Folder size={14} />

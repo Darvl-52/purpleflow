@@ -357,6 +357,8 @@ export interface PurpleFlowBridge {
     addImage(file: string, image: string): Promise<string>;
     /** Выбрать картинку на диске. */
     pickImage(): Promise<string | null>;
+    /** Выгрузить токены макета (и его общей системы) для кода: css | tailwind | json; путь файла или null (отмена). */
+    exportTokens(file: string, format: 'css' | 'tailwind' | 'json', dir?: string): Promise<string | null>;
     /** Библиотеки .lib.pen (общая дизайн-система) в папке. */
     libraries(dir: string): Promise<string[]>;
     /** Создать библиотеку .lib.pen (файла ещё нет). */
@@ -370,13 +372,24 @@ export interface PurpleFlowBridge {
     onEvent(fn: (e: DesignEventWire) => void): () => void;
     /** Main просит отрисовать узел (скриншот или экспорт для агента); ответ — reply. */
     onRender(
-      fn: (req: { id: string; file: string; path?: string; scale: number; format: 'png' | 'svg'; fit?: number }) => void,
+      fn: (req: {
+        id: string;
+        file: string;
+        path?: string;
+        scale: number;
+        format: 'png' | 'svg';
+        fit?: number;
+        /** Каркас кода узла вместо картинки: html | jsx | css. */
+        code?: string;
+        /** Сверка: PNG-скриншот страницы — сравнить с узлом в той же ширине. */
+        compare?: Uint8Array;
+      }) => void,
     ): () => void;
     /** Превью макета (первый фрейм) — PNG; null — не вышло. */
     thumb(file: string): Promise<Uint8Array | null>;
     reply(
       id: string,
-      result: { ok: true; data: Uint8Array; mime: string; width: number; height: number } | { ok: false; error: string },
+      result: { ok: true; data: Uint8Array; mime: string; width: number; height: number; info?: unknown } | { ok: false; error: string },
     ): Promise<void>;
   };
   terminal: {

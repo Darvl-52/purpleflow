@@ -1,5 +1,7 @@
 // Запуск агентов: роли конвейера и служебные вызовы, выбор агента и модели.
 import fs from 'node:fs';
+import { mockupMcp } from './mockups.js';
+import { runMockups } from './prompting.js';
 import os from 'node:os';
 import path from 'node:path';
 import { addUsage, type AgentResult } from '../agents/common.js';
@@ -278,7 +280,15 @@ export function agentBase(k: Kernel, run: RunFile, bin: string, openspecBin?: st
     claudeAuth: s.claudeAuth,
     userConfig: s.userConfig ?? true,
     addDirs: agentDirs(k, run),
+    // Макеты задачи — MCP дизайна только на чтение (каркас кода, токены, ассеты, сверка); сам .pen — не править.
+    ...mockupOpts(run),
   };
+}
+
+function mockupOpts(run: RunFile) {
+  const files = runMockups(run);
+  const mcp = files.length ? mockupMcp(run.id, 'task', files) : [];
+  return mcp.length ? { mcp, denyEdit: files } : {};
 }
 
 /** Каталоги, которые агент видит помимо рабочей копии: вложения задачи и соседние репозитории (только чтение). */

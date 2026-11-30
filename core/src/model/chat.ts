@@ -245,6 +245,8 @@ export interface ChatFile {
   agyAllow?: string[];
   /** Сессия дизайна: макет .pen, который правят человек и агент. Нет — обычный чат. */
   design?: ChatDesign;
+  /** Макеты .pen, по которым верстают в обычном чате: агенту — MCP дизайна только на чтение. */
+  mockups?: string[];
   createdAt: string;
   updatedAt: string;
   messages: ChatMessage[];

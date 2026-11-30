@@ -6,6 +6,7 @@ import { emptyUsage, type AgentResult, type AgentStep } from '../agents/common.j
 import { isImageFile } from '../files.js';
 import { Git } from '../git.js';
 import { writeFiles } from './attachments.js';
+import { mockupBlock, mockupMcp, mockupsIn } from './mockups.js';
 import type { Kernel } from '../kernel.js';
 import { killGroup } from '../proc.js';
 import { writeAtomic } from '../store.js';
@@ -184,9 +185,13 @@ export async function createChat(
 export function updateChat(
   k: Kernel,
   id: string,
-  patch: Partial<Pick<ChatFile, 'title' | 'agent' | 'model' | 'effort' | 'edits' | 'fullAccess' | 'dirs'>>,
+  patch: Partial<Pick<ChatFile, 'title' | 'agent' | 'model' | 'effort' | 'edits' | 'fullAccess' | 'dirs' | 'mockups'>>,
 ): ChatFile {
   const chat = must(k, id);
+  if (patch.mockups !== undefined) {
+    const m = patch.mockups.filter((f) => /\.pen$/i.test(f) && fs.existsSync(f));
+    chat.mockups = m.length ? m : undefined;
+  }
   if (patch.dirs !== undefined) {
     const dirs = contextDirs(patch.dirs, chat.projectPath);
     chat.dirs = dirs.length ? dirs : undefined;
@@ -315,6 +320,10 @@ export const DESIGN_TOOL_NAMES = [
   'design_lint',
   'design_image',
   'design_export',
+  'design_code',
+  'design_tokens',
+  'design_assets',
+  'design_compare',
 ];
 
 /** Блок системного промпта сессии дизайна: что за макет и как его править. live — редактор доступен (есть мост MCP). */
@@ -529,11 +538,23 @@ async function turn(k: Kernel, chat: ChatFile, batch: ChatMessage[], compact = f
     const images = attachments.filter(isImageFile);
     const others = attachments.filter((f) => !isImageFile(f));
     let prompt = (session ? '' : historyBlock(prevMessages)) + (text.trim() || 'Посмотри вложения.');
-    if (others.length) prompt += `\n\nПрикреплённые файлы (открой и прочитай):\n${others.map((f) => `- ${f}`).join('\n')}`;
+    // Макеты: упомянутые (@файл.pen, блок «⌖» с путём) и приложенные — к макетам чата; читать их — инструментами.
+    if (!chat.design && !compact) {
+      const found = mockupsIn(said, cwd, attachments).filter((f) => !(chat.mockups ?? []).includes(f));
+      if (found.length) {
+        chat.mockups = [...(chat.mockups ?? []), ...found];
+        save(k, chat);
+      }
+    }
+    const mockups = chat.design || compact ? [] : (chat.mockups ?? []).filter((f) => fs.existsSync(f));
+    const plainOthers = others.filter((f) => !/\.pen$/i.test(f));
+    if (plainOthers.length) prompt += `\n\nПрикреплённые файлы (открой и прочитай):\n${plainOthers.map((f) => `- ${f}`).join('\n')}`;
     // @файлы и /скиллы из сообщения — отдельным блоком: CLI в неинтерактивном режиме их сами не разворачивают.
     const dirs = (chat.dirs ?? []).filter((d) => fs.existsSync(d));
     if (!compact) prompt += dirsBlock(dirs);
-    prompt += mentionsBlock(findMentions(said, cwd, listSkills({ projectPath: chat.projectPath, userConfig: Boolean(s.userConfig) })));
+    const mentioned = findMentions(said, cwd, listSkills({ projectPath: chat.projectPath, userConfig: Boolean(s.userConfig) }));
+    prompt += mentionsBlock({ ...mentioned, files: mentioned.files.filter((f) => !/\.pen$/i.test(f)) });
+    prompt += mockupBlock(k, mockups);
     if (browser) prompt += `\n\n${browser.note}`;
     // Сжатие — встроенная команда CLI: только она, без истории и вложений.
     if (compact) prompt = '/compact';
@@ -546,7 +567,11 @@ async function turn(k: Kernel, chat: ChatFile, batch: ChatMessage[], compact = f
     const common = {
       bin: tools[agent],
       cwd,
-      ...(designUrl ? { mcp: [{ name: DESIGN_MCP_NAME, url: designUrl, tools: DESIGN_TOOL_NAMES }], denyEdit: [chat.design!.file] } : {}),
+      ...(designUrl
+        ? { mcp: [{ name: DESIGN_MCP_NAME, url: designUrl, tools: DESIGN_TOOL_NAMES }], denyEdit: [chat.design!.file] }
+        : mockups.length
+          ? { mcp: mockupMcp(chat.id, answer.id, mockups), denyEdit: mockups }
+          : {}),
       env: browser?.env ?? k.opts.env,
       model,
       effort,

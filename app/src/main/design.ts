@@ -13,6 +13,7 @@ import path from 'node:path';
 import { BrowserWindow, app, clipboard, dialog, ipcMain, type WebContents } from 'electron';
 import { nodesFromClipboard } from '../../../design/src/clipboard';
 import { fixOps, lintDesign, rawValues, tokensForLint } from '../../../design/src/lint';
+import { tokenSet, tokensCss, tokensJson, tokensTailwind } from '../../../design/src/codegen';
 import type { PenFile } from '../../../design/src/types';
 import { applyOps, OpError, penFormat, stringifyPen, touched, type DesignOp, type RawNode, type RawPen } from '../../../design/src/ops';
 
@@ -293,6 +294,26 @@ export function registerDesignIpc(win: () => WebContents | null) {
     }
   });
   // Общая дизайн-система — библиотека .lib.pen рядом с макетом (как у Pen): какие есть в папке и создать новую.
+  // Токены для кода: CSS-переменные, тема Tailwind или JSON — в файл, который выберет человек (по умолчанию — проект).
+  ipcMain.handle('design:export-tokens', async (e, file: string, format: string, dir?: string) => {
+    const live = load(file);
+    const imports: Record<string, PenFile> = {};
+    for (const [alias, f] of libraries(file, live.raw))
+      try {
+        imports[alias] = load(f).raw as unknown as PenFile;
+      } catch {
+        /* системы нет — только свои токены */
+      }
+    const set = tokenSet(live.raw as unknown as PenFile, imports);
+    if (!Object.keys(set.base).length) throw new Error('В макете нет токенов — заведите их во вкладке «Система»');
+    const name = format === 'tailwind' ? 'tailwind.tokens.js' : format === 'json' ? 'tokens.json' : 'tokens.css';
+    const w = BrowserWindow.fromWebContents(e.sender);
+    const opts = { title: 'Токены для кода', defaultPath: path.join(dir || path.dirname(file), name) };
+    const r = w ? await dialog.showSaveDialog(w, opts) : await dialog.showSaveDialog(opts);
+    if (r.canceled || !r.filePath) return null;
+    fs.writeFileSync(r.filePath, format === 'tailwind' ? tokensTailwind(set) : format === 'json' ? tokensJson(set) : tokensCss(set));
+    return r.filePath;
+  });
   ipcMain.handle('design:libraries', (_e, dir: string) => {
     try {
       return fs
@@ -331,10 +352,19 @@ export function flushDesigns() {
 
 // ——— Отрисовка через окно (скриншоты и экспорт для агента) ———
 
-type RenderResult = { ok: true; data: Uint8Array; mime: string; width: number; height: number } | { ok: false; error: string };
+type RenderResult =
+  { ok: true; data: Uint8Array; mime: string; width: number; height: number; info?: unknown } | { ok: false; error: string };
 const pendingRender = new Map<string, (r: RenderResult) => void>();
 
-function renderInWindow(req: { file: string; path?: string; scale: number; format: 'png' | 'svg'; fit?: number }): Promise<RenderResult> {
+function renderInWindow(req: {
+  file: string;
+  path?: string;
+  scale: number;
+  format: 'png' | 'svg';
+  fit?: number;
+  code?: string;
+  compare?: Uint8Array;
+}): Promise<RenderResult> {
   const wc = getWin();
   if (!wc) return Promise.resolve({ ok: false, error: 'Окно PurpleFlow закрыто — нечем отрисовать макет' });
   const id = crypto.randomUUID();
@@ -388,19 +418,22 @@ interface Ctx {
   session: string;
   turn: string;
   file: string;
+  /** Только чтение: макет не правится (верстальщику в чате и задаче); код, токены, ассеты и сверка — можно. */
+  readonly?: boolean;
 }
 
 function ctxOf(url: string | undefined): Ctx | null {
-  const m = /^\/mcp\/([\w-]+)\/([\w-]+)\/([\w-]+)\/([0-9a-f]{32})\/?$/.exec(url ?? '');
+  const m = /^\/mcp\/([\w-]+)\/([\w-]+)\/([\w-]+)(?:\/(ro))?\/([0-9a-f]{32})\/?$/.exec(url ?? '');
   if (!m) return null;
-  const [, s, t, f, sig] = m;
-  const want = Buffer.from(sign(`${s}/${t}/${f}`));
+  const [, s, t, f, ro, sig] = m;
+  const want = Buffer.from(sign(`${s}/${t}/${f}${ro ? '/ro' : ''}`));
   const got = Buffer.from(sig);
   if (want.length !== got.length || !crypto.timingSafeEqual(want, got)) return null;
   return {
     session: Buffer.from(s, 'base64url').toString(),
     turn: Buffer.from(t, 'base64url').toString(),
     file: Buffer.from(f, 'base64url').toString(),
+    readonly: Boolean(ro),
   };
 }
 
@@ -514,6 +547,47 @@ export const DESIGN_TOOLS: { name: string; description: string; inputSchema: Jso
       properties: { path: pathProp, format: { type: 'string', enum: ['png', 'svg'] }, scale: { type: 'number' }, out: { type: 'string' } },
       required: ['path'],
     },
+  },
+  {
+    name: 'design_code',
+    description:
+      'Каркас кода фрейма или блока по макету: точная раскладка (flex, gap, padding, размеры, «растянуть»/«по содержимому»), цвета, скругления, тени, текст. Значения, привязанные к токенам, — CSS-переменными var(--имя) (их выгружает design_tokens). format: html (по умолчанию, стили в style), jsx (React), css (классы + отдельный CSS). Это заготовка: перенеси в стек проекта (его компоненты, классы, Tailwind), не вставляй вслепую.',
+    inputSchema: {
+      type: 'object',
+      properties: { path: pathProp, format: { type: 'string', enum: ['html', 'jsx', 'css'] } },
+      required: ['path'],
+    },
+  },
+  {
+    name: 'design_tokens',
+    description:
+      'Выгрузить токены дизайн-системы (свои и общей системы) в файл проекта: format css — CSS-переменные (:root и [data-mode="dark"] для тем), tailwind — theme.extend на этих переменных, json — Design Tokens. out — путь файла (абсолютный или от папки макета). Перезаписывает файл.',
+    inputSchema: {
+      type: 'object',
+      properties: { format: { type: 'string', enum: ['css', 'tailwind', 'json'] }, out: { type: 'string' } },
+      required: ['format', 'out'],
+    },
+  },
+  {
+    name: 'design_assets',
+    description:
+      'Выгрузить картинки и иконки макета в папку проекта: paths — узлы (иконки, иллюстрации, логотипы), format svg (по умолчанию для векторов) или png (scale 1–4), out — папка (абсолютная или от папки макета). Имя файла — по имени узла.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        paths: { type: 'array', items: { type: 'string' } },
+        format: { type: 'string', enum: ['png', 'svg'] },
+        scale: { type: 'number' },
+        out: { type: 'string' },
+      },
+      required: ['paths', 'out'],
+    },
+  },
+  {
+    name: 'design_compare',
+    description:
+      'Сверить свёрстанную страницу с макетом: image — PNG-скриншот страницы (путь), снятый в ширину фрейма (например, pw screenshot при окне шириной как у фрейма). Ответ — доля отличающихся пикселей, области с отличиями (в координатах макета) и картинка «макет | страница | отличия красным». Разница меньше ~2% — обычно сглаживание и шрифты.',
+    inputSchema: { type: 'object', properties: { path: pathProp, image: { type: 'string' } }, required: ['path', 'image'] },
   },
 ];
 
@@ -635,6 +709,20 @@ const themeLine = (themes: unknown, prefix = '') =>
 async function callTool(ctx: Ctx, name: string, args: Json) {
   const live = load(ctx.file);
   const raw = live.raw;
+  if (ctx.readonly && (DESIGN_TOOLS.find((t) => t.name === name)?.write ?? false) && !(name === 'design_lint' && !args.fix))
+    return text('Макет здесь только для чтения: правят его в сессии «Дизайн». Код, токены, ассеты и сверка — можно.', true);
+  /** Путь из аргумента: абсолютный или от папки макета. */
+  const fromMockup = (p: unknown) => path.resolve(path.dirname(ctx.file), String(p ?? '.'));
+  const importsRaw = () => {
+    const imports: Record<string, PenFile> = {};
+    for (const [alias, f] of libraries(ctx.file, raw))
+      try {
+        imports[alias] = load(f).raw as unknown as PenFile;
+      } catch {
+        /* системы нет — без неё */
+      }
+    return imports;
+  };
   const focus = (paths: unknown[], edit = false) => {
     const list = paths.map((p) => (p === undefined || p === null ? '' : String(p))).filter(Boolean);
     if (list.length) emit({ type: 'focus', file: ctx.file, session: ctx.session, paths: list.slice(0, 20), edit });
@@ -831,6 +919,107 @@ async function callTool(ctx: Ctx, name: string, args: Json) {
       lines.push(rawLine());
       return text(lines.join('\n'));
     }
+    case 'design_code': {
+      const format = ['html', 'jsx', 'css'].includes(String(args.format)) ? String(args.format) : 'html';
+      const r = await renderInWindow({ file: ctx.file, path: String(args.path), scale: 1, format: 'png', code: format });
+      if (!r.ok) return text(r.error, true);
+      const info = (r.info ?? {}) as { css?: string; tokens?: string[]; images?: string[]; nodes?: number; truncated?: number };
+      return text(
+        [
+          `Каркас ${format}: ${info.nodes ?? 0} узлов, ${r.width}×${r.height}${info.truncated ? `, не влезло ${info.truncated} — запроси ветки отдельно` : ''}.`,
+          info.tokens?.length
+            ? `Токены (var(--…), выгрузи design_tokens): ${info.tokens.join(', ')}`
+            : 'Токенов нет — значения вписаны прямо.',
+          info.images?.length ? `Картинки (пути от макета): ${info.images.join(', ')}` : '',
+          '',
+          new TextDecoder().decode(r.data),
+          info.css ? `\nCSS:\n${info.css}` : '',
+        ]
+          .filter((x) => x !== '')
+          .join('\n'),
+      );
+    }
+    case 'design_tokens': {
+      const format = String(args.format);
+      const set = tokenSet(raw as unknown as PenFile, importsRaw());
+      const body = format === 'tailwind' ? tokensTailwind(set) : format === 'json' ? tokensJson(set) : tokensCss(set);
+      const out = fromMockup(args.out);
+      fs.mkdirSync(path.dirname(out), { recursive: true });
+      fs.writeFileSync(out, body);
+      return text(`Записано: ${out} — токенов ${Object.keys(set.base).length}, тем с отличиями ${Object.keys(set.themed).length}.`);
+    }
+    case 'design_assets': {
+      const paths = Array.isArray(args.paths) ? args.paths.map(String).slice(0, 50) : [];
+      const dir = fromMockup(args.out);
+      fs.mkdirSync(dir, { recursive: true });
+      const done: string[] = [];
+      const failed: string[] = [];
+      for (const p of paths) {
+        let n: RawNode;
+        try {
+          n = nodeAt(raw, p);
+        } catch {
+          failed.push(`${p}: нет узла`);
+          continue;
+        }
+        const vector = ['path', 'icon', 'polygon', 'ellipse', 'line'].includes(String(n.type));
+        const format = args.format === 'png' || args.format === 'svg' ? String(args.format) : vector ? 'svg' : 'png';
+        const scale = Math.min(4, Math.max(1, Number(args.scale ?? 2)));
+        const r = await renderInWindow({ file: ctx.file, path: p, scale, format: format as 'png' | 'svg' });
+        if (!r.ok) {
+          failed.push(`${p}: ${r.error}`);
+          continue;
+        }
+        const base =
+          String(n.name ?? n.id ?? 'asset')
+            .toLowerCase()
+            .replace(/[\\/:*?"<>|\s]+/g, '-')
+            .replace(/^-+|-+$/g, '') || String(n.id);
+        let out = path.join(dir, `${base}${format === 'png' && scale > 1 ? `@${scale}x` : ''}.${format}`);
+        for (let i = 2; done.includes(out); i++) out = path.join(dir, `${base}-${i}.${format}`);
+        fs.writeFileSync(out, r.data);
+        done.push(out);
+      }
+      return text(
+        [done.length ? `Сохранено (${done.length}):\n${done.join('\n')}` : 'Ничего не сохранено.', ...failed].join('\n'),
+        !done.length,
+      );
+    }
+    case 'design_compare': {
+      const img = fromMockup(args.image);
+      if (!fs.existsSync(img)) return text(`Нет файла ${img}`, true);
+      const r = await renderInWindow({
+        file: ctx.file,
+        path: String(args.path),
+        scale: 1,
+        format: 'png',
+        compare: new Uint8Array(fs.readFileSync(img)),
+      });
+      if (!r.ok) return text(r.error, true);
+      const i = r.info as {
+        mismatch: number;
+        regions: { x: number; y: number; w: number; h: number; share: number }[];
+        frame: { width: number; height: number };
+        page: { width: number; height: number };
+        heightDelta: number;
+      };
+      const lines = [
+        `Отличается ${i.mismatch}% пикселей (фрейм ${i.frame.width}×${i.frame.height}, скриншот ${i.page.width}×${i.page.height}).`,
+        Math.abs(i.heightDelta) > 4
+          ? `Страница ${i.heightDelta > 0 ? 'выше' : 'ниже'} макета на ${Math.abs(i.heightDelta)} px (в единицах макета).`
+          : 'Высота совпадает.',
+        i.regions.length
+          ? `Где больше всего отличий (x,y w×h в макете — смотри design_tree/design_node этих мест):\n${i.regions.map((g) => `- ${g.x},${g.y} ${g.w}×${g.h}: ${g.share}%`).join('\n')}`
+          : 'Крупных областей с отличиями нет.',
+        'Картинка: макет | страница | отличия красным.',
+      ];
+      return {
+        content: [
+          { type: 'image', data: Buffer.from(r.data).toString('base64'), mimeType: 'image/png' },
+          { type: 'text', text: lines.join('\n') },
+        ],
+      };
+    }
     case 'design_themes': {
       const v = args.value;
       if (v !== null && (typeof v !== 'object' || Array.isArray(v) || !Object.values(v as Json).every((l) => Array.isArray(l) && l.length)))
@@ -923,7 +1112,9 @@ async function rpc(ctx: Ctx, m: { id?: number | string; method: string; params?:
     case 'ping':
       return reply({});
     case 'tools/list':
-      return reply({ tools: DESIGN_TOOLS.map(({ write: _w, ...t }) => (void _w, t)) });
+      return reply({
+        tools: DESIGN_TOOLS.filter((t) => !ctx.readonly || !t.write || t.name === 'design_lint').map(({ write: _w, ...t }) => (void _w, t)),
+      });
     case 'tools/call': {
       const name = String(m.params?.name ?? '');
       try {

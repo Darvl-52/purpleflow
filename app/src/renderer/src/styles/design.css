@@ -2410,3 +2410,29 @@ body.is-scrubbing {
 .ds-lint-main .ds-uses {
   grid-area: auto;
 }
+/* «Токены для кода» во вкладке «Система» */
+.ds-export {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ds-export .insp-add {
+  align-self: flex-start;
+  padding-left: 0;
+}
+.ds-export-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  animation: popIn 0.2s var(--ease-soft) both;
+}
+.ds-chip.is-btn {
+  color: var(--text-2);
+  transition:
+    background 0.15s var(--ease),
+    color 0.15s var(--ease);
+}
+.ds-chip.is-btn:hover {
+  background: var(--bg-5);
+  color: var(--text-1);
+}
