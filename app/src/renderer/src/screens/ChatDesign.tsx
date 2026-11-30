@@ -21,11 +21,16 @@ export function ChatDesignPane({ chat, onRef }: { chat: ChatFile; onRef: (ref: {
   const mockups = useMemo(() => chat.mockups ?? [], [chat.mockups]);
   const [active, setActive] = useState<string | null>(mockups[0] ?? null);
   const [adding, setAdding] = useState(false);
+  // Только что подключённый макет ещё не дошёл до чата — не сбрасываем выбор, пока он не появится в списке.
+  const pending = useRef<string | null>(null);
   useEffect(() => {
+    if (pending.current && !mockups.includes(pending.current)) return;
+    pending.current = null;
     if (!active || !mockups.includes(active)) setActive(mockups[0] ?? null);
   }, [mockups, active]);
   const attach = (file: string) => {
     setAdding(false);
+    pending.current = file;
     setActive(file);
     if (!mockups.includes(file)) void bridge.core.updateChat(chat.id, { mockups: [...mockups, file] }).catch(() => {});
   };
@@ -75,10 +80,10 @@ function MockupPicker({ projectPath, onPick, onCancel }: { projectPath?: string;
             .filter((f) => !/\.lib\.pen$/i.test(f.path))
             .map((f) => (
               <li key={f.path}>
-                <button type="button" onClick={() => onPick(f.path)}>
+                <button type="button" onClick={() => onPick(projectPath ? `${projectPath}/${f.path}` : f.path)}>
                   <PenTool size={14} />
                   <span>{baseName(f.path)}</span>
-                  <span className="muted">{projectPath ? f.path.slice(projectPath.length + 1) : f.path}</span>
+                  <span className="muted">{f.path}</span>
                 </button>
               </li>
             ))}

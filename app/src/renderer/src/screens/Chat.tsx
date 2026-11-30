@@ -136,6 +136,21 @@ export function ChatScreen({
       /* без памяти о панели */
     }
   };
+  /** Инструмент справа из черновика: завести чат (с проектом и папками черновика) и открыть его на этой вкладке. */
+  const opening = useRef(false);
+  const openDraftPane = async (p: ChatPane) => {
+    if (opening.current) return;
+    opening.current = true;
+    try {
+      const created = await bridge.core.createChat(draftDirs.length ? { ...draft, dirs: draftDirs } : draft);
+      setPane(p);
+      go({ name: 'chat', chatId: created.id });
+    } catch (e) {
+      setError(cleanErr(e));
+    } finally {
+      opening.current = false;
+    }
+  };
 
   useEffect(() => {
     bridge.core
@@ -858,6 +873,11 @@ export function ChatScreen({
         )}
         {/* Полоса значков — всегда справа; выбранный инструмент открывается слева от неё. */}
         {chat && !embedded && <ChatSideRail chat={chat} changed={changed} active={sidePane} onOpen={setPane} />}
+        {/* Черновик с проектом: инструменты справа доступны сразу — значок заводит чат и открывает его на этой вкладке
+            (например, «Макет» — выбрать блок, который верстать, ещё до первого сообщения). */}
+        {!chat && !embedded && draft.projectPath && (
+          <ChatSideRail chat={draftRailChat(draft.projectPath)} changed={null} active={null} onOpen={(p) => p && void openDraftPane(p)} />
+        )}
       </div>
     </div>
   );
@@ -994,4 +1014,9 @@ function ComposePlus({
       )}
     </span>
   );
+}
+
+/** Чат-заготовка для полосы инструментов в черновике: проект выбран, сообщений ещё нет. */
+function draftRailChat(projectPath: string): ChatFile {
+  return { id: '', title: '', projectPath, agent: 'claude', messages: [], createdAt: '', updatedAt: '' } as unknown as ChatFile;
 }

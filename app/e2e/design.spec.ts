@@ -770,6 +770,38 @@ test('дизайн: свойства — растянуть и по содерж
   }
 });
 
+test('вёрстка по макету: в новом чате с проектом панель справа сразу — «Макет» заводит чат, макет проекта подключается', async () => {
+  const box = makeSandbox();
+  fs.mkdirSync(path.join(box.repo, 'design'));
+  fs.writeFileSync(path.join(box.repo, 'design', 'landing.pen'), JSON.stringify(PEN, null, 2));
+  const l = await launch(box);
+  const { page } = l;
+  try {
+    await page.getByRole('button', { name: 'Проекты' }).click();
+    await openRepoProject(page);
+    await page.getByRole('button', { name: 'Создать', exact: true }).first().click();
+    await page.getByRole('menuitem', { name: /Чат/ }).click();
+    // Черновик: проект выбран — полоса инструментов уже справа.
+    await page.getByRole('button', { name: 'Проект', exact: true }).click();
+    await page.getByRole('option', { name: new RegExp(path.basename(box.repo)) }).click();
+    const rail = page.getByRole('complementary', { name: 'Панель чата' });
+    await expect(rail).toBeVisible();
+    await rail.getByRole('button', { name: 'Макет' }).click();
+    // Чат заведён и открыт на «Макете»: макеты проекта — на выбор.
+    await expect(page.getByRole('list', { name: 'Макеты проекта' })).toBeVisible();
+    await page
+      .getByRole('list', { name: 'Макеты проекта' })
+      .getByRole('button', { name: /landing\.pen/ })
+      .click();
+    await expect(page.locator('.chat-design canvas.design-canvas')).toBeVisible();
+    await expect(page.locator('.chat-file.is-mockup')).toContainText('landing.pen');
+    expect(l.errors).toEqual([]);
+  } finally {
+    await quit(l);
+    box.cleanup();
+  }
+});
+
 test('вёрстка по макету: @макет в обычном чате — только чтение, каркас кода, токены и ассеты в проект, сверка', async () => {
   const box = makeSandbox();
   fs.mkdirSync(path.join(box.repo, 'design'));
