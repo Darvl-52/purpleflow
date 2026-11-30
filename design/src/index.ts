@@ -28,3 +28,4 @@ export function parsePen(text: string): PenDocument {
 }
 export { applyOps, touched, stringifyPen, penFormat, newId, OpError, type DesignOp, type RawNode, type RawPen } from './ops';
 export { nodesFromClipboard, figmaToPen, type ClipboardImport } from './clipboard';
+export { lintDesign, tokensForLint, rawValues, fixOps, lintMode, type LintIssue, type LintToken, type LintType } from './lint';

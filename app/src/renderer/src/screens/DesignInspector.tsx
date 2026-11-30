@@ -57,7 +57,19 @@ import { isFree } from '../components/DesignCanvas';
 import { Select } from '../components/Dropdown';
 import { applyStyle, styleOfVars, type TextStyle } from '../lib/designTokens';
 import { Bind, type BindApi } from './DesignBind';
-import { AddEffect, addPaint, AlignInParent, CornerRadius, EffectList, ExportBox, FillList, SizeModes } from './DesignProps';
+import {
+  AddEffect,
+  AddPaint,
+  AlignInParent,
+  OutOfFlow,
+  Padding,
+  TransformTools,
+  CornerRadius,
+  EffectList,
+  ExportBox,
+  FillList,
+  SizeModes,
+} from './DesignProps';
 
 const THEME_LABELS: Record<string, string> = { light: 'светлая', dark: 'тёмная' };
 
@@ -226,8 +238,10 @@ export function Inspector({
             disabled={ro}
             onCommit={(v) => set({ rotation: v % 360 || null })}
           />
+          <TransformTools node={node} disabled={ro} set={set} />
         </div>
         <SizeModes node={node} disabled={ro} set={set} />
+        <OutOfFlow node={node} disabled={ro} set={set} />
         {free && node.$.parent && <AlignInParent node={node} disabled={ro} set={set} />}
       </Section>
 
@@ -257,17 +271,24 @@ export function Inspector({
                     onCommit={(v) => set({ gap: v || null })}
                   />
                 </Bind>
-                <Bind node={node} prop="padding" api={bindApi}>
-                  <NumField
-                    glyph={<SquareDashed size={12} />}
-                    label="Поля"
-                    value={pad}
-                    min={0}
-                    disabled={ro}
-                    onCommit={(v) => set({ padding: v || null })}
-                  />
-                </Bind>
               </div>
+              <Padding
+                node={node}
+                disabled={ro}
+                set={set}
+                field={
+                  <Bind node={node} prop="padding" api={bindApi}>
+                    <NumField
+                      glyph={<SquareDashed size={12} />}
+                      label="Поля"
+                      value={pad}
+                      min={0}
+                      disabled={ro}
+                      onCommit={(v) => set({ padding: v || null })}
+                    />
+                  </Bind>
+                }
+              />
               <Segmented
                 label="Выравнивание по оси"
                 value={String(node.justifyContent ?? 'start')}
@@ -383,19 +404,7 @@ export function Inspector({
         <Section
           id="fill"
           title="Заливка"
-          action={
-            !ro && node.fill != null ? (
-              <button
-                type="button"
-                className="insp-icon-btn"
-                aria-label="Ещё заливка"
-                title="Ещё слой заливки"
-                onClick={() => set(addPaint(node, 'fill'))}
-              >
-                <Plus size={14} />
-              </button>
-            ) : null
-          }
+          action={!ro && node.fill != null ? <AddPaint node={node} prop="fill" disabled={ro} set={set} /> : null}
         >
           <FillList
             node={node}
@@ -418,11 +427,23 @@ export function Inspector({
       )}
 
       {(shape || node.type === 'ellipse' || node.type === 'path' || node.type === 'line' || stroke !== null) && (
-        <Section id="stroke" title="Обводка">
-          <Bind node={node} prop="stroke" api={bindApi}>
-            <ColorField label="Цвет обводки" value={stroke} disabled={ro} onCommit={(v) => set({ stroke: v })} />
-          </Bind>
-          {stroke !== null && (
+        <Section
+          id="stroke"
+          title="Обводка"
+          action={!ro && node.stroke != null ? <AddPaint node={node} prop="stroke" disabled={ro} set={set} /> : null}
+        >
+          <FillList
+            node={node}
+            prop="stroke"
+            disabled={ro}
+            set={set}
+            bound={
+              <Bind node={node} prop="stroke" api={bindApi}>
+                <ColorField label="Цвет обводки" value={stroke} disabled={ro} onCommit={(v) => set({ stroke: v })} />
+              </Bind>
+            }
+          />
+          {node.stroke != null && (
             <div className="insp-grid">
               <Bind node={node} prop="strokeWidth" api={bindApi}>
                 <NumField

@@ -110,6 +110,8 @@ interface St {
   ls: string;
   baseline: string;
   shadow: { color: string; blur: number; x: number; y: number };
+  /** Фильтр канваса: движок ставит blur(Npx) — размытие слоя. */
+  filter: string;
   dash: number[];
   /** Групп, открытых обрезками с последнего save. */
   open: number;
@@ -136,6 +138,7 @@ class SvgCtx {
       ls: '0px',
       baseline: 'alphabetic',
       shadow: { color: 'rgba(0,0,0,0)', blur: 0, x: 0, y: 0 },
+      filter: 'none',
       dash: [],
       open: 0,
     };
@@ -198,6 +201,12 @@ class SvgCtx {
   }
   set imageSmoothingEnabled(_v: boolean) {}
   set imageSmoothingQuality(_v: string) {}
+  get filter() {
+    return this.st.filter;
+  }
+  set filter(v: string) {
+    this.st.filter = v;
+  }
   setLineDash(d: number[]) {
     this.st.dash = d;
   }
@@ -335,16 +344,19 @@ class SvgCtx {
     const s = this.st;
     let a = ` transform="${mat(s.m)}"`;
     if (s.alpha < 1) a += ` opacity="${num(s.alpha)}"`;
-    if (s.shadow.blur || s.shadow.x || s.shadow.y) {
-      if (!/rgba\([^)]*,\s*0\)$/.test(s.shadow.color.replace(/\s/g, ''))) {
-        const id = this.id('s');
-        // Размытие и смещение тени канвас задаёт в пикселях устройства — в единицах элемента делим на масштаб.
-        const k = Math.hypot(s.m[0], s.m[1]) || 1;
-        this.defs.push(
-          `<filter id="${id}" x="-50%" y="-50%" width="200%" height="200%"><feDropShadow dx="${num(s.shadow.x / k)}" dy="${num(s.shadow.y / k)}" stdDeviation="${num(s.shadow.blur / 2 / k)}" flood-color="${esc(s.shadow.color)}"/></filter>`,
-        );
-        a += ` filter="url(#${id})"`;
-      }
+    // Размытие и смещение канвас задаёт в пикселях устройства — в единицах элемента делим на масштаб.
+    const k = Math.hypot(s.m[0], s.m[1]) || 1;
+    const parts: string[] = [];
+    if ((s.shadow.blur || s.shadow.x || s.shadow.y) && !/rgba\([^)]*,\s*0\)$/.test(s.shadow.color.replace(/\s/g, '')))
+      parts.push(
+        `<feDropShadow dx="${num(s.shadow.x / k)}" dy="${num(s.shadow.y / k)}" stdDeviation="${num(s.shadow.blur / 2 / k)}" flood-color="${esc(s.shadow.color)}"/>`,
+      );
+    const blur = /blur\(([\d.]+)px\)/.exec(s.filter)?.[1];
+    if (blur && Number(blur) > 0) parts.push(`<feGaussianBlur stdDeviation="${num(Number(blur) / k)}"/>`);
+    if (parts.length) {
+      const id = this.id('s');
+      this.defs.push(`<filter id="${id}" x="-50%" y="-50%" width="200%" height="200%">${parts.join('')}</filter>`);
+      a += ` filter="url(#${id})"`;
     }
     return a;
   }

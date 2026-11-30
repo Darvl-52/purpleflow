@@ -757,6 +757,10 @@ function DesignEditor({ chatId }: { chatId: string }) {
   // Дизайн-система: токены и стили текста для свойств; пересчёт — с каждой правкой (loaded меняется).
   // Общая система макета (если подключена): её токены — «ds:имя», новые токены из значений — туда.
   const lib = libState.libs.find((l) => l.alias === LIB_ALIAS) ?? libState.libs[0] ?? null;
+  // Признак правки макета или системы и библиотеки по псевдониму — одни и те же объекты, пока ничего не менялось.
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- новый объект — ровно когда сменился макет или система
+  const sysVersion = useMemo(() => ({}), [loaded, libState]);
+  const libImports = useMemo(() => importsOf(libState.libs), [libState]);
   const tokens = useMemo(
     () => [...(lib ? tokensOf(lib.raw, lib.alias) : []), ...tokensOf(raw.current)],
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -926,7 +930,7 @@ function DesignEditor({ chatId }: { chatId: string }) {
             <div className="design-side-pane design-side-system" hidden={side !== 'system'}>
               <DesignSystem
                 mock={raw.current}
-                version={[loaded, libState]}
+                version={sysVersion}
                 selected={selected}
                 commit={(ops) => void commit(ops)}
                 library={lib ? { ...lib, commit: (ops) => void commitTo(lib.file, ops) } : null}
@@ -935,6 +939,12 @@ function DesignEditor({ chatId }: { chatId: string }) {
                 onCreate={() => void createLibrary()}
                 onConnect={(f) => void connectLibrary(f)}
                 onExtract={() => void extractLocal()}
+                imports={libImports}
+                frame={root}
+                onSelect={(p) => {
+                  const n = doc ? nodeAt(doc, p) : null;
+                  if (n) setSelected(n);
+                }}
               />
             </div>
             <PaneHandle side="right" label="Ширина дерева" handle={layers.handle} />

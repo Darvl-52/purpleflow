@@ -22,6 +22,7 @@ import {
   type TokenType,
 } from '../lib/designTokens';
 import { ColorField, NumField, TextField } from './DesignInspector';
+import { DesignLint } from './DesignLint';
 
 const DEFAULTS: Record<TokenType, unknown> = { color: '#8A74EE', number: 16, string: 'Inter', boolean: true };
 const GROUPS: { type: TokenType; title: string; add: string; base: string }[] = [
@@ -298,7 +299,15 @@ export function DesignSystem({
   onCreate,
   onConnect,
   onExtract,
+  imports,
+  frame,
+  onSelect,
 }: {
+  /** Библиотеки макета по псевдониму — для проверки. */
+  imports: Record<string, RawPen>;
+  /** Фрейм верхнего уровня выделенного — проверить его одного, задать строгость. */
+  frame: PenNode | null;
+  onSelect: (path: string) => void;
   mock: RawPen | null;
   version: unknown;
   selected: PenNode | null;
@@ -347,6 +356,7 @@ export function DesignSystem({
           </div>
         </div>
       )}
+      <DesignLint mock={mock} imports={imports} version={version} frame={frame} commit={commit} library={library} onSelect={onSelect} />
       {library && (
         <TokenSet
           raw={library.raw}

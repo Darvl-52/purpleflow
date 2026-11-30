@@ -19,7 +19,12 @@ import {
   Lock,
   Minus,
   MoveDiagonal,
+  FlipHorizontal2,
+  FlipVertical2,
   Plus,
+  RotateCw,
+  RotateCwSquare,
+  Scan,
   Shrink,
   SquareRoundCorner,
 } from 'lucide-react';
@@ -228,6 +233,7 @@ export function FillList({
   const list = asList(node[prop]).map(asObj);
   const write = (next: PaintObj[]) => set({ [prop]: packFills(next) });
   const label = prop === 'fill' ? 'заливку' : 'обводку';
+  const [openGrad, setOpenGrad] = useState<number | null>(null);
   if (list.length <= 1 && bound && (list[0]?.type ?? 'color') === 'color' && list[0]?.enabled !== false && (list[0]?.opacity ?? 1) === 1)
     return <>{bound}</>;
   return (
@@ -258,7 +264,17 @@ export function FillList({
                   .pop()}
               </button>
             ) : (
-              <span className="insp-paint-kind">Градиент</span>
+              <button
+                type="button"
+                className={`insp-paint-kind is-grad ${openGrad === i ? 'is-open' : ''}`}
+                aria-label={`Градиент: ${label} ${i + 1}`}
+                aria-expanded={openGrad === i}
+                disabled={disabled}
+                onClick={() => setOpenGrad(openGrad === i ? null : i)}
+              >
+                <span className="insp-grad-swatch" style={{ background: gradientCss(p) }} />
+                {GRAD_NAMES[String(p.gradientType ?? 'linear')] ?? 'Градиент'}
+              </button>
             )}
             <NumField
               glyph={<Blend size={12} />}
@@ -288,6 +304,9 @@ export function FillList({
             >
               <Minus size={13} />
             </button>
+            {openGrad === i && p.type === 'gradient' && (
+              <GradientEditor paint={p} label={`${label} ${i + 1}`} disabled={disabled} onChange={(q) => upd(q)} />
+            )}
           </li>
         );
       })}
@@ -295,10 +314,176 @@ export function FillList({
   );
 }
 
-/** «+» в шапке секции: ещё один слой заливки (поверх). */
-export function addPaint(node: PenNode, prop: 'fill' | 'stroke'): Props {
+const GRAD_NAMES: Record<string, string> = { linear: 'Линейный', radial: 'Радиальный', angular: 'Угловой' };
+type Stop = { color: string; position: number };
+const stopsOf = (p: PaintObj): Stop[] =>
+  (Array.isArray(p.colors) ? (p.colors as Stop[]) : []).map((c) => ({ color: String(c.color ?? '#000000'), position: num(c.position) }));
+
+/** Образец градиента для кнопки — тем же CSS, что и правило отрисовки (rotation — как в CSS). */
+export function gradientCss(p: PaintObj): string {
+  const stops = stopsOf(p)
+    .map((c) => `${c.color} ${Math.round(c.position * 100)}%`)
+    .join(', ');
+  if (!stops) return 'transparent';
+  const rot = num(p.rotation);
+  if (p.gradientType === 'radial') return `radial-gradient(circle, ${stops})`;
+  if (p.gradientType === 'angular') return `conic-gradient(from ${rot}deg, ${stops})`;
+  return `linear-gradient(${rot}deg, ${stops})`;
+}
+
+function GradientEditor({
+  paint,
+  label,
+  disabled,
+  onChange,
+}: {
+  paint: PaintObj;
+  label: string;
+  disabled: boolean;
+  onChange: (q: Partial<PaintObj>) => void;
+}) {
+  const stops = stopsOf(paint);
+  const setStops = (next: Stop[]) => onChange({ colors: [...next].sort((a, b) => a.position - b.position) });
+  return (
+    <div className="insp-grad" role="group" aria-label={`Градиент: ${label}`}>
+      <Segmented
+        label={`Вид градиента: ${label}`}
+        value={String(paint.gradientType ?? 'linear')}
+        disabled={disabled}
+        onChange={(v) => onChange({ gradientType: v })}
+        options={Object.entries(GRAD_NAMES).map(([value, name]) => ({
+          value,
+          label: name,
+          icon: <span className="insp-seg-text">{name}</span>,
+        }))}
+      />
+      {paint.gradientType !== 'radial' && (
+        <NumField
+          glyph={<RotateCw size={12} />}
+          label={`Угол градиента: ${label}`}
+          suffix="°"
+          value={num(paint.rotation)}
+          disabled={disabled}
+          onCommit={(v) => onChange({ rotation: ((v % 360) + 360) % 360 })}
+        />
+      )}
+      {stops.map((c, k) => (
+        <div key={k} className="insp-stop">
+          <ColorField
+            label={`Цвет точки ${k + 1}: ${label}`}
+            value={c.color}
+            disabled={disabled}
+            bare
+            onCommit={(v) => v && setStops(stops.map((x, j) => (j === k ? { ...x, color: v } : x)))}
+          />
+          <NumField
+            glyph="%"
+            label={`Положение точки ${k + 1}: ${label}`}
+            min={0}
+            max={100}
+            value={Math.round(c.position * 100)}
+            disabled={disabled}
+            onCommit={(v) => setStops(stops.map((x, j) => (j === k ? { ...x, position: v / 100 } : x)))}
+          />
+          <button
+            type="button"
+            className="insp-icon-btn"
+            aria-label={`Убрать точку ${k + 1}: ${label}`}
+            disabled={disabled || stops.length <= 2}
+            onClick={() => setStops(stops.filter((_, j) => j !== k))}
+          >
+            <Minus size={13} />
+          </button>
+        </div>
+      ))}
+      <button
+        type="button"
+        className="insp-add"
+        disabled={disabled}
+        onClick={() => {
+          const last = stops[stops.length - 1];
+          setStops([...stops, { color: last?.color ?? '#FFFFFF', position: Math.min(1, (last?.position ?? 0.5) + 0.25) }]);
+        }}
+      >
+        <Plus size={13} /> Точка градиента
+      </button>
+    </div>
+  );
+}
+
+/** Ещё один слой заливки или обводки (поверх): сплошной или градиент. */
+export function addPaint(node: PenNode, prop: 'fill' | 'stroke', kind: 'color' | 'linear' | 'radial' = 'color'): Props {
   const list = asList(node[prop]).map(asObj);
-  return { [prop]: packFills([...list, { type: 'color', color: list.length ? '#FFFFFF80' : '#000000' }]) };
+  const base = list.find((p) => p.type === 'color')?.color ?? '#8A74EE';
+  const paint: PaintObj =
+    kind === 'color'
+      ? { type: 'color', color: list.length ? '#FFFFFF80' : '#000000' }
+      : {
+          type: 'gradient',
+          gradientType: kind,
+          ...(kind === 'linear' ? { rotation: 180 } : {}),
+          colors: [
+            { color: base, position: 0 },
+            { color: '#FFFFFF00', position: 1 },
+          ],
+        };
+  return { [prop]: packFills([...list, paint]) };
+}
+
+/** «+» в шапке заливки или обводки: меню — цвет или градиент. */
+export function AddPaint({
+  node,
+  prop,
+  disabled,
+  set,
+}: {
+  node: PenNode;
+  prop: 'fill' | 'stroke';
+  disabled: boolean;
+  set: (p: Props) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useOutside(open, [box], () => setOpen(false));
+  const what = prop === 'fill' ? 'заливка' : 'обводка';
+  return (
+    <div className="insp-add-menu" ref={box}>
+      <button
+        type="button"
+        className="insp-icon-btn"
+        aria-label={`Ещё ${what}`}
+        title={`Ещё слой: ${what}`}
+        disabled={disabled}
+        onClick={() => setOpen(!open)}
+      >
+        <Plus size={14} />
+      </button>
+      {open && (
+        <div className="insp-picker insp-menu" role="menu">
+          {(
+            [
+              ['color', 'Цвет'],
+              ['linear', 'Линейный градиент'],
+              ['radial', 'Радиальный градиент'],
+            ] as const
+          ).map(([k, name]) => (
+            <button
+              key={k}
+              type="button"
+              role="menuitem"
+              className="insp-picker-row"
+              onClick={() => {
+                setOpen(false);
+                set(addPaint(node, prop, k));
+              }}
+            >
+              {name}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
 }
 
 // ——— Эффекты: тени и размытие ———
@@ -318,6 +503,7 @@ const packEffects = (l: Effect[]) => (l.length ? (l.length === 1 ? l[0] : l) : n
 
 export const EFFECT_KINDS: { label: string; make: () => Effect }[] = [
   { label: 'Тень', make: () => ({ type: 'shadow', shadowType: 'outer', color: '#00000040', offset: { x: 0, y: 4 }, blur: 12 }) },
+  { label: 'Внутренняя тень', make: () => ({ type: 'shadow', shadowType: 'inner', color: '#00000040', offset: { x: 0, y: 2 }, blur: 8 }) },
   { label: 'Размытие слоя', make: () => ({ type: 'blur', radius: 8 }) },
   { label: 'Размытие фона', make: () => ({ type: 'background_blur', radius: 16 }) },
 ];
@@ -480,6 +666,129 @@ export function ExportBox({ onExport, busy }: { onExport: (format: 'png' | 'svg'
       <Button tone="quiet" icon={<Download size={14} />} busy={busy} onClick={() => onExport(format, scale)}>
         Экспортировать
       </Button>
+    </div>
+  );
+}
+
+// ——— Отражение и поворот на 90° ———
+
+export function TransformTools({ node, disabled, set }: { node: PenNode; disabled: boolean; set: (p: Props) => void }) {
+  const rot = num(node.rotation);
+  return (
+    <div className="insp-align-group insp-tools" role="group" aria-label="Отражение и поворот">
+      <button
+        type="button"
+        aria-label="Отразить по горизонтали"
+        title="Отразить по горизонтали"
+        aria-pressed={node.flipX === true}
+        className={node.flipX === true ? 'is-on' : ''}
+        disabled={disabled}
+        onClick={() => set({ flipX: node.flipX === true ? null : true })}
+      >
+        <FlipHorizontal2 size={14} />
+      </button>
+      <button
+        type="button"
+        aria-label="Отразить по вертикали"
+        title="Отразить по вертикали"
+        aria-pressed={node.flipY === true}
+        className={node.flipY === true ? 'is-on' : ''}
+        disabled={disabled}
+        onClick={() => set({ flipY: node.flipY === true ? null : true })}
+      >
+        <FlipVertical2 size={14} />
+      </button>
+      <button
+        type="button"
+        aria-label="Повернуть на 90° по часовой"
+        title="Повернуть на 90° по часовой"
+        disabled={disabled}
+        // Поворот в .pen — против часовой стрелки.
+        onClick={() => set({ rotation: (((rot - 90) % 360) + 360) % 360 || null })}
+      >
+        <RotateCwSquare size={14} />
+      </button>
+    </div>
+  );
+}
+
+// ——— Вне раскладки родителя: блок ставится на место сам, раскладка его не двигает ———
+
+export function OutOfFlow({ node, disabled, set }: { node: PenNode; disabled: boolean; set: (p: Props) => void }) {
+  const p = node.$.parent;
+  if (!p || p.type !== 'frame' || (p.layout ?? 'horizontal') === 'none') return null;
+  const on = node.layoutPosition === 'absolute';
+  return (
+    <label className="insp-check" title="Раскладка родителя его не двигает: место — своими X и Y">
+      <input
+        type="checkbox"
+        checked={on}
+        disabled={disabled}
+        onChange={() =>
+          set(
+            on
+              ? { layoutPosition: null, x: null, y: null }
+              : { layoutPosition: 'absolute', x: Math.round(node.$.x), y: Math.round(node.$.y) },
+          )
+        }
+      />
+      Вне раскладки (своё место)
+    </label>
+  );
+}
+
+// ——— Поля: одно значение на все стороны или по каждой ———
+
+/** Поля в .pen: число, [вертикаль, горизонталь] или [верх, право, низ, лево]. */
+const sides = (v: unknown): number[] => {
+  if (Array.isArray(v)) {
+    const a = v.map((x) => num(x));
+    return a.length === 2 ? [a[0], a[1], a[0], a[1]] : a.length === 4 ? a : [a[0] ?? 0, a[0] ?? 0, a[0] ?? 0, a[0] ?? 0];
+  }
+  return [num(v), num(v), num(v), num(v)];
+};
+
+export function Padding({ node, disabled, set, field }: { node: PenNode; disabled: boolean; set: (p: Props) => void; field: ReactNode }) {
+  const each = Array.isArray(node.padding);
+  const v = sides(node.padding);
+  const toggle = (
+    <button
+      type="button"
+      className={`insp-icon-btn ${each ? 'is-on' : ''}`}
+      aria-label="Поля по сторонам"
+      aria-pressed={each}
+      title={each ? 'Одно значение полей' : 'Поля по каждой стороне'}
+      disabled={disabled}
+      onClick={() => set({ padding: each ? v[0] || null : v })}
+    >
+      <Scan size={13} />
+    </button>
+  );
+  if (!each)
+    return (
+      <div className="insp-with-btn">
+        {field}
+        {toggle}
+      </div>
+    );
+  const names = ['сверху', 'справа', 'снизу', 'слева'];
+  const glyphs = ['↑', '→', '↓', '←'];
+  return (
+    <div className="insp-corners">
+      <div className="insp-grid">
+        {v.map((x, i) => (
+          <NumField
+            key={i}
+            glyph={glyphs[i]}
+            label={`Поля ${names[i]}`}
+            min={0}
+            value={x}
+            disabled={disabled}
+            onCommit={(n) => set({ padding: v.map((old, j) => (j === i ? n : old)) })}
+          />
+        ))}
+      </div>
+      {toggle}
     </div>
   );
 }

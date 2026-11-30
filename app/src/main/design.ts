@@ -12,6 +12,8 @@ import http from 'node:http';
 import path from 'node:path';
 import { BrowserWindow, app, clipboard, dialog, ipcMain, type WebContents } from 'electron';
 import { nodesFromClipboard } from '../../../design/src/clipboard';
+import { fixOps, lintDesign, rawValues, tokensForLint } from '../../../design/src/lint';
+import type { PenFile } from '../../../design/src/types';
 import { applyOps, OpError, penFormat, stringifyPen, touched, type DesignOp, type RawNode, type RawPen } from '../../../design/src/ops';
 
 export interface Batch {
@@ -487,6 +489,13 @@ export const DESIGN_TOOLS: { name: string; description: string; inputSchema: Jso
     inputSchema: { type: 'object', properties: { value: {}, library: { type: 'string' } }, required: ['value'] },
   },
   {
+    name: 'design_lint',
+    write: true,
+    description:
+      'Проверка согласованности с дизайн-системой: где значения вписаны прямо, хотя есть токен (точно или почти), и частые значения без токена. path — один фрейм (по умолчанию весь макет). fix: true — привязать совпавшие и почти совпавшие к токенам одной правкой. Фреймы с metadata { lint: "free" } не проверяются.',
+    inputSchema: { type: 'object', properties: { path: pathProp, fix: { type: 'boolean' } } },
+  },
+  {
     name: 'design_image',
     write: true,
     description:
@@ -783,6 +792,44 @@ async function callTool(ctx: Ctx, name: string, args: Json) {
         return writeTo(lib, [{ op: 'var', name: full.slice(at + 1), value: args.value ?? null }]);
       }
       return write([{ op: 'var', name: full, value: args.value ?? null }]);
+    }
+    case 'design_lint': {
+      const imports: Record<string, PenFile> = {};
+      for (const [alias, f] of libraries(ctx.file, raw))
+        try {
+          imports[alias] = load(f).raw as unknown as PenFile;
+        } catch {
+          /* системы нет — проверяем по своим токенам */
+        }
+      const issues = lintDesign(raw, tokensForLint(raw as unknown as PenFile, imports), {
+        root: args.path ? String(args.path) : undefined,
+      });
+      const bindable = issues.filter((i) => i.kind !== 'raw');
+      const rawLine = () => {
+        const r = rawValues(issues).slice(0, 15);
+        return r.length
+          ? `Без токена, частые: ${r.map((x) => `${x.value} ×${x.count} (${x.props.join(', ')})`).join('; ')}`
+          : 'Значений без токена нет.';
+      };
+      if (args.fix && bindable.length) {
+        const ops = fixOps(raw, bindable);
+        const b = applyBatch(ctx.file, { session: ctx.session, by: 'agent', turn: ctx.turn, ops });
+        focus(b.touched, true);
+        return text(`Привязано к токенам: ${bindable.length} мест в ${ops.length} узлах.\n${rawLine()}`);
+      }
+      const groups = new Map<string, { n: number; ids: string[] }>();
+      for (const i of bindable) {
+        const k = `${i.kind === 'exact' ? '=' : '≈'} ${i.prop} ${i.value} → ${'$'}${i.token}`;
+        const g = groups.get(k) ?? { n: 0, ids: [] };
+        g.n++;
+        if (g.ids.length < 5) g.ids.push(i.path);
+        groups.set(k, g);
+      }
+      const lines = [`Можно привязать: ${bindable.length} мест (= совпал, ≈ почти).`];
+      for (const [k, g] of [...groups].sort((a, b) => b[1].n - a[1].n).slice(0, 40))
+        lines.push(`${k} ×${g.n}: ${g.ids.join(', ')}${g.n > g.ids.length ? ', …' : ''}`);
+      lines.push(rawLine());
+      return text(lines.join('\n'));
     }
     case 'design_themes': {
       const v = args.value;

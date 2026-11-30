@@ -312,6 +312,7 @@ export const DESIGN_TOOL_NAMES = [
   'design_remove',
   'design_variable',
   'design_themes',
+  'design_lint',
   'design_image',
   'design_export',
 ];

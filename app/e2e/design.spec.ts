@@ -488,6 +488,111 @@ test('дизайн: общая система — создать из токен
   }
 });
 
+test('дизайн: проверка согласованности — привязать к токенам, почти совпавшие, значение в токен, свободный фрейм, агент', async () => {
+  const box = makeSandbox();
+  const file = path.join(box.repo, 'lint.pen');
+  const pen = () => ({
+    version: '2.25',
+    variables: { brand: { type: 'color', value: '#8A74EE' }, 'space-m': { type: 'number', value: 16 } },
+    children: [
+      {
+        id: 'page',
+        type: 'frame',
+        name: 'Страница',
+        x: 0,
+        y: 0,
+        width: 400,
+        height: 300,
+        layout: 'vertical',
+        gap: 16,
+        fill: '#8A74EE',
+        children: [
+          { id: 'card', type: 'rectangle', name: 'Карточка', width: 100, height: 40, fill: '#8A75EE' },
+          { id: 'tag', type: 'rectangle', name: 'Метка', width: 40, height: 20, fill: '#123456' },
+          { id: 'tag2', type: 'rectangle', name: 'Метка 2', width: 40, height: 20, fill: '#123456' },
+        ],
+      },
+      { id: 'cover', type: 'frame', name: 'Обложка', x: 500, y: 0, width: 200, height: 200, fill: '#8A74EE' },
+    ],
+  });
+  fs.writeFileSync(file, JSON.stringify(pen()));
+  type N = Record<string, unknown> & { children?: N[] };
+  type Doc = { variables: Record<string, unknown>; children: N[] };
+  const read = () => JSON.parse(fs.readFileSync(file, 'utf8')) as Doc;
+  const node = (id: string) => {
+    const walk = (l: N[]): N | undefined => {
+      for (const n of l) {
+        if (n.id === id) return n;
+        const r = n.children && walk(n.children);
+        if (r) return r;
+      }
+    };
+    return walk(read().children);
+  };
+  const l = await launch(box);
+  const { page } = l;
+  try {
+    await page.getByRole('button', { name: 'Проекты' }).click();
+    await openRepoProject(page);
+    await page.getByRole('button', { name: 'Создать', exact: true }).first().click();
+    await page.getByRole('menuitem', { name: /Дизайн/ }).click();
+    await page
+      .getByRole('list', { name: 'Макеты в проекте' })
+      .getByRole('button', { name: /lint\.pen/ })
+      .click();
+    await expect(page.getByLabel('Название сессии')).toHaveValue('lint');
+
+    // Обложка — свободный фрейм: проверка его не трогает.
+    await page
+      .locator('.design-frames')
+      .getByRole('button', { name: /Обложка/ })
+      .click();
+    await panel(page, 'Система');
+    await page.getByRole('button', { name: 'Проверить согласованность' }).click();
+    await page.getByLabel('Фрейм свободный — не проверять').click();
+    await expect.poll(() => node('cover')?.metadata).toEqual({ type: 'purpleflow', lint: 'free' });
+
+    // Совпавшие с токеном — привязать все: заливка и отступ страницы; обложка — нет.
+    const check = page.getByRole('region', { name: 'Проверка' });
+    await expect(check.getByRole('list', { name: 'Совпадают с токеном' })).toContainText('brand');
+    await check.getByRole('button', { name: 'Привязать все' }).click();
+    await expect.poll(() => node('page')?.fill).toBe('$brand');
+    expect(node('page')?.gap).toBe('$space-m');
+    expect(node('cover')?.fill).toBe('#8A74EE');
+
+    // Почти совпавший цвет — к ближайшему токену.
+    await check.getByRole('button', { name: 'Привязать к ближайшим' }).click();
+    await expect.poll(() => node('card')?.fill).toBe('$brand');
+
+    // Частое значение без токена — в новый токен, оба места привязаны.
+    const raws = check.getByRole('list', { name: 'Без токена' });
+    await expect(raws).toContainText('заливка · 2');
+    await raws.getByRole('button', { name: 'В токен' }).click();
+    await check.getByLabel('Имя нового токена').fill('accent');
+    await check.getByLabel('Имя нового токена').press('Enter');
+    await expect.poll(() => node('tag')?.fill).toBe('$accent');
+    expect(node('tag2')?.fill).toBe('$accent');
+    expect(read().variables.accent).toEqual({ type: 'color', value: '#123456' });
+    await expect(check).toContainText('Всё по системе');
+
+    // Агент: design_lint видит и привязывает сам.
+    // Файл переписан снаружи — ждём, пока редактор его перечитает: проверка снова находит совпадения.
+    fs.writeFileSync(file, JSON.stringify(pen()));
+    await expect(check.getByRole('list', { name: 'Совпадают с токеном' })).toBeVisible({ timeout: 15_000 });
+    const input = composer(page);
+    await input.fill('ДИЗАЙН_ПРОВЕРКА');
+    await input.press('Enter');
+    await expect.poll(() => node('page')?.fill, { timeout: 30_000 }).toBe('$brand');
+    expect(node('card')?.fill).toBe('$brand');
+    await panel(page, 'Чат');
+    await expect(page.locator('.design-side-chat .chat-msg.is-assistant').last()).toContainText('Привязано к токенам: 4 мест');
+    expect(l.errors).toEqual([]);
+  } finally {
+    await quit(l);
+    box.cleanup();
+  }
+});
+
 test('дизайн: свойства — растянуть и по содержимому, выровнять в родителе, углы, обрезка, слои заливки, тени и размытие, экспорт 3×', async () => {
   const box = makeSandbox();
   const file = path.join(box.repo, 'props.pen');
@@ -577,6 +682,7 @@ test('дизайн: свойства — растянуть и по содерж
 
     // Слои заливки: второй поверх, его можно скрыть.
     await inspector.getByRole('button', { name: 'Ещё заливка' }).click();
+    await page.getByRole('menuitem', { name: 'Цвет', exact: true }).click();
     await expect
       .poll(() => node('dot')?.fill)
       .toEqual([
@@ -588,7 +694,7 @@ test('дизайн: свойства — растянуть и по содерж
 
     // Эффекты: тень и размытие фона.
     await inspector.getByRole('button', { name: 'Добавить эффект' }).click();
-    await page.getByRole('menuitem', { name: 'Тень' }).click();
+    await page.getByRole('menuitem', { name: 'Тень', exact: true }).click();
     await expect.poll(() => (node('dot')?.effect as { type?: string } | undefined)?.type).toBe('shadow');
     await inspector.getByRole('button', { name: 'Добавить эффект' }).click();
     await page.getByRole('menuitem', { name: 'Размытие фона' }).click();
@@ -598,6 +704,50 @@ test('дизайн: свойства — растянуть и по содерж
     await inspector.getByLabel('Размытие фона: радиус').fill('24');
     await inspector.getByLabel('Размытие фона: радиус').press('Enter');
     await expect.poll(() => (node('dot')?.effect as { radius?: number }[] | undefined)?.[1]?.radius).toBe(24);
+
+    // Отразить и повернуть на 90° по часовой (в .pen поворот — против часовой).
+    await inspector.getByRole('button', { name: 'Отразить по горизонтали' }).click();
+    await expect.poll(() => node('dot')?.flipX).toBe(true);
+    await inspector.getByRole('button', { name: 'Повернуть на 90° по часовой' }).click();
+    await expect.poll(() => node('dot')?.rotation).toBe(270);
+
+    // Внутренняя тень и слой градиента с углом.
+    await inspector.getByRole('button', { name: 'Добавить эффект' }).click();
+    await page.getByRole('menuitem', { name: 'Внутренняя тень' }).click();
+    await expect
+      .poll(() => ((node('dot')?.effect ?? []) as { shadowType?: string }[]).map?.((e) => e.shadowType))
+      .toEqual(['outer', undefined, 'inner']);
+    await inspector.getByRole('button', { name: 'Ещё заливка' }).click();
+    await page.getByRole('menuitem', { name: 'Линейный градиент' }).click();
+    await expect.poll(() => (node('dot')?.fill as { type?: string }[] | undefined)?.[2]?.type).toBe('gradient');
+    await inspector.getByRole('button', { name: 'Градиент: заливку 3' }).click();
+    await inspector.getByLabel('Угол градиента: заливку 3').fill('90');
+    await inspector.getByLabel('Угол градиента: заливку 3').press('Enter');
+    await expect.poll(() => (node('dot')?.fill as { rotation?: number }[] | undefined)?.[2]?.rotation).toBe(90);
+
+    // Обводка — слоями: добавить и ещё один.
+    await inspector
+      .getByRole('region', { name: 'Обводка' })
+      .or(inspector.locator('.insp-section', { hasText: 'Обводка' }))
+      .getByRole('button', { name: 'Добавить' })
+      .first()
+      .click();
+    await expect.poll(() => node('dot')?.stroke).toBe('#000000');
+    await inspector.getByRole('button', { name: 'Ещё обводка' }).click();
+    await page.getByRole('menuitem', { name: 'Цвет', exact: true }).click();
+    await expect.poll(() => (node('dot')?.stroke as unknown[] | undefined)?.length).toBe(2);
+
+    // В раскладке: блок вне раскладки — своё место; поля фрейма — по сторонам.
+    await pick(/Колонка/, /Полоса/);
+    await inspector.getByLabel('Вне раскладки (своё место)').click();
+    await expect.poll(() => node('bar')?.layoutPosition).toBe('absolute');
+    expect(typeof node('bar')?.x).toBe('number');
+    await pick(/Колонка/);
+    await inspector.getByRole('button', { name: 'Поля по сторонам' }).click();
+    await expect.poll(() => node('col')?.padding).toEqual([0, 0, 0, 0]);
+    await inspector.getByLabel('Поля слева').fill('24');
+    await inspector.getByLabel('Поля слева').press('Enter');
+    await expect.poll(() => node('col')?.padding).toEqual([0, 0, 0, 24]);
 
     // Обрезка содержимого — у фрейма.
     await pick(/Свободный/);

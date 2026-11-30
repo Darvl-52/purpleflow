@@ -217,6 +217,31 @@ function drawShadows(rc: RenderCtx, n: PenNode, path: Path2D): void {
   }
 }
 
+/** Внутренняя тень: внутри контура заливаем «всё, кроме фигуры» — от её края внутрь падает тень. */
+function drawInnerShadows(rc: RenderCtx, n: PenNode, path: Path2D): void {
+  if (!n.effect) return;
+  const list = (Array.isArray(n.effect) ? n.effect : [n.effect]) as Shadow[];
+  const ctx = rc.ctx;
+  for (const s of list) {
+    if (s.type !== 'shadow' || s.enabled === false || s.shadowType !== 'inner' || !s.color) continue;
+    const m = ctx.getTransform();
+    const ox = s.offset?.x ?? 0;
+    const oy = s.offset?.y ?? 0;
+    const hole = new Path2D();
+    hole.rect(-1e5, -1e5, 2e5, 2e5);
+    hole.addPath(path);
+    ctx.save();
+    ctx.clip(path);
+    ctx.shadowColor = s.color;
+    ctx.shadowBlur = (s.blur ?? 0) * rc.scale;
+    ctx.shadowOffsetX = m.a * ox + m.c * oy;
+    ctx.shadowOffsetY = m.b * ox + m.d * oy;
+    ctx.fillStyle = '#000';
+    ctx.fill(hole, 'evenodd');
+    ctx.restore();
+  }
+}
+
 // ---------- размытие ----------
 
 type Blur = { type: string; radius?: number; enabled?: boolean };
@@ -230,8 +255,9 @@ const blurOf = (n: PenNode, type: 'blur' | 'background_blur'): number => {
 /** Размытие фона под фигурой (стекло): уже нарисованное под ней — размытой копией внутри её контура. */
 function drawBackdropBlur(rc: RenderCtx, n: PenNode, path: Path2D): void {
   const r = blurOf(n, 'background_blur');
-  if (!r) return;
   const ctx = rc.ctx;
+  // Нужен настоящий холст под рисунком (в SVG-экспорте его нет — там размытие фона пропускается).
+  if (!r || !(ctx.canvas && 'width' in ctx.canvas)) return;
   ctx.save();
   ctx.clip(path);
   ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -243,10 +269,23 @@ function drawBackdropBlur(rc: RenderCtx, n: PenNode, path: Path2D): void {
 
 // ---------- обводка ----------
 
+/** Обводка — всеми видимыми слоями по порядку (у каждого своя непрозрачность). */
 function drawStroke(n: PenNode, ctx: CanvasRenderingContext2D, path: Path2D): void {
   const { w, h } = n.$;
-  const style = firstStyle(ctx, n.stroke, w, h);
-  if (!style) return;
+  for (const p of paints(n.stroke)) {
+    if (typeof p !== 'string' && p.enabled === false) continue;
+    const style = toStyle(ctx, p, w, h);
+    if (!style) continue;
+    const alpha = typeof p !== 'string' && p.opacity != null ? p.opacity : 1;
+    ctx.save();
+    ctx.globalAlpha *= alpha;
+    strokeOnce(n, ctx, path, style);
+    ctx.restore();
+  }
+}
+
+function strokeOnce(n: PenNode, ctx: CanvasRenderingContext2D, path: Path2D, style: Style): void {
+  const { w, h } = n.$;
   const sw = n.strokeWidth ?? 1;
   if (typeof sw === 'object') {
     // разные толщины по сторонам — рисуем полосы внутри фигуры
@@ -504,6 +543,7 @@ export function drawNode(rc: RenderCtx, n: PenNode, cull = true): void {
         drawShadows(rc, n, path);
         if ('filter' in ctx) drawBackdropBlur(rc, n, path);
         fillShape(rc, n, path);
+        drawInnerShadows(rc, n, path);
       }
       if (n.children?.length) {
         const clip = n.clip && path;

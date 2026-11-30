@@ -214,6 +214,25 @@ if (/ДИЗАЙН_СИСТЕМА/.test(prompt)) {
   reply(`${lib} | ${brand} | ${set}`);
 }
 
+// ДИЗАЙН_ПРОВЕРКА: агент проверяет макет на согласованность с системой и привязывает найденное (design_lint, fix).
+if (/ДИЗАЙН_ПРОВЕРКА/.test(prompt)) {
+  const cfg = opt('--mcp-config');
+  const server = cfg ? JSON.parse(cfg).mcpServers?.['purpleflow-design'] : null;
+  if (!server) reply('MCP дизайна не подключён');
+  const call = async (name, args) => {
+    const r = await fetch(server.url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }),
+    });
+    const j = await r.json();
+    return j.result?.content?.[0]?.text ?? JSON.stringify(j.error);
+  };
+  const report = await call('design_lint', {});
+  const fixed = await call('design_lint', { fix: true });
+  reply(`${report.split('\n')[0]} | ${fixed.split('\n')[0]}`);
+}
+
 // НАРИСУЙ_КОТА: «вызов» generate_image MCP PurpleSchool — если окно подключило сервер (--mcp-config) и ключ пришёл
 // в окружении. Ссылка на картинку — с того же фейкового сервера, что и MCP.
 if (/НАРИСУЙ_КОТА/.test(prompt)) {

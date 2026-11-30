@@ -2218,3 +2218,195 @@ body.is-scrubbing {
   font-size: var(--fs-12);
   font-weight: 500;
 }
+/* Градиент в списке заливок: образец-кнопка, под строкой — редактор (вид, угол, точки). */
+.insp-paint-kind.is-grad {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.insp-paint-kind.is-grad:hover,
+.insp-paint-kind.is-open {
+  box-shadow: inset 0 0 0 1px var(--line-3);
+  color: var(--text-1);
+}
+.insp-grad-swatch {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.15);
+}
+.insp-grad {
+  display: flex;
+  grid-column: 1 / -1;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-radius: 10px;
+  background: var(--bg-1);
+  box-shadow: inset 0 0 0 1px var(--line);
+  animation: popIn 0.2s var(--ease-soft) both;
+}
+.insp-stop {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 72px auto;
+  gap: 4px;
+  align-items: center;
+}
+
+/* ——— «Проверка» во вкладке «Система» ——— */
+.ds-lint {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ds-lint.is-on {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--bg-1);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.ds-lint-scope {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ds-ellipsis {
+  overflow: hidden;
+  max-width: 100%;
+  padding: 0 6px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ds-lint-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.ds-lint-sec-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--text-2);
+  font-size: var(--fs-12);
+}
+.ds-lint-sec-head .ds-link {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  color: var(--accent);
+}
+.ds-lint-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px 8px;
+  align-items: center;
+  padding: 4px 6px;
+  border-radius: 8px;
+  animation: popIn 0.2s var(--ease-soft) both;
+}
+.ds-lint-row:hover {
+  background: var(--bg-3);
+}
+.ds-lint-main {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  min-width: 0;
+  color: var(--text-1);
+  font-size: var(--fs-12);
+  text-align: left;
+}
+.ds-lint-main > svg {
+  flex: none;
+  color: var(--accent);
+}
+.ds-lint-chev {
+  color: var(--text-4) !important;
+  transition: transform 0.2s var(--ease);
+}
+.ds-lint-main[aria-expanded='true'] .ds-lint-chev {
+  transform: rotate(90deg);
+}
+.ds-lint-num {
+  min-width: 24px;
+  font-variant-numeric: tabular-nums;
+}
+.ds-lint-arrow {
+  color: var(--text-4);
+}
+.ds-lint-token {
+  overflow: hidden;
+  font-family: var(--mono, ui-monospace, monospace);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ds-lint-main .ds-uses {
+  margin-left: auto;
+  white-space: nowrap;
+}
+.ds-lint-nodes {
+  display: flex;
+  grid-column: 1 / -1;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 2px 0 4px 18px;
+  padding: 0;
+  list-style: none;
+}
+.ds-lint-nodes button {
+  padding: 2px 8px;
+  border-radius: var(--r-pill);
+  background: var(--bg-4);
+  color: var(--text-2);
+  font-size: var(--fs-12);
+}
+.ds-lint-nodes button:hover {
+  color: var(--text-1);
+}
+/* Строка проверки — в две линии: «значение → токен» во всю ширину, под ней — где и сколько, и «Привязать». */
+.ds-lint-row > .ds-lint-main:not(.is-static) {
+  grid-column: 1 / -1;
+}
+.ds-lint-meta {
+  padding-left: 18px;
+}
+.ds-lint-token {
+  flex: 1;
+  min-width: 0;
+}
+.ds-lint .insp-add {
+  text-align: left;
+}
+.ds-lib .insp-add {
+  text-align: left;
+}
+/* Явная сетка строки проверки: у .ds-uses своя grid-area из списка токенов — здесь она не нужна. */
+.ds-lint-row {
+  grid-template-areas:
+    'main main'
+    'meta act';
+}
+.ds-lint-row > .ds-lint-main {
+  grid-area: main;
+}
+.ds-lint-row > .ds-lint-meta {
+  grid-area: meta;
+  margin: 0;
+}
+.ds-lint-row > .ds-lint-act {
+  grid-area: act;
+}
+.ds-lint-row > .ds-lint-nodes {
+  grid-column: 1 / -1;
+  grid-row: 3;
+}
+.ds-lint-row.is-raw {
+  grid-template-areas: 'main act';
+}
+.ds-lint-row.is-raw > :last-child {
+  grid-area: act;
+}
+.ds-lint-main .ds-uses {
+  grid-area: auto;
+}
