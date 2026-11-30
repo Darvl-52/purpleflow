@@ -52,7 +52,7 @@ export function codexProxyBase(p: NonNullable<AgentRunOptions['proxy']>): string
 export function codexArgs(
   o: Pick<
     CodexOptions,
-    'cwd' | 'model' | 'effort' | 'sandbox' | 'proxy' | 'images' | 'userConfig' | 'persist' | 'resumeThread' | 'mcpApprove' | 'media'
+    'cwd' | 'model' | 'effort' | 'sandbox' | 'proxy' | 'images' | 'userConfig' | 'persist' | 'resumeThread' | 'mcpApprove' | 'media' | 'mcp'
   >,
   extra: { schemaFile?: string; lastFile: string },
 ): string[] {
@@ -92,6 +92,11 @@ export function codexArgs(
       `mcp_servers.${MEDIA_MCP_NAME}.bearer_token_env_var="${MEDIA_KEY_ENV}"`,
     );
     for (const tool of MEDIA_TOOLS) args.push('-c', `mcp_servers.${MEDIA_MCP_NAME}.tools.${tool}.approval_mode="approve"`);
+  }
+  for (const m of o.mcp ?? []) {
+    if (!MCP_NAME.test(m.name)) continue;
+    args.push('-c', `mcp_servers.${m.name}.url=${JSON.stringify(m.url)}`);
+    for (const tool of m.tools) if (MCP_NAME.test(tool)) args.push('-c', `mcp_servers.${m.name}.tools.${tool}.approval_mode="approve"`);
   }
   // Имя — ключ TOML без кавычек: пропускаем только безопасные.
   for (const t of o.mcpApprove ?? [])

@@ -246,6 +246,9 @@ export const CORE_METHODS: Record<CoreMethod, true> = {
   getChatDiff: true,
   getChatChangedFiles: true,
   listChatFiles: true,
+  listDesignFiles: true,
+  readDesignFile: true,
+  newDesignFile: true,
   chatWorkDir: true,
   controlChatBrowser: true,
   chatBrowserAvailable: true,
@@ -321,6 +324,10 @@ export interface PurpleFlowBridge {
   /** Путь на диске у перетащенного файла или папки; пусто — не с диска (например, из буфера). */
   pathForFile(file: File): string;
   pickFile(): Promise<string | null>;
+  /** Открыть макет .pen; dir — папка, с которой начать. */
+  pickDesign(dir?: string): Promise<string | null>;
+  /** Место для нового макета .pen; dir — папка по умолчанию. */
+  saveDesign(dir?: string): Promise<string | null>;
   openPath(p: string): Promise<void>;
   /** Вкладка «Браузер»: эмуляция телефона для webview по его webContentsId. */
   previewEmulate(webContentsId: number, mobile: boolean): Promise<void>;
@@ -333,6 +340,45 @@ export interface PurpleFlowBridge {
   /** Сохранить картинку из чата через системный диалог; путь к файлу или null — отменили. */
   mediaSave(data: Uint8Array, name: string): Promise<string | null>;
   /** Терминал панели чата: оболочка пользователя в PTY (main-процесс). */
+  /** Сессии дизайна: живой документ .pen в main — один на файл, правки операциями. */
+  design: {
+    open(file: string): Promise<{ raw: DesignRaw; version: number }>;
+    close(file: string): Promise<void>;
+    /** Правка человека; ответ — применённые операции (с id новых узлов). */
+    apply(file: string, session: string, ops: DesignOpWire[]): Promise<{ version: number; applied: DesignOpWire[] }>;
+    /** Отменить ход агента (turn) или последнюю правку человека сессии. */
+    undo(
+      file: string,
+      o: { session: string; turn?: string; force?: boolean },
+    ): Promise<{ ok: true; version: number } | { ok: false; conflicts: string[]; nothing?: boolean }>;
+    /** Повторить отменённую правку человека (⇧⌘Z). */
+    redo(file: string, session: string): Promise<{ ok: boolean; version: number }>;
+    /** Картинку (путь или ссылку) — в <макет>.assets/; ответ — путь для заливки, относительно макета. */
+    addImage(file: string, image: string): Promise<string>;
+    /** Выбрать картинку на диске. */
+    pickImage(): Promise<string | null>;
+    /** Библиотеки .lib.pen (общая дизайн-система) в папке. */
+    libraries(dir: string): Promise<string[]>;
+    /** Создать библиотеку .lib.pen (файла ещё нет). */
+    createLibrary(file: string, raw: DesignRaw): Promise<string>;
+    /** Блоки из буфера, скопированные в Pen или Figma; null — в буфере не они. */
+    clipboard(): Promise<
+      { source: 'pen' | 'figma'; nodes: DesignRawNode[]; variables?: Record<string, unknown>; skipped: string[] } | { error: string } | null
+    >;
+    /** Ходы агента сессии, в которых он правил макет. */
+    turns(file: string, session: string): Promise<string[]>;
+    onEvent(fn: (e: DesignEventWire) => void): () => void;
+    /** Main просит отрисовать узел (скриншот или экспорт для агента); ответ — reply. */
+    onRender(
+      fn: (req: { id: string; file: string; path?: string; scale: number; format: 'png' | 'svg'; fit?: number }) => void,
+    ): () => void;
+    /** Превью макета (первый фрейм) — PNG; null — не вышло. */
+    thumb(file: string): Promise<Uint8Array | null>;
+    reply(
+      id: string,
+      result: { ok: true; data: Uint8Array; mime: string; width: number; height: number } | { ok: false; error: string },
+    ): Promise<void>;
+  };
   terminal: {
     open(o: { cwd: string; cols: number; rows: number }): Promise<number>;
     write(id: number, data: string): void;
@@ -387,7 +433,15 @@ export interface PurpleFlowBridge {
 
 // Сообщения main ↔ utilityProcess.
 export type HostRequest =
-  | { kind: 'init'; dataDir: string; promptsDir: string; settings: unknown; chatWeb?: { port: number; key: string } }
+  | {
+      kind: 'init';
+      dataDir: string;
+      promptsDir: string;
+      settings: unknown;
+      chatWeb?: { port: number; key: string };
+      /** MCP-сервер дизайна (main): ядро подписывает адрес хода агента в сессии дизайна. */
+      design?: { port: number; key: string };
+    }
   | { kind: 'settings'; settings: unknown }
   | { kind: 'call'; id: number; method: CoreMethod; args: unknown[] }
   | { kind: 'shutdown'; id: number };
@@ -398,3 +452,18 @@ export type HostMessage =
   | { kind: 'event'; event: CoreEvent }
   | { kind: 'reply'; id: number; ok: true; result: unknown }
   | { kind: 'reply'; id: number; ok: false; error: string };
+
+/** Исходник .pen и операции над ним — как в design/src/ops.ts (здесь без зависимости от пакета). */
+export type DesignRaw = { children: unknown[]; [k: string]: unknown };
+/** Узел .pen как в файле (без вычисленных данных). */
+export type DesignRawNode = { id?: string; type?: string; children?: DesignRawNode[]; [k: string]: unknown };
+export type DesignOpWire = { op: 'set' | 'insert' | 'remove' | 'move' | 'var' | 'themes' | 'imports'; [k: string]: unknown };
+export type DesignEventWire =
+  | {
+      type: 'ops';
+      file: string;
+      version: number;
+      batch: { id: string; session: string; by: 'human' | 'agent'; turn?: string; applied: DesignOpWire[]; touched: string[] };
+    }
+  | { type: 'reset'; file: string; version: number; raw: DesignRaw; reason: 'external' | 'undo' }
+  | { type: 'focus'; file: string; session: string; paths: string[]; edit: boolean };

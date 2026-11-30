@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { applyMention, mentionSegments, rankFiles, rankSkills, tokenAt } from './mentions';
+import { applyMention, chipRange, mentionSegments, rankFiles, rankSkills, tokenAt } from './mentions';
 
 test('tokenAt: @ и / в начале слова под курсором', () => {
   assert.deepEqual(tokenAt('посмотри @src/a', 15), { kind: 'file', query: 'src/a', start: 9, end: 15 });
@@ -67,4 +67,20 @@ test('mentionSegments: @путь и известный /скилл — чипы,
   // Неизвестный «скилл», путь и одинокая @ — просто текст.
   assert.deepEqual(mentionSegments('/usr/bin и /nope и @ и e@mail', skills), [{ text: '/usr/bin и /nope и @ и e@mail' }]);
   assert.deepEqual(mentionSegments('', skills), []);
+});
+
+test('chipRange: Backspace и Delete стирают чип целиком, недописанное упоминание — по букве', () => {
+  const skills = new Set(['review']);
+  const t = 'смотри ⌖Прямоугольник «Кнопка» и @src/a.ts тут';
+  const pick = { start: 7, end: 7 + '⌖Прямоугольник «Кнопка»'.length };
+  assert.deepEqual(chipRange(t, pick.end, skills, true), pick);
+  assert.deepEqual(chipRange(t, pick.start + 3, skills, true), pick);
+  assert.deepEqual(chipRange(t, pick.start, skills, false), pick);
+  assert.equal(chipRange(t, pick.start, skills, true), null);
+  const at = t.indexOf('@');
+  assert.deepEqual(chipRange(t, at + '@src/a.ts'.length, skills, true), { start: at, end: at + '@src/a.ts'.length });
+  assert.equal(chipRange(t, 3, skills, true), null);
+  // Набирают сейчас — в конце текста: по букве.
+  assert.equal(chipRange('открой @sr', 10, skills, true), null);
+  assert.deepEqual(chipRange('⌖Текст «Привет»', 15, skills, true), { start: 0, end: 15 });
 });

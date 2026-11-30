@@ -132,3 +132,20 @@ function plainSegments(text: string, skills: ReadonlySet<string>): MentionSegmen
   if (last < text.length) out.push({ text: text.slice(last) });
   return out;
 }
+
+/**
+ * Чип под курсором для Backspace (back) или Delete: упоминание файла, скилла или ссылка на элемент удаляется
+ * целиком, а не по букве (@файл и /скилл — когда уже дописаны: за ними что-то есть). Курсор сразу за чипом (back) или прямо перед ним (Delete) — диапазон чипа, иначе null.
+ */
+export function chipRange(text: string, caret: number, skills: ReadonlySet<string>, back: boolean): { start: number; end: number } | null {
+  let at = 0;
+  for (const seg of mentionSegments(text, skills)) {
+    const start = at;
+    const end = at + seg.text.length;
+    at = end;
+    // @файл и /скилл, которые ещё набирают (в конце текста, без пробела следом), стираются по букве.
+    if (!seg.kind || (seg.kind !== 'pick' && end >= text.length)) continue;
+    if (back ? caret > start && caret <= end : caret >= start && caret < end) return { start, end };
+  }
+  return null;
+}

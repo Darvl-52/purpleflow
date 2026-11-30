@@ -11,9 +11,17 @@
     "paths": {
       "@/*": ["./src/renderer/src/*"],
       "@purpleflow/core": ["../core/src/types.ts"],
-      "@purpleflow/route": ["../core/src/route.ts"]
+      "@purpleflow/route": ["../core/src/route.ts"],
+      "@purpleflow/design": ["../design/src/index.ts"]
     }
   },
-  "include": ["src/renderer/src/**/*", "src/shared/**/*", "src/preload/*.d.ts", "../core/src/route.ts", "../core/src/modes.ts"],
+  "include": [
+    "src/renderer/src/**/*",
+    "src/shared/**/*",
+    "src/preload/*.d.ts",
+    "../core/src/route.ts",
+    "../core/src/modes.ts",
+    "../design/src/**/*"
+  ],
   "exclude": ["src/renderer/src/**/*.test.ts"]
 }

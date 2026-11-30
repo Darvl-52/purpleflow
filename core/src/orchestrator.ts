@@ -369,6 +369,15 @@ export class Orchestrator implements CoreApi {
   async chatWorkDir(id: string) {
     return chat.chatWorkDir(this.kernel, id);
   }
+  listDesignFiles(projectPath: string) {
+    return chat.listDesignFiles(this.kernel, projectPath);
+  }
+  async readDesignFile(file: string) {
+    return chat.readDesignFile(file);
+  }
+  async newDesignFile(file: string) {
+    return chat.newDesignFile(file);
+  }
   listChatFiles(projectPath: string) {
     return chat.listChatFiles(this.kernel, projectPath);
   }

@@ -124,6 +124,8 @@ export interface CoreApi {
     edits?: boolean;
     fullAccess?: boolean;
     dirs?: string[];
+    /** Сессия дизайна по этому макету .pen. */
+    designFile?: string;
   }): Promise<ChatFile>;
   updateChat(
     id: string,
@@ -145,6 +147,12 @@ export interface CoreApi {
   getChatDiff(id: string): Promise<DiffFile[]>;
   /** Файлы проекта для «@» в поле ввода чата (пути от корня проекта). */
   listChatFiles(projectPath: string): Promise<string[]>;
+  /** Макеты .pen проекта (пути относительно корня), свежие первыми. */
+  listDesignFiles(projectPath: string): Promise<{ path: string; mtime: number; size: number }[]>;
+  /** Текст макета .pen. */
+  readDesignFile(file: string): Promise<string>;
+  /** Создать пустой макет; возвращает путь (с .pen). */
+  newDesignFile(file: string): Promise<string>;
   /** Рабочая папка чата без проекта — для вкладки «Файлы». */
   chatWorkDir(id: string): Promise<string>;
   /** Человек управляет браузером агента чата из вкладки «Браузер»: навигация, телефон, мышь, клавиши, скрипт выбора. */

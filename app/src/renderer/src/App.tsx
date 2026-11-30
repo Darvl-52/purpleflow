@@ -10,6 +10,8 @@ import { HomeScreen } from './screens/Home';
 import { RunScreen } from './screens/Run';
 import { SettingsScreen } from './screens/settings/SettingsScreen';
 import { WelcomeScreen } from './screens/Welcome';
+import { startDesignRenderService } from './lib/designRender';
+import { DesignScreen } from './screens/Design';
 import { ChatScreen } from './screens/Chat';
 import { FirstProjectScreen } from './screens/FirstProject';
 import { bridge } from './lib/api';
@@ -32,13 +34,15 @@ export function App() {
     v.name === 'chat'
       ? // Новый чат из разных проектов — разные экраны: иначе проект первого так и останется выбранным.
         `chat:${v.chatId ?? `new:${v.project ?? ''}`}`
-      : v.name === 'run'
-        ? `run:${v.runId}`
-        : v.name === 'project'
-          ? `project:${v.path}`
-          : v.name === 'new'
-            ? `new:${v.project ?? ''}`
-            : v.name;
+      : v.name === 'design'
+        ? `design:${v.chatId ?? `new:${v.project ?? ''}`}`
+        : v.name === 'run'
+          ? `run:${v.runId}`
+          : v.name === 'project'
+            ? `project:${v.path}`
+            : v.name === 'new'
+              ? `new:${v.project ?? ''}`
+              : v.name;
   const [collapsed, setCollapsed] = useState(() => {
     try {
       return localStorage.getItem(SIDEBAR_KEY) === '1';
@@ -61,6 +65,8 @@ export function App() {
   useEffect(() => {
     if (theme) applyTheme(theme);
   }, [theme]);
+  // Скриншоты и экспорт макетов для агента (MCP дизайна) рисует окно — тем же движком, что холст.
+  useEffect(() => startDesignRenderService(), []);
   // Звук внимания (прогон ждёт решения, готов или упал) и переход к прогону по клику на уведомление.
   useEffect(() => {
     const offChime = bridge.onChime(chime);
@@ -114,6 +120,7 @@ export function App() {
           {v.name === 'run' && <RunScreen runId={v.runId} />}
           {v.name === 'settings' && <SettingsScreen />}
           {v.name === 'chat' && <ChatScreen chatId={v.chatId} initialProject={v.project} initialText={v.text} />}
+          {v.name === 'design' && <DesignScreen chatId={v.chatId} initialProject={v.project} />}
         </div>
       </main>
       <WhatsNewHost />

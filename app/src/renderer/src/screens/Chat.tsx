@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import {
   ArrowUp,
   Brain,
@@ -8,9 +8,12 @@ import {
   Folder,
   FolderOpen,
   FolderPlus,
+  ImagePlus,
   ListTodo,
+  Lock,
   Paperclip,
   Pencil,
+  Plus,
   ShieldOff,
   Square,
   Trash2,
@@ -20,7 +23,7 @@ import type { AgentKind, ChatFile, ChatMessage, ProjectListItem } from '@purplef
 import { AssistantMessage } from './ChatAnswer';
 import { useMentions } from './ChatMentions';
 import { Button } from '../components/ui';
-import { Select } from '../components/Dropdown';
+import { Select, useOutside } from '../components/Dropdown';
 import { AgentModelPicker } from '../components/AgentModelPicker';
 import { useModelOptions } from '../lib/useModelOptions';
 import { trialModelOf, trialOptions, useTrialLock } from '../lib/trial';
@@ -30,9 +33,9 @@ import { enabledList } from '../lib/tools';
 import { EFFORT_LEVELS, effortOf, effortOptions } from '../lib/effort';
 import { ACCESS_OPTIONS, accessOf, accessPatch, type ChatAccess } from '../lib/chatAccess';
 import { GenLoginHint, GenMenu, GenPill, genFromText, genPrompt, type GenMode } from '../components/ComposeGen';
-import { PICK_MARK, expandPicks, insertPick, pickToken, splitPicks, type PickedElement } from '../lib/pickElement';
+import { PICK_MARK, clipRef, expandPicks, insertPick, pickToken, refToken, splitPicks, type PickedElement } from '../lib/pickElement';
 import { useChatWeb } from '../lib/chatWeb';
-import { PATH_DRAG, insertMention, mentionSegments } from '../lib/mentions';
+import { PATH_DRAG, chipRange, insertMention, mentionSegments } from '../lib/mentions';
 import { ChatSide, ChatSideRail, useChatChanged, useSideExit, useSideWidth, type ChatPane } from './ChatSide';
 import { DictationButton } from '../components/Dictation';
 import { TitleSkeleton, useTypedTitle } from '../components/ChatTitle';
@@ -55,7 +58,30 @@ interface Picked {
 }
 
 /** Чат с агентом вне конвейера: вопросы по проекту и небольшие правки без плана и ревью. */
-export function ChatScreen({ chatId, initialProject, initialText }: { chatId?: string; initialProject?: string; initialText?: string }) {
+export function ChatScreen({
+  chatId,
+  initialProject,
+  initialText,
+  embedded = false,
+  messageExtra,
+  onMessages,
+  layout = 'full',
+}: {
+  chatId?: string;
+  initialProject?: string;
+  initialText?: string;
+  /** Внутри экрана дизайна: без шапки и правой панели — их место занимает редактор макета. */
+  embedded?: boolean;
+  /** Под ответом агента — своё (у дизайна: «Отменить правки макета»). */
+  messageExtra?: (m: ChatMessage) => ReactNode;
+  /** Сообщения чата — при каждом изменении (у дизайна: всплывашка с ответом агента над холстом). */
+  onMessages?: (messages: ChatMessage[]) => void;
+  /**
+   * full — лента и поле ввода; feed — только лента; pill — только поле в одну строку: редкое (вложения, папка,
+   * картинка, рассуждения) — в меню «+» (у дизайна поле внизу холста, лента — в панели слева).
+   */
+  layout?: 'full' | 'feed' | 'pill';
+}) {
   const { state, go } = useStore();
   const settings = state.settings;
   const [chat, setChat] = useState<ChatFile | null>(null);
@@ -305,6 +331,19 @@ export function ChatScreen({ chatId, initialProject, initialText }: { chatId?: s
 
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (mention.onKeyDown(e)) return;
+    // Чип (⌖элемент, @файл, /скилл) стирается целиком — не оставляем огрызок вроде «⌖Прямоугольник «Кнопк».
+    const box = e.currentTarget;
+    if ((e.key === 'Backspace' || e.key === 'Delete') && box.selectionStart === box.selectionEnd && !e.altKey && !e.metaKey) {
+      const r = chipRange(text, box.selectionStart, mention.skillNames, e.key === 'Backspace');
+      if (r) {
+        e.preventDefault();
+        // Пробел после чипа уходит вместе с ним, если перед чипом тоже пробел (или начало строки).
+        const end = text[r.end] === ' ' && (r.start === 0 || /\s/.test(text[r.start - 1])) ? r.end + 1 : r.end;
+        setText(text.slice(0, r.start) + text.slice(end));
+        requestAnimationFrame(() => box.setSelectionRange(r.start, r.start));
+        return;
+      }
+    }
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
       void send();
@@ -347,6 +386,10 @@ export function ChatScreen({ chatId, initialProject, initialText }: { chatId?: s
   // На вопросы агента отвечают, пока после них нет сообщения человека.
   const lastUser = messages.reduce((at, m, i) => (m.role === 'user' ? i : at), -1);
   const empty = !loading && messages.length === 0;
+  const pill = layout === 'pill';
+  const onMessagesRef = useRef(onMessages);
+  onMessagesRef.current = onMessages;
+  useEffect(() => onMessagesRef.current?.(chat?.messages ?? []), [chat?.messages]);
   const projectPath = chat ? chat.projectPath : draft.projectPath;
   const modelOptions = useModelOptions(projectPath);
   /** Режим «Создать»: следующее сообщение — явная просьба сгенерировать картинку. */
@@ -407,81 +450,83 @@ export function ChatScreen({ chatId, initialProject, initialText }: { chatId?: s
   const toolOk = (a: AgentKind) => Boolean(state.tools?.[a]?.path && !state.tools[a].error);
 
   return (
-    <div className="screen chat-screen">
-      <header className="chat-head">
-        <div className="chat-head-title">
-          {chat?.titling && titleDraft === null ? (
-            <TitleSkeleton wide />
-          ) : chat ? (
-            <input
-              className="chat-title"
-              value={titleDraft ?? typedTitle}
-              aria-label="Название чата"
-              onFocus={() => setTitleDraft(chat.title)}
-              onChange={(e) => setTitleDraft(e.target.value)}
-              onBlur={(e) => {
-                const title = e.target.value;
-                setTitleDraft(null);
-                setChat({ ...chat, title });
-                bridge.core.updateChat(chat.id, { title }).catch((err) => setError(cleanErr(err)));
-              }}
-              onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
-            />
-          ) : (
-            <h1 className="chat-title">Новый чат</h1>
-          )}
-        </div>
-        <div className="chat-head-actions">
-          {chat ? (
-            <span className="chat-project" title={projectPath ?? 'Чат без проекта: агент работает во временной папке чата'}>
-              <FolderOpen size={14} /> <span>{projectPath ? baseName(projectPath) : 'Без проекта'}</span>
-            </span>
-          ) : (
-            <Select<string>
-              className="chat-project-pick"
-              ariaLabel="Проект"
-              icon={<FolderOpen size={14} />}
-              value={draft.projectPath ?? ''}
-              minWidth={320}
-              onChange={(val) => void pickProject(val)}
-              options={[
-                { value: '', label: 'Без проекта', hint: 'Обычный чат, агент не видит код' },
-                ...projectOptions.map((p) => ({ value: p, label: baseName(p), hint: shortPath(p) })),
-                { value: '__pick', label: 'Выбрать папку…', icon: <FolderPlus size={14} /> },
-              ]}
-            />
-          )}
-          {chat && (
-            <>
-              <span className="chat-head-end">
-                <Button
-                  tone="ghost"
-                  icon={<ListTodo size={15} />}
-                  busy={toTask}
-                  disabled={busy || !messages.length}
-                  onClick={() => void makeTask()}
-                  title="Сформулировать задачу по переписке и открыть её в «Новой задаче»"
-                >
-                  Сделать задачей
-                </Button>
-                <Button
-                  tone={confirmDelete ? 'danger' : 'quiet'}
-                  icon={<Trash2 size={15} />}
-                  title="Удалить чат"
-                  onClick={() => void remove()}
-                  onBlur={() => confirmDelete && setTimeout(() => setConfirmDelete(false), 150)}
-                >
-                  {confirmDelete ? 'Удалить?' : undefined}
-                </Button>
+    <div className={`screen chat-screen ${embedded ? 'is-embedded' : ''}`}>
+      {!embedded && (
+        <header className="chat-head">
+          <div className="chat-head-title">
+            {chat?.titling && titleDraft === null ? (
+              <TitleSkeleton wide />
+            ) : chat ? (
+              <input
+                className="chat-title"
+                value={titleDraft ?? typedTitle}
+                aria-label="Название чата"
+                onFocus={() => setTitleDraft(chat.title)}
+                onChange={(e) => setTitleDraft(e.target.value)}
+                onBlur={(e) => {
+                  const title = e.target.value;
+                  setTitleDraft(null);
+                  setChat({ ...chat, title });
+                  bridge.core.updateChat(chat.id, { title }).catch((err) => setError(cleanErr(err)));
+                }}
+                onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
+              />
+            ) : (
+              <h1 className="chat-title">Новый чат</h1>
+            )}
+          </div>
+          <div className="chat-head-actions">
+            {chat ? (
+              <span className="chat-project" title={projectPath ?? 'Чат без проекта: агент работает во временной папке чата'}>
+                <FolderOpen size={14} /> <span>{projectPath ? baseName(projectPath) : 'Без проекта'}</span>
               </span>
-            </>
-          )}
-        </div>
-      </header>
+            ) : (
+              <Select<string>
+                className="chat-project-pick"
+                ariaLabel="Проект"
+                icon={<FolderOpen size={14} />}
+                value={draft.projectPath ?? ''}
+                minWidth={320}
+                onChange={(val) => void pickProject(val)}
+                options={[
+                  { value: '', label: 'Без проекта', hint: 'Обычный чат, агент не видит код' },
+                  ...projectOptions.map((p) => ({ value: p, label: baseName(p), hint: shortPath(p) })),
+                  { value: '__pick', label: 'Выбрать папку…', icon: <FolderPlus size={14} /> },
+                ]}
+              />
+            )}
+            {chat && (
+              <>
+                <span className="chat-head-end">
+                  <Button
+                    tone="ghost"
+                    icon={<ListTodo size={15} />}
+                    busy={toTask}
+                    disabled={busy || !messages.length}
+                    onClick={() => void makeTask()}
+                    title="Сформулировать задачу по переписке и открыть её в «Новой задаче»"
+                  >
+                    Сделать задачей
+                  </Button>
+                  <Button
+                    tone={confirmDelete ? 'danger' : 'quiet'}
+                    icon={<Trash2 size={15} />}
+                    title="Удалить чат"
+                    onClick={() => void remove()}
+                    onBlur={() => confirmDelete && setTimeout(() => setConfirmDelete(false), 150)}
+                  >
+                    {confirmDelete ? 'Удалить?' : undefined}
+                  </Button>
+                </span>
+              </>
+            )}
+          </div>
+        </header>
+      )}
 
-      <div className={`chat-body ${chat ? 'has-side' : ''}`}>
+      <div className={`chat-body ${chat && !embedded ? 'has-side' : ''}`}>
         <div className="chat-main" ref={main}>
-          <div className="chat-list" ref={list} onScroll={onScroll}>
+          <div className="chat-list" ref={list} onScroll={onScroll} hidden={layout === 'pill'}>
             <div className="chat-feed">
               {loading && (
                 <div className="center">
@@ -513,31 +558,33 @@ export function ChatScreen({ chatId, initialProject, initialText }: { chatId?: s
                 m.role === 'user' ? (
                   <UserMessage key={m.id} m={m} chatId={chat!.id} skills={mention.skillNames} />
                 ) : (
-                  <AssistantMessage
-                    key={m.id}
-                    m={m}
-                    answerable={i > lastUser}
-                    onAnswer={(t) => void send(t)}
-                    onAllowMcp={(t, always) =>
-                      chat && void bridge.core.allowChatMcp(chat.id, { ...t, always }).catch((e) => setError(cleanErr(e)))
-                    }
-                    onPermission={(rid, a) => (chat ? bridge.core.answerChatPermission(chat.id, rid, a) : Promise.resolve())}
-                    onGrantFull={
-                      access === 'edits' && chat
-                        ? () => void bridge.core.grantChatFullAccess(chat.id).catch((e) => setError(cleanErr(e)))
-                        : undefined
-                    }
-                  />
+                  <Fragment key={m.id}>
+                    <AssistantMessage
+                      m={m}
+                      answerable={i > lastUser}
+                      onAnswer={(t) => void send(t)}
+                      onAllowMcp={(t, always) =>
+                        chat && void bridge.core.allowChatMcp(chat.id, { ...t, always }).catch((e) => setError(cleanErr(e)))
+                      }
+                      onPermission={(rid, a) => (chat ? bridge.core.answerChatPermission(chat.id, rid, a) : Promise.resolve())}
+                      onGrantFull={
+                        access === 'edits' && chat
+                          ? () => void bridge.core.grantChatFullAccess(chat.id).catch((e) => setError(cleanErr(e)))
+                          : undefined
+                      }
+                    />
+                    {messageExtra?.(m)}
+                  </Fragment>
                 ),
               )}
             </div>
           </div>
 
-          <div className="chat-compose-wrap" ref={composeWrap}>
+          <div className="chat-compose-wrap" ref={composeWrap} hidden={layout === 'feed'}>
             {error && <p className="chat-error">{error}</p>}
             {loginHint > 0 && <GenLoginHint key={loginHint} onClose={() => setLoginHint(0)} />}
             <form
-              className="chat-compose"
+              className={`chat-compose ${pill ? 'is-pill' : ''}`}
               onSubmit={(e) => {
                 e.preventDefault();
                 void send();
@@ -590,6 +637,18 @@ export function ChatScreen({ chatId, initialProject, initialText }: { chatId?: s
               )}
               {gen && <GenPill mode={gen} onChange={setGen} onClose={() => setGen(null)} />}
               <div className="chat-compose-row">
+                {pill && (
+                  <ComposePlus
+                    locked={!signedIn}
+                    effort={EFFORT_LEVELS[conf.agent].length > 0 ? effortOf(conf.agent, conf.effort) : null}
+                    effortOptions={effortOptions(conf.agent)}
+                    onFiles={() => fileInput.current?.click()}
+                    onFolder={() => void pickDir()}
+                    onImage={() => startGen('image')}
+                    onEffort={(effort) => void setConf({ effort })}
+                    disabled={busy}
+                  />
+                )}
                 <div className="compose-field">
                   {/* Подложка с тем же текстом: «/скилл» и «@путь» в ней — чипы; сам textarea прозрачный поверх. */}
                   <div className="compose-mirror" ref={mirror} aria-hidden>
@@ -616,44 +675,66 @@ export function ChatScreen({ chatId, initialProject, initialText }: { chatId?: s
                     rows={1}
                     value={text}
                     placeholder={
-                      gen
-                        ? 'Опишите картинку: что на ней, стиль, текст…'
-                        : busy
-                          ? 'Агент отвечает — можно дописать уточнение, оно уйдёт следующим'
-                          : conf.edits && projectPath
-                            ? 'Спросите или попросите правку… @ — файл, / — скилл'
-                            : projectPath
-                              ? 'Напишите сообщение… @ — файл, / — скилл'
-                              : 'Напишите сообщение… / — скилл'
+                      pill
+                        ? busy
+                          ? 'Агент работает — уточнение уйдёт следом'
+                          : 'Опишите правку… @ — файл, / — скилл'
+                        : gen
+                          ? 'Опишите картинку: что на ней, стиль, текст…'
+                          : busy
+                            ? 'Агент отвечает — можно дописать уточнение, оно уйдёт следующим'
+                            : conf.edits && projectPath
+                              ? 'Спросите или попросите правку… @ — файл, / — скилл'
+                              : projectPath
+                                ? 'Напишите сообщение… @ — файл, / — скилл'
+                                : 'Напишите сообщение… / — скилл'
                     }
                     onChange={(e) => {
                       setText(e.target.value);
                       mention.onInput();
                     }}
                     onSelect={mention.onCaret}
+                    onPaste={(e) => {
+                      // Скопированный блок макета (⌘C на холсте) — чипом-указателем, а не JSON-ом.
+                      const ref = clipRef(e.clipboardData.getData('text/plain'));
+                      if (!ref) return;
+                      e.preventDefault();
+                      const box = e.currentTarget;
+                      const a = box.selectionStart;
+                      const b = box.selectionEnd;
+                      const before = text.slice(0, a);
+                      const after = text.slice(b);
+                      const insert = `${before && !/\s$/.test(before) ? ' ' : ''}${refToken(ref.label, ref.full)}${/^\s/.test(after) ? '' : ' '}`;
+                      setText(before + insert + after);
+                      requestAnimationFrame(() => box.setSelectionRange(a + insert.length, a + insert.length));
+                    }}
                     onKeyDown={onKey}
                     onScroll={(e) => mirror.current && (mirror.current.scrollTop = e.currentTarget.scrollTop)}
                   />
                 </div>
               </div>
               <div className="chat-compose-bar">
-                <button type="button" className="chat-attach" aria-label="Прикрепить файлы" onClick={() => fileInput.current?.click()}>
-                  <Paperclip size={16} />
-                  <span className="compose-tip" role="tooltip">
-                    <strong>Прикрепить файлы</strong>
-                    <span>Файлы и картинки. Картинку можно вставить из буфера.</span>
-                  </span>
-                </button>
-                <button type="button" className="chat-attach" aria-label="Добавить папку в контекст" onClick={() => void pickDir()}>
-                  <FolderPlus size={16} />
-                  <span className="compose-tip" role="tooltip">
-                    <strong>Добавить папку</strong>
-                    <span>Агент сможет читать её файлы. Папку можно перетащить в поле.</span>
-                  </span>
-                </button>
-                {/* Создать — не вложение: отдельная таблетка после разделителя. */}
-                <span className="chat-compose-sep" aria-hidden />
-                <GenMenu onPick={startGen} locked={!signedIn} />
+                {!pill && (
+                  <>
+                    <button type="button" className="chat-attach" aria-label="Прикрепить файлы" onClick={() => fileInput.current?.click()}>
+                      <Paperclip size={16} />
+                      <span className="compose-tip" role="tooltip">
+                        <strong>Прикрепить файлы</strong>
+                        <span>Файлы и картинки. Картинку можно вставить из буфера.</span>
+                      </span>
+                    </button>
+                    <button type="button" className="chat-attach" aria-label="Добавить папку в контекст" onClick={() => void pickDir()}>
+                      <FolderPlus size={16} />
+                      <span className="compose-tip" role="tooltip">
+                        <strong>Добавить папку</strong>
+                        <span>Агент сможет читать её файлы. Папку можно перетащить в поле.</span>
+                      </span>
+                    </button>
+                    {/* Создать — не вложение: отдельная таблетка после разделителя. */}
+                    <span className="chat-compose-sep" aria-hidden />
+                    <GenMenu onPick={startGen} locked={!signedIn} />
+                  </>
+                )}
                 <input
                   ref={fileInput}
                   type="file"
@@ -685,7 +766,7 @@ export function ChatScreen({ chatId, initialProject, initialText }: { chatId?: s
                   disabled={busy}
                   onPick={(agent, model) => void setConf(agent === conf.agent ? { model } : { agent, model })}
                 />
-                {EFFORT_LEVELS[conf.agent].length > 0 && (
+                {!pill && EFFORT_LEVELS[conf.agent].length > 0 && (
                   <Select<string>
                     className={`chat-effort${effortOf(conf.agent, conf.effort) ? '' : ' is-default'}`}
                     ariaLabel="Уровень рассуждений"
@@ -732,7 +813,7 @@ export function ChatScreen({ chatId, initialProject, initialText }: { chatId?: s
             </form>
           </div>
         </div>
-        {chat && shownPane && (
+        {chat && shownPane && !embedded && (
           <ChatSide
             chat={chat}
             busy={busy}
@@ -748,7 +829,7 @@ export function ChatScreen({ chatId, initialProject, initialText }: { chatId?: s
           />
         )}
         {/* Полоса значков — всегда справа; выбранный инструмент открывается слева от неё. */}
-        {chat && <ChatSideRail chat={chat} changed={changed} active={sidePane} onOpen={setPane} />}
+        {chat && !embedded && <ChatSideRail chat={chat} changed={changed} active={sidePane} onOpen={setPane} />}
       </div>
     </div>
   );
@@ -805,5 +886,84 @@ function UserMessage({ m, chatId, skills }: { m: ChatMessage; chatId: string; sk
         </div>
       )}
     </div>
+  );
+}
+
+/** «+» у поля в одну строку: вложения, папка, картинка и уровень рассуждений — одним меню над полем. */
+function ComposePlus({
+  locked,
+  effort,
+  effortOptions: levels,
+  onFiles,
+  onFolder,
+  onImage,
+  onEffort,
+  disabled,
+}: {
+  locked: boolean;
+  effort: string | null;
+  effortOptions: { value: string; label: ReactNode; hint?: ReactNode }[];
+  onFiles: () => void;
+  onFolder: () => void;
+  onImage: () => void;
+  onEffort: (e: string) => void;
+  disabled?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLSpanElement>(null);
+  useOutside(open, [box], () => setOpen(false));
+  const act = (f: () => void) => () => {
+    setOpen(false);
+    f();
+  };
+  return (
+    <span className="compose-plus" ref={box}>
+      <button
+        type="button"
+        className={`chat-attach compose-plus-btn ${open ? 'is-open' : ''}`}
+        aria-label="Вложения и настройки"
+        aria-expanded={open}
+        title="Файлы, папка, картинка, рассуждения"
+        onClick={() => setOpen(!open)}
+      >
+        <Plus size={17} />
+      </button>
+      {open && (
+        <div className="compose-plus-menu" role="menu" aria-label="Вложения и настройки">
+          <button type="button" role="menuitem" onClick={act(onFiles)}>
+            <Paperclip size={14} /> Прикрепить файлы
+          </button>
+          <button type="button" role="menuitem" onClick={act(onFolder)}>
+            <FolderPlus size={14} /> Добавить папку в контекст
+          </button>
+          <button type="button" role="menuitem" onClick={act(onImage)}>
+            {locked ? <Lock size={14} /> : <ImagePlus size={14} />} Картинка
+            {locked && <small>нужен вход в PurpleSchool</small>}
+          </button>
+          {effort !== null && (
+            <>
+              <span className="compose-plus-sep" />
+              <span className="compose-plus-head">
+                <Brain size={13} /> Рассуждения
+              </span>
+              {levels.map((o) => (
+                <button
+                  key={o.value}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={effort === o.value}
+                  disabled={disabled}
+                  className={effort === o.value ? 'is-on' : ''}
+                  onClick={act(() => onEffort(o.value))}
+                >
+                  <span className="compose-plus-dot" aria-hidden />
+                  {o.label}
+                </button>
+              ))}
+            </>
+          )}
+        </div>
+      )}
+    </span>
   );
 }

@@ -115,7 +115,8 @@ export function attachTerminal(chatId: string, key: string, host: HTMLElement) {
 /** Размер панели изменился — xterm и оболочка подстраиваются. */
 export function fitTerminal(key: string) {
   const live = lives.get(key);
-  if (!live?.opened || !live.el.isConnected || !live.el.clientWidth) return;
+  // Панель выезжает от нулевой ширины: на узкой полосе оболочка переносила бы строки посимвольно — ждём нормальной ширины.
+  if (!live?.opened || !live.el.isConnected || live.el.clientWidth < 200) return;
   try {
     live.fit.fit();
   } catch {

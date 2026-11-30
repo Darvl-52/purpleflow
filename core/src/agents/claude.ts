@@ -37,6 +37,8 @@ export function claudeArgs(
     | 'sandbox'
     | 'sandboxSockets'
     | 'media'
+    | 'mcp'
+    | 'denyEdit'
   >,
 ): string[] {
   const args = ['-p', '--output-format', 'stream-json', '--verbose', '--permission-mode', 'bypassPermissions'];
@@ -63,15 +65,18 @@ export function claudeArgs(
     };
     settings.permissions = { deny: [`Edit(/${path.join(o.sandbox, '.git').replaceAll('\\', '/')}/**)`] };
   }
+  // Файлы, которые правятся только через MCP (макет .pen в сессии дизайна): Edit и Write по ним запрещены.
+  if (o.denyEdit?.length) {
+    const deny = o.denyEdit.flatMap((f) => [`Edit(/${f.replaceAll('\\', '/')})`, `Write(/${f.replaceAll('\\', '/')})`]);
+    const perms = (settings.permissions ?? {}) as { deny?: string[] };
+    settings.permissions = { ...perms, deny: [...(perms.deny ?? []), ...deny] };
+  }
   if (Object.keys(settings).length) args.push('--settings', JSON.stringify(settings));
   // MCP PurpleSchool (картинки): ключ — не в аргументах (их видно в списке процессов), а в окружении: claude подставит его сам.
-  if (o.media?.url)
-    args.push(
-      '--mcp-config',
-      JSON.stringify({
-        mcpServers: { [MEDIA_MCP_NAME]: { type: 'http', url: o.media.url, headers: { Authorization: `Bearer \${${MEDIA_KEY_ENV}}` } } },
-      }),
-    );
+  const servers: Record<string, unknown> = {};
+  if (o.media?.url) servers[MEDIA_MCP_NAME] = { type: 'http', url: o.media.url, headers: { Authorization: `Bearer \${${MEDIA_KEY_ENV}}` } };
+  for (const m of o.mcp ?? []) servers[m.name] = { type: 'http', url: m.url };
+  if (Object.keys(servers).length) args.push('--mcp-config', JSON.stringify({ mcpServers: servers }));
   // Сессию сохраняем только исполнителю — чтобы следующая попытка продолжила её, а не читала проект заново.
   if (o.resume) args.push('--resume', o.resume);
   else if (o.sessionId) args.push('--session-id', o.sessionId);

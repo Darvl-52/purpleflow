@@ -423,6 +423,9 @@ class Rpc {
   }
 }
 
+/** Доп. MCP-серверы для ACP (session/new, session/resume): http без заголовков — адрес уже подписан. */
+export const acpMcp = (list: AgyOptions['mcp']) => (list ?? []).map((m) => ({ type: 'http', name: m.name, url: m.url, headers: [] }));
+
 export async function runAgy(o: AgyOptions): Promise<AgentResult> {
   const env = agyEnv(o);
   const proxy = Boolean(o.proxy?.baseUrl);
@@ -599,13 +602,13 @@ export async function runAgy(o: AgyOptions): Promise<AgentResult> {
       const list = (res: Part) =>
         (((res.models as Part | undefined)?.availableModels ?? []) as Part[]).map((x) => String(x.modelId ?? '')).filter(Boolean);
       if (sessionId) {
-        models = list(await r.request('session/resume', { sessionId, cwd: o.cwd, mcpServers: [] }));
+        models = list(await r.request('session/resume', { sessionId, cwd: o.cwd, mcpServers: acpMcp(o.mcp) }));
       } else {
         const res = await r.request(
           'session/new',
           defined({
             cwd: o.cwd,
-            mcpServers: [],
+            mcpServers: acpMcp(o.mcp),
             additionalDirectories: o.addDirs?.length ? o.addDirs : undefined,
             _meta: o.systemPrompt ? { antigravity: { systemPrompt: { append: o.systemPrompt } } } : undefined,
           }),

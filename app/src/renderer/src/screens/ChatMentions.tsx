@@ -1,6 +1,6 @@
 // «@» и «/» в поле ввода чата: список файлов проекта или скиллов над полем, выбор стрелками и Enter.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
-import { FileText, ImagePlus, Sparkles } from 'lucide-react';
+import { FileText, ImagePlus, PenTool, Sparkles } from 'lucide-react';
 import type { ChatSkill } from '@purpleflow/core';
 import { bridge } from '../lib/api';
 import { applyMention, rankFiles, rankSkills, tokenAt } from '../lib/mentions';
@@ -92,7 +92,8 @@ export function useMentions(o: {
     else {
       items = rankFiles(files.list, token.query).map((f) => {
         const { name, dir } = split(f);
-        return { value: f, label: name, hint: dir };
+        // Макет .pen — с пометкой: агенту можно сказать «сверстай по @макету».
+        return { value: f, label: name, hint: f.toLowerCase().endsWith('.pen') ? (dir ? `макет · ${dir}` : 'макет') : dir };
       });
       if (!items.length && !token.query) empty = 'В проекте нет файлов';
     }
@@ -202,7 +203,17 @@ export function useMentions(o: {
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => pick(it.value)}
           >
-            {token.kind === 'file' ? <FileText size={14} /> : it.value.startsWith(CMD) ? <ImagePlus size={14} /> : <Sparkles size={14} />}
+            {token.kind === 'file' ? (
+              it.value.toLowerCase().endsWith('.pen') ? (
+                <PenTool size={14} />
+              ) : (
+                <FileText size={14} />
+              )
+            ) : it.value.startsWith(CMD) ? (
+              <ImagePlus size={14} />
+            ) : (
+              <Sparkles size={14} />
+            )}
             <span className="chat-mention-label">{it.label}</span>
             {it.hint && <span className="chat-mention-hint">{it.hint}</span>}
             {it.badge && <span className="chat-mention-badge">{it.badge}</span>}

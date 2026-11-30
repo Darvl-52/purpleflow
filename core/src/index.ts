@@ -13,3 +13,4 @@ export { Git } from './git.js';
 export { stagesOf } from './modes.js';
 export * from './route.js';
 export { detectForge, parseRemote } from './forge.js';
+export { setDesignBridge } from './designbridge.js';

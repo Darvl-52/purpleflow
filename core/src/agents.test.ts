@@ -680,3 +680,19 @@ test('MCP PurpleSchool для картинок: адрес — в аргумен
   assert.match(cx, /mcp_servers\.purpleschool\.tools\.generate_image\.approval_mode="approve"/);
   assert.ok(!cx.includes('ppk_secret'));
 });
+
+test('MCP дизайна у всех агентов чата: claude — в --mcp-config и запрет правки макета, codex — -c без подтверждений, agy — ACP, opencode — конфиг', async () => {
+  const { acpMcp } = await import('./agents/agy.js');
+  const { opencodeConfig } = await import('./agents/opencode.js');
+  const mcp = [{ name: 'purpleflow-design', url: 'http://127.0.0.1:9/mcp/a/b/c/sig', tools: ['design_set', 'design_tree'] }];
+  const claude = claudeArgs({ mcp, denyEdit: ['/p/landing.pen'] });
+  const cfg = JSON.parse(claude[claude.indexOf('--mcp-config') + 1]) as { mcpServers: Record<string, { type: string; url: string }> };
+  assert.deepEqual(cfg.mcpServers['purpleflow-design'], { type: 'http', url: mcp[0].url });
+  const settings = JSON.parse(claude[claude.indexOf('--settings') + 1]) as { permissions: { deny: string[] } };
+  assert.deepEqual(settings.permissions.deny, ['Edit(//p/landing.pen)', 'Write(//p/landing.pen)']);
+  const codex = codexArgs({ cwd: '/w', sandbox: 'read-only', mcp }, { lastFile: '/l' }).join(' ');
+  assert.match(codex, /mcp_servers\.purpleflow-design\.url="http:\/\/127\.0\.0\.1:9\/mcp\/a\/b\/c\/sig"/);
+  assert.match(codex, /mcp_servers\.purpleflow-design\.tools\.design_set\.approval_mode="approve"/);
+  assert.deepEqual(acpMcp(mcp), [{ type: 'http', name: 'purpleflow-design', url: mcp[0].url, headers: [] }]);
+  assert.deepEqual(JSON.parse(opencodeConfig({ mcp })!).mcp, { 'purpleflow-design': { type: 'remote', url: mcp[0].url, enabled: true } });
+});

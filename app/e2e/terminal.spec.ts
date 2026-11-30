@@ -38,7 +38,8 @@ test('терминал чата: оболочка в папке проекта, 
     await term.click();
     // Вывод отличается от набранного ($((1)) → 1): набранная строка при длинном приглашении переносится и может
     // попасть на экран дважды, а проверяем мы только вывод команд.
-    await page.keyboard.type('sleep 30; echo не-$((1))-прервано');
+    // «&&»: прерванный sleep точно не даёт выполниться echo — в любой оболочке.
+    await page.keyboard.type('sleep 30 && echo не-$((1))-прервано');
     await page.keyboard.press('Enter');
     await page.waitForTimeout(500);
     await page.keyboard.press('Control+C');

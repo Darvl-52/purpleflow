@@ -188,6 +188,27 @@ export function pickToken(p: PickedElement): string {
   return `${PICK_MARK}${label}`;
 }
 
+/** Указатель с готовым описанием (блок макета и т. п.): токен для поля ввода, описание — агенту при отправке. */
+export function refToken(label: string, full: string): string {
+  picked.set(label, full);
+  return `${PICK_MARK}${label}`;
+}
+
+/** Указатель в буфере обмена: ⌘C на блоке макета → ⌘V в поле чата вставляет его чипом. */
+export interface ClipRef {
+  label: string;
+  full: string;
+}
+export function clipRef(text: string): ClipRef | null {
+  if (!text.startsWith('{')) return null;
+  try {
+    const r = (JSON.parse(text) as { purpleflowRef?: ClipRef }).purpleflowRef;
+    return r && typeof r.label === 'string' && typeof r.full === 'string' ? r : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Токены элементов в тексте: «⌖Имя» и, если есть, « «текст»». */
 export const PICK_RE = new RegExp(`${PICK_MARK}[^\\s«${PICK_MARK}]+(?: «[^»\\n]*»)?`, 'g');
 

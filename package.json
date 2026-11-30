@@ -14,7 +14,7 @@
     "dev:installer": "npm run dev -w @purpleflow/installer",
     "build": "npm run build -w @purpleflow/core && npm run build -w @purpleflow/app && npm run build -w @purpleflow/installer",
     "typecheck": "npm run typecheck -w @purpleflow/core && npm run typecheck -w @purpleflow/app && npm run typecheck -w @purpleflow/installer",
-    "test": "npm test -w @purpleflow/core && npm test -w @purpleflow/app && npm test -w @purpleflow/installer",
+    "test": "npm test -w @purpleflow/core && npm test -w @purpleflow/app && npm test -w @purpleflow/installer && tsx --test design/test/*.test.ts",
     "test:e2e": "npm run test:e2e -w @purpleflow/app",
     "make-sample": "node scripts/make-sample.mjs",
     "lint": "eslint .",

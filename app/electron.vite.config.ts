@@ -29,7 +29,14 @@ export default defineConfig({
     plugins: [externalizeDepsPlugin()],
   },
   renderer: {
-    resolve: { alias: { '@': resolve(__dirname, 'src/renderer/src'), '@purpleflow/route': resolve(__dirname, '../core/src/route.ts') } },
+    resolve: {
+      alias: {
+        '@': resolve(__dirname, 'src/renderer/src'),
+        '@purpleflow/route': resolve(__dirname, '../core/src/route.ts'),
+        // Движок макетов .pen (из прототипа purple-design) — исходниками, как ядро.
+        '@purpleflow/design': resolve(__dirname, '../design/src/index.ts'),
+      },
+    },
     plugins: [react()],
     worker: { format: 'es' },
   },

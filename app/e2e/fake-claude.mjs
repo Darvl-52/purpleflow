@@ -136,6 +136,84 @@ if (/НЕТ_ТОКЕНОВ/.test(prompt)) {
   process.exit(0);
 }
 
+// ДИЗАЙН_КАРТИНКА <путь>: агент кладёт картинку в заливку кнопки инструментом design_image.
+if (/ДИЗАЙН_КАРТИНКА/.test(prompt)) {
+  const cfg = opt('--mcp-config');
+  const server = cfg ? JSON.parse(cfg).mcpServers?.['purpleflow-design'] : null;
+  if (!server) reply('MCP дизайна не подключён');
+  const image = /ДИЗАЙН_КАРТИНКА\s+(\S+)/.exec(prompt)?.[1] ?? '';
+  const r = await fetch(server.url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: { name: 'design_image', arguments: { path: 'btn01', image } },
+    }),
+  });
+  reply(`design_image: ${(await r.json()).result?.content?.[0]?.text}`);
+}
+
+// ДИЗАЙН_ПРАВКА: агент сессии дизайна правит макет инструментами MCP PurpleFlow (сервер purpleflow-design из --mcp-config):
+// обзор, правка текста заголовка, вставка прямоугольника, скриншот фрейма. В ответе — что вернули инструменты.
+if (/ДИЗАЙН_ПРАВКА/.test(prompt)) {
+  const cfg = opt('--mcp-config');
+  const server = cfg ? JSON.parse(cfg).mcpServers?.['purpleflow-design'] : null;
+  if (!server) reply('MCP дизайна не подключён');
+  let n = 0;
+  const call = async (name, args) => {
+    const r = await fetch(server.url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: ++n, method: 'tools/call', params: { name, arguments: args } }),
+    });
+    const j = await r.json();
+    return j.result?.content ?? [{ type: 'text', text: JSON.stringify(j.error) }];
+  };
+  await fetch(server.url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 0, method: 'initialize', params: { protocolVersion: '2025-06-18' } }),
+  });
+  const overview = (await call('design_overview', {}))[0].text;
+  const frames = /Фреймы \((\d+)\)/.exec(overview)?.[1];
+  const tree = (await call('design_tree', { path: 'home1' }))[0].text;
+  const set = (await call('design_set', { changes: [{ path: 'ttl01', props: { content: 'Агент был здесь' } }] }))[0].text;
+  const ins = (
+    await call('design_insert', {
+      parent: 'home1',
+      node: { type: 'rectangle', name: 'Плашка агента', x: 40, y: 200, width: 120, height: 40, fill: '#22AA66' },
+    })
+  )[0].text;
+  const shot = await call('design_screenshot', { path: 'home1', scale: 0.5 });
+  const bad = (await call('design_set', { changes: [{ path: 'нет-такого', props: { x: 1 } }] }))[0].text;
+  reply(
+    `Фреймов: ${frames}. Дерево: ${tree.split('\n')[1]?.trim()}. ${set}. ${ins}. Скриншот: ${shot[0].type} ${shot[1]?.text ?? ''}. Ошибка: ${bad}`,
+  );
+}
+
+// ДИЗАЙН_СИСТЕМА: агент видит общую систему в обзоре и заводит в ней токен «ds:accent» — правка уходит в её файл.
+if (/ДИЗАЙН_СИСТЕМА/.test(prompt)) {
+  const cfg = opt('--mcp-config');
+  const server = cfg ? JSON.parse(cfg).mcpServers?.['purpleflow-design'] : null;
+  if (!server) reply('MCP дизайна не подключён');
+  const call = async (name, args) => {
+    const r = await fetch(server.url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }),
+    });
+    const j = await r.json();
+    return j.result?.content?.[0]?.text ?? JSON.stringify(j.error);
+  };
+  const overview = await call('design_overview', {});
+  const lib = overview.split('\n').find((l) => l.startsWith('Общая система')) ?? 'нет системы';
+  const brand = /\$ds:brand = \S+/.exec(overview)?.[0] ?? 'нет ds:brand';
+  const set = await call('design_variable', { name: 'ds:accent', value: { type: 'color', value: '#FF8800' } });
+  reply(`${lib} | ${brand} | ${set}`);
+}
+
 // НАРИСУЙ_КОТА: «вызов» generate_image MCP PurpleSchool — если окно подключило сервер (--mcp-config) и ключ пришёл
 // в окружении. Ссылка на картинку — с того же фейкового сервера, что и MCP.
 if (/НАРИСУЙ_КОТА/.test(prompt)) {

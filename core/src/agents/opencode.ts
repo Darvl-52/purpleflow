@@ -100,8 +100,10 @@ export const LIMITED_BASH: Record<string, 'allow' | 'deny'> = {
  * Конфиг поверх настроек пользователя (OPENCODE_CONFIG_CONTENT): права только для чтения
  * и провайдер AI-прокси. Файлы конфигурации opencode PurpleFlow не меняет.
  */
-export function opencodeConfig(o: Pick<OpencodeOptions, 'readOnly' | 'limited' | 'proxy' | 'model'>): string | undefined {
+export function opencodeConfig(o: Pick<OpencodeOptions, 'readOnly' | 'limited' | 'proxy' | 'model' | 'mcp'>): string | undefined {
   const cfg: Record<string, unknown> = {};
+  // Доп. MCP (дизайн PurpleFlow) — только на этот запуск, поверх серверов пользователя.
+  if (o.mcp?.length) cfg.mcp = Object.fromEntries(o.mcp.map((m) => [m.name, { type: 'remote', url: m.url, enabled: true }]));
   if (o.readOnly) cfg.permission = { edit: 'deny', bash: READ_ONLY_BASH };
   else if (o.limited) cfg.permission = { bash: LIMITED_BASH };
   if (o.proxy?.baseUrl) {

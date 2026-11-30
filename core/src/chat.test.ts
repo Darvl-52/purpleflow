@@ -936,3 +936,53 @@ test('wantsImage: просьбы нарисовать — да, обычные �
     assert.ok(wantsImage(t), t);
   for (const t of ['поправь README', 'сделай рефакторинг', 'создай компонент кнопки', 'нарушение в логике']) assert.ok(!wantsImage(t), t);
 });
+
+test('сессия дизайна: новый макет, поиск .pen в проекте, сессия по файлу работает в его папке и знает о макете', async () => {
+  const repo = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'purpleflow-design-')));
+  const git = (...a: string[]) => execFileSync('git', a, { cwd: repo, stdio: 'ignore' });
+  git('init', '-q');
+  fs.writeFileSync(path.join(repo, '.gitignore'), 'build/\n');
+  fs.mkdirSync(path.join(repo, 'build'));
+  fs.writeFileSync(path.join(repo, 'build', 'old.pen'), '{}');
+  const calls: AgentRunOptions[] = [];
+  const core = makeCore({
+    claude: async (o: AgentRunOptions) => {
+      calls.push(o);
+      return { ok: true, text: 'ок', usage: emptyUsage() };
+    },
+  });
+  // Новый макет — файл с одним фреймом; без .pen в имени — расширение добавляется; второй раз — ошибка.
+  const file = await core.newDesignFile(path.join(repo, 'site', 'landing'));
+  assert.equal(file, path.join(repo, 'site', 'landing.pen'));
+  const doc = JSON.parse(fs.readFileSync(file, 'utf8')) as { version: string; children: { type: string; width: number }[] };
+  assert.equal(doc.children[0].type, 'frame');
+  assert.equal(doc.children[0].width, 1440);
+  await assert.rejects(core.newDesignFile(file), /уже есть/);
+  assert.equal(await core.readDesignFile(file), fs.readFileSync(file, 'utf8'));
+  // Поиск — без игнорируемых git.
+  assert.deepEqual(
+    (await core.listDesignFiles(repo)).map((f) => f.path),
+    ['site/landing.pen'],
+  );
+  // Сессия: название — имя файла, проект — тот, в чьей папке файл; файл вне проекта — без проекта.
+  const chat = await core.createChat({ designFile: file, projectPath: repo, agent: 'claude' });
+  assert.equal(chat.title, 'landing');
+  assert.equal(chat.projectPath, repo);
+  assert.deepEqual(chat.design, { file });
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'purpleflow-design-out-'));
+  fs.writeFileSync(path.join(outside, 'a.pen'), '{}');
+  const lone = await core.createChat({ designFile: path.join(outside, 'a.pen'), projectPath: repo, agent: 'claude' });
+  assert.equal(lone.projectPath, undefined);
+  await assert.rejects(core.createChat({ designFile: path.join(outside, 'нет.pen') }), /не найден/);
+  await assert.rejects(core.createChat({ designFile: path.join(repo, '.gitignore') }), /\.pen/);
+  // В истории — с файлом; пропал файл — missing.
+  assert.deepEqual((await core.listChats()).find((c) => c.id === lone.id)?.design, { file: path.join(outside, 'a.pen') });
+  fs.rmSync(path.join(outside, 'a.pen'));
+  assert.equal((await core.listChats()).find((c) => c.id === lone.id)?.design?.missing, true);
+  // Ход агента: системный промпт говорит о макете; без проекта агент работает в папке макета.
+  fs.writeFileSync(path.join(outside, 'a.pen'), '{}');
+  await core.sendChat(lone.id, 'Что на макете?');
+  await untilIdle(core, lone.id);
+  assert.equal(calls.at(-1)!.cwd, outside);
+  assert.match(calls.at(-1)!.systemPrompt ?? '', /Сессия дизайна[\s\S]*a\.pen/);
+});

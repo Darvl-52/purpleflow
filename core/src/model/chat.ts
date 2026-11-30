@@ -243,9 +243,18 @@ export interface ChatFile {
   dirs?: string[];
   /** Действия agy, которые человек разрешил «в этом чате»: точная команда или путь (agyPermissionKey). */
   agyAllow?: string[];
+  /** Сессия дизайна: макет .pen, который правят человек и агент. Нет — обычный чат. */
+  design?: ChatDesign;
   createdAt: string;
   updatedAt: string;
   messages: ChatMessage[];
+}
+
+/** Макет сессии дизайна и вид на него: открытый фрейм и камера восстанавливаются при возврате. */
+export interface ChatDesign {
+  /** Абсолютный путь к .pen. */
+  file: string;
+  view?: { frameId?: string; camera?: { x: number; y: number; zoom: number } };
 }
 
 export interface ChatSummary {
@@ -259,6 +268,8 @@ export interface ChatSummary {
   last: 'ok' | 'error' | null;
   /** Идёт генерация названия. */
   titling?: boolean;
+  /** Сессия дизайна: файл макета; missing — файла нет на месте. */
+  design?: { file: string; missing?: boolean };
 }
 
 /** Файл проекта для вкладки «Файлы» чата. */

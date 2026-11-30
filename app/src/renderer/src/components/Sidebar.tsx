@@ -12,6 +12,7 @@ import {
   MessageSquare,
   PanelLeftClose,
   PanelLeftOpen,
+  PenTool,
   Plus,
   Rocket,
   Search,
@@ -41,12 +42,13 @@ const STATUS_WORD: Record<RunSummary['status'], string> = {
   finished: 'готово',
 };
 
-type Filter = 'all' | 'chats' | 'tasks';
+type Filter = 'all' | 'chats' | 'tasks' | 'design';
 const FILTER_KEY = 'purpleflow.sideFilter';
 const EMPTY: Record<Filter, string> = {
   all: 'Пока пусто. Создайте задачу или чат — они появятся здесь.',
   chats: 'Чатов пока нет.',
   tasks: 'Задач пока нет.',
+  design: 'Макетов пока нет. «Создать → Дизайн» — откройте или создайте макет .pen.',
 };
 
 type Item = { kind: 'run'; at: string; run: RunSummary } | { kind: 'chat'; at: string; chat: ChatSummary };
@@ -190,7 +192,7 @@ export function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle:
   const [filter, setFilterState] = useState<Filter>(() => {
     try {
       const f = localStorage.getItem(FILTER_KEY);
-      return f === 'chats' || f === 'tasks' ? f : 'all';
+      return f === 'chats' || f === 'tasks' || f === 'design' ? f : 'all';
     } catch {
       return 'all';
     }
@@ -243,8 +245,15 @@ export function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle:
   const allGroups = useMemo(
     () =>
       groupItems(
-        filter === 'chats' ? [] : state.runs.filter((r) => matchesQuery(query, r.title, r.projectPath)),
-        filter === 'tasks' ? [] : state.chats.filter((c) => matchesQuery(query, c.title, c.projectPath)),
+        filter === 'chats' || filter === 'design' ? [] : state.runs.filter((r) => matchesQuery(query, r.title, r.projectPath)),
+        // «Чаты» — без сессий дизайна, «Дизайн» — только они.
+        filter === 'tasks'
+          ? []
+          : state.chats.filter(
+              (c) =>
+                (filter === 'chats' ? !c.design : filter === 'design' ? Boolean(c.design) : true) &&
+                matchesQuery(query, c.title, c.projectPath),
+            ),
         groupBy,
       ),
     [state.runs, state.chats, filter, query, groupBy],
@@ -280,9 +289,9 @@ export function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle:
   const waiting = state.runs.filter((r) => r.status === 'waiting').length;
   const toggleTitle = `${collapsed ? 'Показать' : 'Скрыть'} панель (${bridge.platform === 'darwin' ? '⌘' : 'Ctrl+'}B)`;
   const [menu, setMenu] = useState(false);
-  const create = (kind: 'task' | 'chat') => {
+  const create = (kind: 'task' | 'chat' | 'design') => {
     setMenu(false);
-    go(kind === 'task' ? { name: 'new' } : { name: 'chat' });
+    go(kind === 'task' ? { name: 'new' } : kind === 'design' ? { name: 'design' } : { name: 'chat' });
   };
 
   if (collapsed) {
@@ -306,6 +315,7 @@ export function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle:
         {rail('Главная', <House size={18} />, () => go({ name: 'home' }), v.name === 'home')}
         {rail('Новый чат', <MessageSquare size={18} />, () => go({ name: 'chat' }), v.name === 'chat' && !v.chatId)}
         {rail('Новая задача', <Workflow size={18} />, () => go({ name: 'new' }), v.name === 'new')}
+        {rail('Новый дизайн', <PenTool size={18} />, () => go({ name: 'design' }), v.name === 'design' && !v.chatId)}
         {rail('Проекты', <FolderGit2 size={18} />, () => go({ name: 'projects' }), v.name === 'projects' || v.name === 'project')}
         <span className="grow" />
         {noProjects && rail('Как начать?', <Rocket size={18} />, () => go({ name: 'start' }))}
@@ -340,9 +350,9 @@ export function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle:
       <div className="side-actions">
         <div className="side-create side-create-new">
           <button
-            title="Создать чат или задачу"
+            title="Создать чат, дизайн или задачу"
             aria-label="Создать"
-            className={`side-new ${v.name === 'new' || (v.name === 'chat' && !v.chatId) ? 'is-on' : ''}`}
+            className={`side-new ${v.name === 'new' || ((v.name === 'chat' || v.name === 'design') && !v.chatId) ? 'is-on' : ''}`}
             aria-haspopup="menu"
             aria-expanded={menu}
             onClick={() => setMenu(!menu)}
@@ -362,6 +372,15 @@ export function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle:
                   <span>
                     <strong>Чат</strong>
                     <small>Вопросы и небольшие правки без конвейера</small>
+                  </span>
+                </button>
+                <button role="menuitem" onClick={() => create('design')}>
+                  <span className="side-kind is-chat">
+                    <PenTool size={15} />
+                  </span>
+                  <span>
+                    <strong>Дизайн</strong>
+                    <small>Макет .pen: правите вы и агент</small>
                   </span>
                 </button>
                 <button role="menuitem" onClick={() => create('task')}>
@@ -473,6 +492,7 @@ export function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle:
               items={[
                 { id: 'all', label: 'Все', icon: <LayoutList size={14} /> },
                 { id: 'chats', label: 'Чаты', icon: <MessageSquare size={14} /> },
+                { id: 'design', label: 'Дизайн', icon: <PenTool size={14} /> },
                 {
                   id: 'tasks',
                   label: 'Задачи',
@@ -539,7 +559,7 @@ export function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle:
                 <ChatRow
                   key={it.chat.id}
                   c={it.chat}
-                  on={v.name === 'chat' && v.chatId === it.chat.id}
+                  on={(v.name === 'chat' || v.name === 'design') && v.chatId === it.chat.id}
                   sub={groupBy === 'project' ? when(it.at) : undefined}
                 />
               ),
@@ -648,24 +668,26 @@ const RunRow = memo(function RunRow({ r, on, sub }: { r: RunSummary; on: boolean
 
 const ChatRow = memo(function ChatRow({ c, on, sub }: { c: ChatSummary; on: boolean; sub?: string }) {
   const { go } = useActions();
+  // Сессия дизайна — тоже чат, но с макетом: свой значок, подпись и экран.
+  const kind = c.design ? 'Дизайн' : 'Чат';
   return (
     <button
-      className={`side-run side-chat-row ${c.busy ? 'st-running' : c.last === 'error' ? 'st-stopped' : c.last === 'ok' ? 'st-finished' : 'st-new'} ${on ? 'is-on' : ''}`}
-      title={`Чат · ${c.title}\n${c.projectPath ? shortPath(c.projectPath) : 'без проекта'}`}
-      onClick={() => go({ name: 'chat', chatId: c.id })}
+      className={`side-run side-chat-row ${c.design ? 'is-design' : ''} ${c.busy ? 'st-running' : c.last === 'error' ? 'st-stopped' : c.last === 'ok' ? 'st-finished' : 'st-new'} ${on ? 'is-on' : ''}`}
+      title={`${kind} · ${c.title}\n${c.design ? shortPath(c.design.file) : c.projectPath ? shortPath(c.projectPath) : 'без проекта'}`}
+      onClick={() => go(c.design ? { name: 'design', chatId: c.id } : { name: 'chat', chatId: c.id })}
     >
       <span
         className="side-kind is-chat"
-        aria-label={`Чат · ${c.busy ? 'агент отвечает' : c.last === 'error' ? 'ошибка' : c.last === 'ok' ? 'ответ готов' : 'новый'}`}
+        aria-label={`${kind} · ${c.busy ? 'агент отвечает' : c.last === 'error' ? 'ошибка' : c.last === 'ok' ? 'ответ готов' : 'новый'}`}
       >
-        <MessageSquare size={13} />
+        {c.design ? <PenTool size={13} /> : <MessageSquare size={13} />}
         {c.last || c.busy ? <span className="side-dot" /> : null}
       </span>
       <span className="side-run-text">
         <ChatTitleText className="side-run-title" title={c.title} titling={c.titling} />
         <span className="side-run-sub">
           <span className="side-run-project">{sub ?? (c.projectPath ? projectName(c.projectPath) : 'без проекта')}</span>
-          <span className="side-run-mode">Чат</span>
+          <span className="side-run-mode">{kind}</span>
         </span>
       </span>
     </button>

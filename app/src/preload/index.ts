@@ -65,6 +65,8 @@ const bridge: PurpleFlowBridge = {
   },
   pathForFile: (file: File) => webUtils.getPathForFile(file),
   pickFile: () => ipcRenderer.invoke('dialog:file'),
+  pickDesign: (dir?: string) => ipcRenderer.invoke('dialog:pen-open', dir),
+  saveDesign: (dir?: string) => ipcRenderer.invoke('dialog:pen-save', dir),
   openPath: (p) => ipcRenderer.invoke('shell:open', p),
   previewEmulate: (id, mobile) => ipcRenderer.invoke('preview:emulate', id, mobile),
   onPreviewNewTab(fn) {
@@ -88,6 +90,31 @@ const bridge: PurpleFlowBridge = {
       ipcRenderer.on('term:exit', h);
       return () => ipcRenderer.removeListener('term:exit', h);
     },
+  },
+  design: {
+    open: (file) => ipcRenderer.invoke('design:open', file),
+    close: (file) => ipcRenderer.invoke('design:close', file),
+    apply: (file, session, ops) => ipcRenderer.invoke('design:apply', file, session, ops),
+    undo: (file, o) => ipcRenderer.invoke('design:undo', file, o),
+    redo: (file, session) => ipcRenderer.invoke('design:redo', file, session),
+    addImage: (file, image) => ipcRenderer.invoke('design:add-image', file, image),
+    pickImage: () => ipcRenderer.invoke('design:pick-image'),
+    clipboard: () => ipcRenderer.invoke('design:clipboard'),
+    libraries: (dir) => ipcRenderer.invoke('design:libraries', dir),
+    createLibrary: (file, raw) => ipcRenderer.invoke('design:create-library', file, raw),
+    thumb: (file) => ipcRenderer.invoke('design:thumb', file),
+    turns: (file, session) => ipcRenderer.invoke('design:turns', file, session),
+    onEvent(fn) {
+      const h = (_: unknown, e: Parameters<typeof fn>[0]) => fn(e);
+      ipcRenderer.on('design:event', h);
+      return () => ipcRenderer.removeListener('design:event', h);
+    },
+    onRender(fn) {
+      const h = (_: unknown, req: Parameters<typeof fn>[0]) => fn(req);
+      ipcRenderer.on('design:render', h);
+      return () => ipcRenderer.removeListener('design:render', h);
+    },
+    reply: (id, result) => ipcRenderer.invoke('design:reply', id, result),
   },
   mediaFetch: (url) => ipcRenderer.invoke('media:fetch', url),
   mediaSave: (data, name) => ipcRenderer.invoke('media:save', { data, name }),

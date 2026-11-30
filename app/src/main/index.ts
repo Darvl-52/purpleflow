@@ -31,6 +31,7 @@ import { isSamePage, isWebUrl } from '../shared/urls';
 import type { UpdateState } from '../shared/update';
 import { errorReportingActive, initErrorReporting } from './error-reporting';
 import { chatWebBridge, registerChatTab, startChatWeb } from './chatweb';
+import { designBridge, flushDesigns, registerDesignIpc, startDesignMcp } from './design';
 import { fetchMedia, mediaModels } from './media';
 import { killAllTerminals, killTerminal, openTerminal, resizeTerminal, writeTerminal } from './terminal';
 import { ignoreClosedOutput } from './stdio';
@@ -246,6 +247,7 @@ function startHost(): CoreHost {
     promptsDir: promptsDir(),
     settings: coreSettings(),
     chatWeb: chatWebBridge() ?? undefined,
+    design: designBridge() ?? undefined,
   };
   ready.catch(() => {});
   try {
@@ -564,6 +566,26 @@ handle('dictation:transcribe', (_e, wav: Uint8Array, model: string, lang: string
   if (!(wav instanceof Uint8Array)) throw new Error('Нет записи');
   return transcribe(wav, String(model), String(lang));
 });
+// Макеты .pen: открыть существующий и место для нового (папка — по умолчанию проект).
+handle('dialog:pen-open', async (_e, dir?: string) => {
+  const r = await dialog.showOpenDialog(win!, {
+    properties: ['openFile'],
+    title: 'Открыть макет',
+    filters: [{ name: 'Макет .pen', extensions: ['pen'] }],
+    ...(typeof dir === 'string' && dir ? { defaultPath: dir } : {}),
+  });
+  return r.canceled ? null : r.filePaths[0];
+});
+handle('dialog:pen-save', async (_e, dir?: string) => {
+  const r = await dialog.showSaveDialog(win!, {
+    title: 'Новый макет',
+    buttonLabel: 'Создать',
+    defaultPath: path.join(typeof dir === 'string' && dir ? dir : app.getPath('documents'), 'Макет.pen'),
+    filters: [{ name: 'Макет .pen', extensions: ['pen'] }],
+    properties: ['createDirectory'],
+  });
+  return r.canceled || !r.filePath ? null : r.filePath;
+});
 handle('dialog:file', async () => {
   const r = await dialog.showOpenDialog(win!, { properties: ['openFile', 'showHiddenFiles'], title: 'Исполняемый файл' });
   return r.canceled ? null : r.filePaths[0];
@@ -707,6 +729,7 @@ app.on('before-quit', (e) => {
   if (quitting) return;
   e.preventDefault();
   quitting = true;
+  flushDesigns();
   void Promise.allSettled([stopHost(), flushUsageEvents()]).then(() => app.quit());
 });
 
@@ -802,6 +825,9 @@ app.whenReady().then(async () => {
   if (!primary) return;
   // Мост браузера чата — до ядра: ядру при старте нужен его адрес.
   await startChatWeb(() => (win && !win.isDestroyed() ? win.webContents : null)).catch((e) => console.error('[chatweb]', e));
+  // MCP дизайна — тоже до ядра; живые макеты сессий дизайна — в этом процессе.
+  await startDesignMcp().catch((e) => console.error('[design]', e));
+  registerDesignIpc(() => (win && !win.isDestroyed() ? win.webContents : null));
   // Сквозные тесты на Linux-раннере: системного хранилища ключей нет, а без шифрования ключ и токен не сохранить.
   // Встроенный ключ — только для тестов; обычный запуск по-прежнему требует libsecret или KWallet.
   if (process.platform === 'linux' && process.env.PURPLEFLOW_E2E_PLAIN_STORAGE) safeStorage.setUsePlainTextEncryption(true);

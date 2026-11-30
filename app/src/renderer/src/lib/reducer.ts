@@ -2,7 +2,7 @@
 import type { ChatFile, ChatSummary, RunFile, RunSummary, ToolInfo, ToolName, NextPartDraft, ReviewTarget } from '@purpleflow/core';
 import type { PublicSettings } from '../../../shared/ipc';
 
-export type ProjectTab = 'overview' | 'commands' | 'knowledge' | 'git' | 'stats';
+export type ProjectTab = 'overview' | 'commands' | 'knowledge' | 'git' | 'stats' | 'designs';
 export type SettingsTab = 'account' | 'stats' | 'tools' | 'models' | 'window';
 export type View =
   /** Главный экран: «Создать задачу» или «Новый чат». */
@@ -20,6 +20,8 @@ export type View =
   /** Чат; без chatId — новый, создаётся с первым сообщением. */
   /** text — заготовка первого сообщения нового чата (например, замечания ревью кода). */
   | { name: 'chat'; chatId?: string; project?: string; text?: string }
+  /** Сессия дизайна: макет .pen и чат с агентом; без chatId — выбор файла для новой сессии. */
+  | { name: 'design'; chatId?: string; project?: string }
   | { name: 'projects' }
   | { name: 'project'; path: string; tab?: ProjectTab };
 
@@ -79,6 +81,8 @@ export function chatSummary(c: ChatFile, busy: boolean): ChatSummary {
     busy,
     last,
     ...(c.titling ? { titling: true } : {}),
+    // Сессия дизайна: файл макета (есть ли он на диске — знает только ядро; при списке из ядра — с missing).
+    ...(c.design ? { design: { file: c.design.file } } : {}),
   };
 }
 
@@ -101,7 +105,12 @@ export function reducer(s: State, a: Action): State {
     case 'chat':
       return { ...s, chats: [a.chat, ...s.chats.filter((c) => c.id !== a.chat.id)].sort((x, y) => y.updatedAt.localeCompare(x.updatedAt)) };
     case 'chatDeleted': {
-      const view: View = s.view.name === 'chat' && s.view.chatId === a.chatId ? { name: 'chat' } : s.view;
+      const view: View =
+        s.view.name === 'chat' && s.view.chatId === a.chatId
+          ? { name: 'chat' }
+          : s.view.name === 'design' && s.view.chatId === a.chatId
+            ? { name: 'design' }
+            : s.view;
       return { ...s, view, chats: s.chats.filter((c) => c.id !== a.chatId) };
     }
     case 'runs':

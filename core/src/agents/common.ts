@@ -6,6 +6,13 @@ export interface McpTool {
   tool: string;
 }
 
+/** Дополнительный MCP-сервер: имя, адрес и инструменты, которые можно вызывать без подтверждения. */
+export interface ExtraMcp {
+  name: string;
+  url: string;
+  tools: string[];
+}
+
 /** MCP-сервер генерации медиа PurpleSchool. */
 export interface MediaMcp {
   url: string;
@@ -56,6 +63,10 @@ export interface AgentRunOptions {
   sandboxSockets?: string[];
   /** MCP PurpleSchool для картинок, видео и озвучки: адрес и ключ аккаунта (ключ уходит агенту через окружение, не в аргументах). */
   media?: MediaMcp;
+  /** Ещё MCP-серверы по http без ключа (адрес сам подписан): например, дизайн PurpleFlow. tools — без подтверждения. */
+  mcp?: ExtraMcp[];
+  /** claude: запретить правку этих файлов инструментами (макет .pen правится только через MCP дизайна). */
+  denyEdit?: string[];
   /** codex: ID сессии (thread), чтобы продолжить её в следующем ходе чата. */
   onSession?: (id: string) => void;
 }

@@ -29,6 +29,7 @@ import { agentModel, service, serviceAgent } from './agents.js';
 import { findMentions, listSkills, mentionsBlock, walkFiles } from './mentions.js';
 import { launchPreview, stopPreview } from './preview.js';
 import { chatBrowser, closeChatBrowser } from './chatbrowser.js';
+import { DESIGN_MCP_NAME, designEndpoint } from '../designbridge.js';
 import { getProjectConfig, knowledgeOf } from './projects.js';
 
 /**
@@ -112,6 +113,7 @@ export function chatSummary(c: ChatFile, busy: boolean): ChatSummary {
     busy,
     last,
     ...(c.titling ? { titling: true } : {}),
+    ...(c.design ? { design: { file: c.design.file, ...(fs.existsSync(c.design.file) ? {} : { missing: true }) } } : {}),
   };
 }
 
@@ -136,15 +138,31 @@ export function getChat(k: Kernel, id: string): { chat: ChatFile; busy: boolean 
 
 export async function createChat(
   k: Kernel,
-  o: { projectPath?: string; agent?: AgentKind; model?: string; effort?: string; edits?: boolean; fullAccess?: boolean; dirs?: string[] },
+  o: {
+    projectPath?: string;
+    agent?: AgentKind;
+    model?: string;
+    effort?: string;
+    edits?: boolean;
+    fullAccess?: boolean;
+    dirs?: string[];
+    /** Сессия дизайна: макет .pen. Проект — тот, в чьей папке лежит файл (иначе без проекта). */
+    designFile?: string;
+  },
 ): Promise<ChatFile> {
   const now = new Date().toISOString();
   const agent = o.agent ?? (await serviceAgent(k));
-  const projectPath = o.projectPath?.trim() || undefined;
+  let projectPath = o.projectPath?.trim() || undefined;
   if (projectPath && !fs.existsSync(projectPath)) throw new Error('Папка проекта не найдена');
+  const designFile = o.designFile ? path.resolve(o.designFile) : undefined;
+  if (designFile) {
+    if (!designFile.toLowerCase().endsWith('.pen')) throw new Error('Макет — файл .pen');
+    if (!fs.existsSync(designFile)) throw new Error('Файл макета не найден');
+    if (projectPath && !isInside(designFile, projectPath)) projectPath = undefined;
+  }
   const chat: ChatFile = {
     id: `chat-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`,
-    title: 'Новый чат',
+    title: designFile ? path.basename(designFile, path.extname(designFile)) : 'Новый чат',
     projectPath,
     agent,
     model: o.model ?? '',
@@ -152,6 +170,7 @@ export async function createChat(
     edits: o.edits ?? true,
     ...((o.edits ?? true) && o.fullAccess ? { fullAccess: true } : {}),
     ...(o.dirs?.length ? { dirs: contextDirs(o.dirs, projectPath) } : {}),
+    ...(designFile ? { design: { file: designFile } } : {}),
     createdAt: now,
     updatedAt: now,
     messages: [],
@@ -270,6 +289,7 @@ function systemPrompt(k: Kernel, chat: ChatFile, cwd: string): string {
       ? 'Режим полного доступа: можно менять файлы, работать с git (коммиты, ветки), управлять процессами и запускать любые команды — но только когда человек об этом просит. Делай ровно то, что попросили, не трогай лишнего; коммиты, пуш и остановку процессов — только по прямой просьбе. В конце коротко перечисли, что сделал.'
       : 'Тебе можно менять файлы проекта, но только когда человек об этом просит. Это небольшие задачи без плана и ревью: делай ровно то, что попросили, не трогай лишнего и не делай коммитов. Git на запись, остановка процессов и файлы вне проекта в этом режиме закрыты песочницей — если без них не обойтись, скажи, что нужен режим «Полный доступ». В конце коротко перечисли, что изменил.';
   let s = `Ты — ассистент в чате PurpleFlow. ${where} ${rules} Отвечай по-русски, по делу, в Markdown.`;
+  if (chat.design) s += `\n\n${designBlock(k, chat.design.file, Boolean(designEndpoint(chat.id, 'x', chat.design.file)))}`;
   if (chat.projectPath) {
     const kn = knowledgeOf(k, chat.projectPath);
     const lessons = kn.lessons?.map((l) => `- ${l.text}`).join('\n');
@@ -277,6 +297,30 @@ function systemPrompt(k: Kernel, chat: ChatFile, cwd: string): string {
     if (lessons) s += `\n\n## Уроки прошлых прогонов\n\n${lessons}`;
   }
   return s;
+}
+
+/** Инструменты MCP дизайна (см. app/src/main/design.ts): вызываются без подтверждения. */
+export const DESIGN_TOOL_NAMES = [
+  'design_overview',
+  'design_tree',
+  'design_node',
+  'design_find',
+  'design_screenshot',
+  'design_set',
+  'design_insert',
+  'design_move',
+  'design_remove',
+  'design_variable',
+  'design_themes',
+  'design_image',
+  'design_export',
+];
+
+/** Блок системного промпта сессии дизайна: что за макет и как его править. live — редактор доступен (есть мост MCP). */
+function designBlock(k: Kernel, file: string, live: boolean): string {
+  const head = `## Сессия дизайна\n\nЧеловек работает с макетом ${file}.`;
+  if (!live) return `${head} Редактор сейчас недоступен: файл не правь, читай его (формат .pen — JSON) и отвечай по нему.`;
+  return `${head}\n\n${k.prompts.raw('chat-design.md')}`;
 }
 
 /** Без сессии CLI (первый ход на этом агенте) — пересказ последних сообщений. */
@@ -462,7 +506,8 @@ async function turn(k: Kernel, chat: ChatFile, batch: ChatMessage[], compact = f
     // Агент чата мог быть выключен в настройках — отвечает включённый, со своей моделью по умолчанию.
     const agent = enabledAgent(s, chat.agent);
     const tools = await k.tools([agent]);
-    const cwd = chat.projectPath ?? path.join(chatFilesDir(k, id), 'work');
+    // Сессия дизайна без проекта работает в папке макета — рядом его картинки.
+    const cwd = chat.projectPath ?? (chat.design ? path.dirname(chat.design.file) : path.join(chatFilesDir(k, id), 'work'));
     fs.mkdirSync(cwd, { recursive: true });
     // Что изменилось за ход — только для чата с правками в git-репозитории.
     const git =
@@ -494,9 +539,13 @@ async function turn(k: Kernel, chat: ChatFile, batch: ChatMessage[], compact = f
     const model = (agent === chat.agent ? chat.model : '') || chatDefaultModel(k, agent) || undefined;
     const effort = agent === chat.agent ? effortFor(agent, chat.effort) : undefined;
     if (effort) answer.effort = effort;
+    // Сессия дизайна: MCP-сервер редактора — адрес подписан на этот ход (по нему отменяются правки хода);
+    // сам файл агенту текстом не править — только инструментами, иначе он и редактор затрут друг друга.
+    const designUrl = chat.design && !compact ? designEndpoint(chat.id, answer.id, chat.design.file) : null;
     const common = {
       bin: tools[agent],
       cwd,
+      ...(designUrl ? { mcp: [{ name: DESIGN_MCP_NAME, url: designUrl, tools: DESIGN_TOOL_NAMES }], denyEdit: [chat.design!.file] } : {}),
       env: browser?.env ?? k.opts.env,
       model,
       effort,
@@ -770,6 +819,47 @@ export function chatWorkDir(k: Kernel, id: string): string {
   fs.mkdirSync(dir, { recursive: true });
   return dir;
 }
+
+/** Макеты .pen проекта: из того же списка, что «@» — без игнорируемых git. */
+export async function listDesignFiles(k: Kernel, projectPath: string): Promise<{ path: string; mtime: number; size: number }[]> {
+  const files = (await listChatFiles(k, projectPath)).filter((f) => f.toLowerCase().endsWith('.pen'));
+  return files
+    .map((f) => {
+      const st = fs.statSync(path.join(projectPath, f), { throwIfNoEntry: false });
+      return st ? { path: f, mtime: st.mtimeMs, size: st.size } : null;
+    })
+    .filter((f): f is { path: string; mtime: number; size: number } => Boolean(f))
+    .sort((a, b) => b.mtime - a.mtime);
+}
+
+/** Текст макета для холста. */
+export function readDesignFile(file: string): string {
+  if (!file.toLowerCase().endsWith('.pen')) throw new Error('Макет — файл .pen');
+  return fs.readFileSync(file, 'utf8');
+}
+
+/** Новый пустой макет: один фрейм 1440×900. Существующий файл не перезаписывается. */
+export function newDesignFile(file: string): string {
+  const target = file.toLowerCase().endsWith('.pen') ? file : `${file}.pen`;
+  if (fs.existsSync(target)) throw new Error('Такой файл уже есть');
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  const id = crypto.randomBytes(4).toString('base64url').slice(0, 5);
+  const doc = {
+    version: PEN_VERSION,
+    variables: {},
+    children: [{ id, type: 'frame', name: 'Desktop', x: 0, y: 0, width: 1440, height: 900, fill: '#FFFFFF', layout: 'none', children: [] }],
+  };
+  writeAtomic(target, `${JSON.stringify(doc, null, 2)}\n`);
+  return target;
+}
+
+/** Версия формата .pen, которую понимает движок макетов (последняя). */
+export const PEN_VERSION = '2.25';
+
+const isInside = (file: string, dir: string) => {
+  const rel = path.relative(path.resolve(dir), file);
+  return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
+};
 
 /** Файлы проекта для «@»: из git (без игнорируемых), без git — обходом папки. */
 export async function listChatFiles(k: Kernel, projectPath: string): Promise<string[]> {
