@@ -240,6 +240,7 @@ if (/ВЕРСТКА/.test(prompt)) {
   await call('design_export', { path: 'home1', format: 'png', scale: 1, out: shotDir });
   const shot = path.join(shotDir, fs.readdirSync(shotDir)[0] ?? 'none.png');
   const cmp = await call('design_compare', { path: 'home1', image: shot });
+  const els = await call('design_compare', { path: 'home1', elements: '[]' });
   reply(
     [
       `Инструменты: ${tools.includes('design_set') ? 'есть правка' : 'только чтение'}, code=${tools.includes('design_code')}`,
@@ -248,6 +249,7 @@ if (/ВЕРСТКА/.test(prompt)) {
       `Ассеты: ${assets.split('\n')[0]}`,
       `Правка: ${set}`,
       `Сверка: ${cmp.find((c) => c.type === 'text')?.text.split('\n')[0] ?? 'нет'} картинка=${cmp.some((c) => c.type === 'image')}`,
+      `Элементы: ${els.find((c) => c.type === 'text')?.text.split('\n')[0] ?? 'нет'}`,
     ].join('\n'),
   );
 }

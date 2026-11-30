@@ -41,3 +41,12 @@ export {
   type CodeResult,
   type TokenSet,
 } from './codegen';
+export {
+  compareElements,
+  mockBoxes,
+  ELEMENTS_SNIPPET,
+  type MockBox,
+  type PageBox,
+  type ElementDiff,
+  type ElementsResult,
+} from './compareElements';

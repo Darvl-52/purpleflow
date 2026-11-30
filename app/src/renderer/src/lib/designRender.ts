@@ -6,7 +6,17 @@ import { buildDoc, nodeAt } from './designDoc';
 import { DesignResources } from './designResources';
 import { exportSvg } from './designSvg';
 import { closeLibs, importsOf, openLibs } from './designLibs';
-import { nodeToCode, type CodeFormat, type PenDocument, type PenNode, type RawPen } from '@purpleflow/design';
+import pixelmatch from 'pixelmatch';
+import {
+  compareElements,
+  mockBoxes,
+  nodeToCode,
+  type CodeFormat,
+  type PageBox,
+  type PenDocument,
+  type PenNode,
+  type RawPen,
+} from '@purpleflow/design';
 
 const dirName = (p: string) => p.replace(/[\\/][^\\/]*$/, '') || p;
 
@@ -37,9 +47,29 @@ export function startDesignRenderService(): () => void {
           return;
         }
         await res.preload(node);
-        if (req.compare) {
+        if (req.compare || req.elements) {
+          // По элементам: блоки макета против элементов страницы с теми же data-name.
+          const elements = req.elements ? compareElements(mockBoxes(node), parseElements(req.elements), node.name) : undefined;
+          if (!req.compare) {
+            await bridge.design.reply(req.id, {
+              ok: true,
+              data: new Uint8Array(),
+              mime: 'text/plain',
+              width: 0,
+              height: 0,
+              info: { elements },
+            });
+            return;
+          }
           const r = await compare(doc, node, res, req.compare);
-          await bridge.design.reply(req.id, { ok: true, data: r.png, mime: 'image/png', width: r.width, height: r.height, info: r.info });
+          await bridge.design.reply(req.id, {
+            ok: true,
+            data: r.png,
+            mime: 'image/png',
+            width: r.width,
+            height: r.height,
+            info: { ...r.info, elements },
+          });
           return;
         }
         // Превью: масштаб — чтобы длинная сторона уложилась в fit.
@@ -69,13 +99,21 @@ export function startDesignRenderService(): () => void {
 
 // ——— Сверка страницы с макетом ———
 
-/** Порог отличия пикселя (0–255 по самому разному каналу): ниже — сглаживание и шрифты, не расхождение. */
-const PIXEL = 40;
+/** Элементы страницы, как их собрал pw eval: JSON-массив (или строка с ним — eval порой возвращает её в кавычках). */
+function parseElements(text: string): PageBox[] {
+  let v: unknown = JSON.parse(text);
+  if (typeof v === 'string') v = JSON.parse(v);
+  if (!Array.isArray(v)) throw new Error('elements: нужен JSON-массив элементов страницы');
+  return v as PageBox[];
+}
+
 const CELL = 48;
+const DIFF: [number, number, number] = [255, 40, 90];
 
 /**
- * Скриншот страницы против фрейма макета в той же ширине: доля отличающихся пикселей, области, где отличий больше
- * всего (в единицах макета), разница высоты; картинка — макет | страница | отличия (красным поверх страницы).
+ * Скриншот страницы против фрейма макета в той же ширине (pixelmatch: порог по воспринимаемой разнице цвета,
+ * сглаживание краёв не считается): доля отличающихся пикселей, области, где отличий больше всего (в единицах
+ * макета), разница высоты; картинка — макет | страница | отличия (красным поверх приглушённой страницы).
  */
 async function compare(doc: PenDocument, node: PenNode, res: DesignResources, shot: Uint8Array) {
   const page = await createImageBitmap(new Blob([shot as BlobPart], { type: 'image/png' }));
@@ -89,22 +127,20 @@ async function compare(doc: PenDocument, node: PenNode, res: DesignResources, sh
     x.fillStyle = '#fff';
     x.fillRect(0, 0, W, H);
     x.drawImage(img, 0, 0);
-    return x.getImageData(0, 0, W, H).data;
+    return x.getImageData(0, 0, W, H);
   };
-  const a = read(mock);
-  const b = read(page);
+  const a = read(page);
+  const b = read(mock);
+  // Выход pixelmatch — сразу оверлей: страница бледно, отличия — DIFF, сглаживание — едва заметно.
+  const diff = new ImageData(W, H);
+  const bad = pixelmatch(a.data, b.data, diff.data, W, H, { threshold: 0.1, alpha: 0.35, diffColor: DIFF, aaColor: [255, 210, 120] });
   const cols = Math.ceil(W / CELL);
   const rows = Math.ceil(H / CELL);
   const cells = new Uint32Array(cols * rows);
-  const diff = new Uint8Array(W * H);
-  let bad = 0;
-  for (let i = 0, p = 0; p < W * H; p++, i += 4) {
-    const d = Math.max(Math.abs(a[i] - b[i]), Math.abs(a[i + 1] - b[i + 1]), Math.abs(a[i + 2] - b[i + 2]));
-    if (d < PIXEL) continue;
-    diff[p] = 1;
-    bad++;
-    cells[Math.floor(Math.floor(p / W) / CELL) * cols + Math.floor((p % W) / CELL)]++;
-  }
+  const d = diff.data;
+  for (let i = 0, p = 0; p < W * H; p++, i += 4)
+    if (d[i] === DIFF[0] && d[i + 1] === DIFF[1] && d[i + 2] === DIFF[2])
+      cells[Math.floor(Math.floor(p / W) / CELL) * cols + Math.floor((p % W) / CELL)]++;
   // Области: клетки, где отличий больше трети, — от самых «красных».
   const regions = [...cells.keys()]
     .map((k) => ({ k, share: cells[k] / (CELL * CELL) }))
@@ -117,7 +153,7 @@ async function compare(doc: PenDocument, node: PenNode, res: DesignResources, sh
       const r = (v: number) => Math.round(v / scale);
       return { x: r(x), y: r(y), w: r(Math.min(CELL, W - x)), h: r(Math.min(CELL, H - y)), share: Math.round(share * 100) };
     });
-  // Картинка: макет | страница | отличия поверх приглушённой страницы.
+  // Картинка: макет | страница | отличия.
   const k = Math.min(1, 1800 / (W * 3 + 32));
   const tw = Math.round(W * k);
   const th = Math.round(Math.max(mock.height, page.height) * k);
@@ -128,19 +164,7 @@ async function compare(doc: PenDocument, node: PenNode, res: DesignResources, sh
   o.drawImage(mock, 0, 0, tw, mock.height * k);
   o.drawImage(page, tw + 16, 0, tw, page.height * k);
   const over = new OffscreenCanvas(W, H);
-  const ov = over.getContext('2d')!;
-  ov.globalAlpha = 0.35;
-  ov.drawImage(page, 0, 0);
-  ov.globalAlpha = 1;
-  const red = ov.getImageData(0, 0, W, H);
-  for (let p = 0; p < W * H; p++)
-    if (diff[p]) {
-      red.data[p * 4] = 255;
-      red.data[p * 4 + 1] = 40;
-      red.data[p * 4 + 2] = 90;
-      red.data[p * 4 + 3] = 255;
-    }
-  ov.putImageData(red, 0, 0);
+  over.getContext('2d')!.putImageData(diff, 0, 0);
   o.drawImage(over, (tw + 16) * 2, 0, tw, H * k);
   const png = new Uint8Array(await (await out.convertToBlob({ type: 'image/png' })).arrayBuffer());
   return {

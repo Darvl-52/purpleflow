@@ -827,6 +827,7 @@ test('вёрстка по макету: @макет в обычном чате �
     await expect(answer).toContainText('Код: каркас есть');
     await expect(answer).toContainText('Правка: Макет здесь только для чтения');
     await expect(answer).toContainText('Сверка: Отличается 0% пикселей');
+    await expect(answer).toContainText('Элементы: По элементам: сопоставлено 0');
     await expect(answer).toContainText('картинка=true');
     // Токены и ассеты — в проекте; макет не тронут.
     expect(fs.readFileSync(path.join(box.repo, 'src', 'tokens.css'), 'utf8')).toContain('--brand: #8A74EE;');

@@ -383,6 +383,8 @@ export interface PurpleFlowBridge {
         code?: string;
         /** Сверка: PNG-скриншот страницы — сравнить с узлом в той же ширине. */
         compare?: Uint8Array;
+        /** Сверка по элементам: JSON элементов страницы с data-name (как их собирает pw eval). */
+        elements?: string;
       }) => void,
     ): () => void;
     /** Превью макета (первый фрейм) — PNG; null — не вышло. */

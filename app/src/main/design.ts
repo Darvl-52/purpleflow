@@ -14,6 +14,7 @@ import { BrowserWindow, app, clipboard, dialog, ipcMain, type WebContents } from
 import { nodesFromClipboard } from '../../../design/src/clipboard';
 import { fixOps, lintDesign, rawValues, tokensForLint } from '../../../design/src/lint';
 import { tokenSet, tokensCss, tokensJson, tokensTailwind } from '../../../design/src/codegen';
+import { ELEMENTS_SNIPPET, type ElementsResult } from '../../../design/src/compareElements';
 import type { PenFile } from '../../../design/src/types';
 import { applyOps, OpError, penFormat, stringifyPen, touched, type DesignOp, type RawNode, type RawPen } from '../../../design/src/ops';
 
@@ -364,6 +365,7 @@ function renderInWindow(req: {
   fit?: number;
   code?: string;
   compare?: Uint8Array;
+  elements?: string;
 }): Promise<RenderResult> {
   const wc = getWin();
   if (!wc) return Promise.resolve({ ok: false, error: 'Окно PurpleFlow закрыто — нечем отрисовать макет' });
@@ -586,8 +588,14 @@ export const DESIGN_TOOLS: { name: string; description: string; inputSchema: Jso
   {
     name: 'design_compare',
     description:
-      'Сверить свёрстанную страницу с макетом: image — PNG-скриншот страницы (путь), снятый в ширину фрейма (например, pw screenshot при окне шириной как у фрейма). Ответ — доля отличающихся пикселей, области с отличиями (в координатах макета) и картинка «макет | страница | отличия красным». Разница меньше ~2% — обычно сглаживание и шрифты.',
-    inputSchema: { type: 'object', properties: { path: pathProp, image: { type: 'string' } }, required: ['path', 'image'] },
+      'Сверить свёрстанную страницу с макетом. Два слоя, можно оба сразу. image — PNG-скриншот страницы (путь), снятый в ширину фрейма (pw resize до ширины фрейма, затем pw screenshot): доля отличающихся пикселей (pixelmatch, сглаживание не считается), области с отличиями в координатах макета и картинка «макет | страница | отличия красным». elements — элементы страницы с data-name (каркас design_code их ставит): JSON-строка или путь к файлу с выводом `pw eval "' +
+      ELEMENTS_SNIPPET.replace(/"/g, '\\"') +
+      '"`; ответ — конкретные расхождения по блокам: положение и размер (от корня-фрейма), фон и цвет текста, кегль, начертание, скругление, поля, отступ, и блоки макета, которых нет на странице. Пиксельная разница меньше ~2% — обычно шрифты.',
+    inputSchema: {
+      type: 'object',
+      properties: { path: pathProp, image: { type: 'string' }, elements: { type: 'string' } },
+      required: ['path'],
+    },
   },
 ];
 
@@ -986,39 +994,71 @@ async function callTool(ctx: Ctx, name: string, args: Json) {
       );
     }
     case 'design_compare': {
-      const img = fromMockup(args.image);
-      if (!fs.existsSync(img)) return text(`Нет файла ${img}`, true);
-      const r = await renderInWindow({
-        file: ctx.file,
-        path: String(args.path),
-        scale: 1,
-        format: 'png',
-        compare: new Uint8Array(fs.readFileSync(img)),
-      });
+      if (!args.image && !args.elements) return text('Нужен image (скриншот страницы) и/или elements (элементы с data-name)', true);
+      let shot: Uint8Array | undefined;
+      if (args.image) {
+        const img = fromMockup(args.image);
+        if (!fs.existsSync(img)) return text(`Нет файла ${img}`, true);
+        shot = new Uint8Array(fs.readFileSync(img));
+      }
+      let elements: string | undefined;
+      if (args.elements) {
+        const e = String(args.elements).trim();
+        if (/^[[{"]/.test(e)) elements = e;
+        else {
+          const f = fromMockup(e);
+          if (!fs.existsSync(f)) return text(`Нет файла ${f}`, true);
+          elements = fs.readFileSync(f, 'utf8');
+        }
+      }
+      const r = await renderInWindow({ file: ctx.file, path: String(args.path), scale: 1, format: 'png', compare: shot, elements });
       if (!r.ok) return text(r.error, true);
       const i = r.info as {
-        mismatch: number;
-        regions: { x: number; y: number; w: number; h: number; share: number }[];
-        frame: { width: number; height: number };
-        page: { width: number; height: number };
-        heightDelta: number;
+        mismatch?: number;
+        regions?: { x: number; y: number; w: number; h: number; share: number }[];
+        frame?: { width: number; height: number };
+        page?: { width: number; height: number };
+        heightDelta?: number;
+        elements?: ElementsResult;
       };
-      const lines = [
-        `Отличается ${i.mismatch}% пикселей (фрейм ${i.frame.width}×${i.frame.height}, скриншот ${i.page.width}×${i.page.height}).`,
-        Math.abs(i.heightDelta) > 4
-          ? `Страница ${i.heightDelta > 0 ? 'выше' : 'ниже'} макета на ${Math.abs(i.heightDelta)} px (в единицах макета).`
-          : 'Высота совпадает.',
-        i.regions.length
-          ? `Где больше всего отличий (x,y w×h в макете — смотри design_tree/design_node этих мест):\n${i.regions.map((g) => `- ${g.x},${g.y} ${g.w}×${g.h}: ${g.share}%`).join('\n')}`
-          : 'Крупных областей с отличиями нет.',
-        'Картинка: макет | страница | отличия красным.',
-      ];
-      return {
-        content: [
-          { type: 'image', data: Buffer.from(r.data).toString('base64'), mimeType: 'image/png' },
-          { type: 'text', text: lines.join('\n') },
-        ],
-      };
+      const lines: string[] = [];
+      if (shot && i.frame && i.page) {
+        lines.push(
+          `Отличается ${i.mismatch}% пикселей (фрейм ${i.frame.width}×${i.frame.height}, скриншот ${i.page.width}×${i.page.height}).`,
+          Math.abs(i.heightDelta ?? 0) > 4
+            ? `Страница ${(i.heightDelta ?? 0) > 0 ? 'выше' : 'ниже'} макета на ${Math.abs(i.heightDelta ?? 0)} px (в единицах макета).`
+            : 'Высота совпадает.',
+          i.regions?.length
+            ? `Где больше всего отличий (x,y w×h в макете — смотри design_tree/design_node этих мест):\n${i.regions.map((g) => `- ${g.x},${g.y} ${g.w}×${g.h}: ${g.share}%`).join('\n')}`
+            : 'Крупных областей с отличиями нет.',
+        );
+      }
+      const e = i.elements;
+      if (e) {
+        lines.push(
+          `По элементам: сопоставлено ${e.matched}, с расхождениями ${e.diffs.length}, нет на странице ${e.missing.length}${e.origin ? '' : ' (корня с data-name фрейма нет — координаты от угла страницы)'}.`,
+        );
+        if (e.diffs.length)
+          lines.push(
+            e.diffs
+              .slice(0, 60)
+              .map((d) => `- «${d.name}» (${d.path}): ${d.issues.join(', ')}`)
+              .join('\n') + (e.diffs.length > 60 ? `\n…и ещё ${e.diffs.length - 60}` : ''),
+          );
+        if (e.missing.length)
+          lines.push(
+            `Нет на странице (data-name): ${e.missing
+              .slice(0, 40)
+              .map((m) => `«${m.name}» ${m.path}`)
+              .join(', ')}${e.missing.length > 40 ? ` и ещё ${e.missing.length - 40}` : ''}`,
+          );
+        if (!e.diffs.length && !e.missing.length && e.matched) lines.push('Все сопоставленные блоки совпадают с макетом.');
+      }
+      if (shot) lines.push('Картинка: макет | страница | отличия красным.');
+      const content: ({ type: 'image'; data: string; mimeType: string } | { type: 'text'; text: string })[] = [];
+      if (shot) content.push({ type: 'image', data: Buffer.from(r.data).toString('base64'), mimeType: 'image/png' });
+      content.push({ type: 'text', text: lines.join('\n') });
+      return { content };
     }
     case 'design_themes': {
       const v = args.value;
