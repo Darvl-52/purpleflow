@@ -4,6 +4,7 @@ import { commandExists, homeDir } from '../../../core/os.js';
 import { ensureAssistantCli } from '../../../core/applications.js';
 import { removeShellEnvVars, removeWindowsUserEnvVars } from '../../../core/shellRc.js';
 import { readToml, writeTomlField, removeTomlField } from '../../../core/toml.js';
+import { codexMcp } from '../../../core/mcp.js';
 import type { SetupContext, Target } from '../../../core/types.js';
 
 export function codexConfigPath(): string {
@@ -55,10 +56,12 @@ export function applyCodexCore(ctx: SetupContext): string[] {
     if (ctx.model) writeTomlField(configPath, ['profiles', config.profile, 'model'], ctx.model);
   }
   if (config?.forced_login_method === 'chatgpt') removeTomlField(configPath, ['forced_login_method']);
+  const mcp = codexMcp.apply(configPath, ctx.apiKey);
   return [
     `Провайдер PurpleSchool и модель ${ctx.model ?? 'из существующих настроек'} записаны в ${configPath}.`,
     'Конфигурация общая для Codex CLI и расширений Codex во всех редакторах. Комментарии TOML не сохраняются; оригинал есть в резервной копии.',
     'Ключ записан в этот же файл, переменная OPENAI_API_KEY не нужна: Codex заработает и в текущем терминале, и в редакторе, открытом из Dock или меню «Пуск».',
+    mcp,
   ];
 }
 
@@ -101,6 +104,7 @@ export const openaiCodexCli: Target = {
       else removeShellEnvVars(['OPENAI_API_KEY']);
     }
     removeTomlField(configPath, ['model_providers', 'purpleschool']);
+    codexMcp.remove(configPath);
     if (config?.model_provider === 'purpleschool') {
       removeTomlField(configPath, ['model_provider']);
       removeTomlField(configPath, ['model']);
@@ -110,6 +114,6 @@ export const openaiCodexCli: Target = {
       removeTomlField(configPath, ['profiles', name, 'model_provider']);
       removeTomlField(configPath, ['profiles', name, 'model']);
     }
-    return { notes: ['Общие настройки PurpleSchool удалены из Codex CLI и расширений. Сам CLI и расширения не удалялись.'] };
+    return { notes: ['Общие настройки PurpleSchool и MCP удалены из Codex CLI и расширений. Сам CLI и расширения не удалялись.'] };
   },
 };

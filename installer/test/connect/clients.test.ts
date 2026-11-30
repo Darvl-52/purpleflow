@@ -8,7 +8,7 @@ import * as TOML from 'smol-toml';
 import { versionAtLeast } from '../../src/main/connect/core/applications.js';
 import { extensionInstalled } from '../../src/main/connect/core/editors.js';
 import { parseModelsResponse, proxyClaudeModels, suggestedModel } from '../../src/main/connect/core/models.js';
-import { ANTHROPIC_BASE_URL } from '../../src/main/connect/constants.js';
+import { ANTHROPIC_BASE_URL, OPENAI_BASE_URL } from '../../src/main/connect/constants.js';
 
 /** Заглушки программ — сценарии /bin/sh: на Windows их не запустить. */
 const unix = { skip: process.platform === 'win32' };
@@ -1147,6 +1147,80 @@ test('OpenCode keeps the key in its own config, so the desktop app works without
       assert.equal(provider.options.apiKey, 'test-only-key-not-a-real-secret');
       assert.doesNotMatch(provider.options.apiKey, /\{env:/);
     }
+  } finally {
+    fs.rmSync(s.dir, { recursive: true, force: true });
+  }
+});
+
+test('MCP PurpleSchool: подключается в каждом клиенте с MCP, общий сервер живёт, пока его использует другое семейство', () => {
+  const s = sandbox();
+  const key = 'Bearer test-only-key-not-a-real-secret';
+  const url = 'https://app.purpleschool.ru/api-v2/mcp';
+  // Без JSON smol-toml отдаёт таблицы без прототипа, и deepEqual их не сравнивает.
+  const codex = () =>
+    JSON.parse(JSON.stringify(TOML.parse(fs.readFileSync(path.join(s.dir, '.codex/config.toml'), 'utf8')))) as {
+      mcp_servers?: Record<string, unknown>;
+    };
+  // Настоящие адреса прокси: по ним Qwen Code различает, какое семейство ещё подключено.
+  const run = (family: string, id: string, action?: string) => {
+    s.env.TEST_BASE_URL = family === 'anthropic' ? ANTHROPIC_BASE_URL : OPENAI_BASE_URL;
+    return invoke(s, family, id, action);
+  };
+  try {
+    write(s.dir, '.claude.json', { mcpServers: { other: { type: 'http', url: 'https://other.invalid' } } });
+    write(s.dir, '.config/crush/crush.json', { mcp: { other: { type: 'stdio', command: 'x' } } });
+    const on = [
+      ['anthropic', 'claude-code-cli'],
+      ['openai', 'openai-codex-cli'],
+      ['anthropic', 'opencode'],
+      ['openai', 'openai-opencode'],
+      ['anthropic', 'anthropic-qwen-code'],
+      ['openai', 'openai-qwen-code'],
+      ['anthropic', 'crush'],
+      ['openai', 'openai-crush'],
+    ];
+    for (const [family, id] of on) assert.equal(run(family!, id!).status, 0, id);
+
+    assert.deepEqual(read(s.dir, '.claude.json').mcpServers.purpleschool, { type: 'http', url, headers: { Authorization: key } });
+    assert.equal(read(s.dir, '.claude.json').mcpServers.other.url, 'https://other.invalid');
+    assert.deepEqual(codex().mcp_servers.purpleschool, { url, http_headers: { Authorization: key } });
+    assert.deepEqual(read(s.dir, '.config/opencode/opencode.json').mcp.purpleschool, {
+      type: 'remote',
+      url,
+      headers: { Authorization: key },
+      enabled: true,
+    });
+    assert.deepEqual(read(s.dir, '.qwen/settings.json').mcpServers.purpleschool, { httpUrl: url, headers: { Authorization: key } });
+    assert.deepEqual(read(s.dir, '.config/crush/crush.json').mcp.purpleschool, { type: 'http', url, headers: { Authorization: key } });
+
+    // Отключили Claude-вариант — GPT-вариант того же клиента ещё пользуется MCP.
+    for (const id of ['opencode', 'anthropic-qwen-code', 'crush']) assert.equal(run('anthropic', id, 'remove').status, 0, id);
+    assert.ok(read(s.dir, '.config/opencode/opencode.json').mcp.purpleschool);
+    assert.ok(read(s.dir, '.qwen/settings.json').mcpServers.purpleschool);
+    assert.ok(read(s.dir, '.config/crush/crush.json').mcp.purpleschool);
+
+    for (const [family, id] of on.filter(([f]) => f === 'openai')) assert.equal(run(family!, id!, 'remove').status, 0, id);
+    assert.equal(run('anthropic', 'claude-code-cli', 'remove').status, 0);
+    assert.equal(read(s.dir, '.claude.json').mcpServers.purpleschool, undefined);
+    assert.equal(read(s.dir, '.claude.json').mcpServers.other.url, 'https://other.invalid');
+    assert.equal(codex().mcp_servers?.purpleschool, undefined);
+    assert.equal(read(s.dir, '.config/opencode/opencode.json').mcp?.purpleschool, undefined);
+    assert.equal(read(s.dir, '.qwen/settings.json').mcpServers?.purpleschool, undefined);
+    assert.equal(read(s.dir, '.config/crush/crush.json').mcp.purpleschool, undefined);
+    assert.equal(read(s.dir, '.config/crush/crush.json').mcp.other.command, 'x');
+  } finally {
+    fs.rmSync(s.dir, { recursive: true, force: true });
+  }
+});
+
+test('MCP PurpleSchool: чужой сервер с тем же именем не удаляется', () => {
+  const s = sandbox();
+  try {
+    const foreign = { type: 'http', url: 'https://example.invalid/mcp' };
+    assert.equal(invoke(s, 'anthropic', 'opencode').status, 0);
+    write(s.dir, '.config/opencode/opencode.json', { ...read(s.dir, '.config/opencode/opencode.json'), mcp: { purpleschool: foreign } });
+    assert.equal(invoke(s, 'anthropic', 'opencode', 'remove').status, 0);
+    assert.deepEqual(read(s.dir, '.config/opencode/opencode.json').mcp.purpleschool, foreign);
   } finally {
     fs.rmSync(s.dir, { recursive: true, force: true });
   }

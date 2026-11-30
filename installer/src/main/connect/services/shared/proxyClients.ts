@@ -6,6 +6,7 @@ import { ensureNpmCli, requireCommand } from '../../core/applications.js';
 import { readJsonc, writeJsoncField, removeJsoncField } from '../../core/jsonc.js';
 import { backupFile } from '../../core/backup.js';
 import { upsertShellEnvVars, setWindowsUserEnvVars } from '../../core/shellRc.js';
+import { crushJsonPath, crushMcp, openCodeMcp, qwenMcp } from '../../core/mcp.js';
 import type { SetupContext, Target } from '../../core/types.js';
 
 export type Family = 'anthropic' | 'openai';
@@ -40,6 +41,12 @@ export function claudeLimit(id: string): { context: number; output: number } | u
 function providerId(family: Family): string {
   return `purpleschool-${family}`;
 }
+
+const otherFamily = (family: Family): Family => (family === 'anthropic' ? 'openai' : 'anthropic');
+
+/** Заметка для клиентов без встроенного MCP: картинки PurpleSchool в них не подключить. */
+const NO_MCP = (title: string) =>
+  `MCP PurpleSchool (картинки) в ${title} не подключён: встроенной поддержки MCP у клиента нет. Он доступен в Claude Code, Codex, OpenCode, Qwen Code и Crush.`;
 
 function commandCheck(command: string, help: string, minimum?: string): () => Promise<void> {
   return async () => {
@@ -79,9 +86,11 @@ export function buildOpenCode(family: Family): Target {
         ),
       );
       writeJsoncField(configPath, ['model'], `${provider}/${model}`);
+      const mcp = openCodeMcp.apply(configPath, ctx.apiKey);
       return {
         notes: [
           `Настроен ${configPath}. Открой новый терминал и запусти opencode. Выбрана модель ${provider}/${model}.`,
+          mcp,
           'Конфиг проекта или сохранённая сессия могут перекрыть выбор: проверь модель через /models.',
         ],
       };
@@ -92,6 +101,9 @@ export function buildOpenCode(family: Family): Target {
       const config = readJsonc<{ model?: string }>(file);
       removeJsoncField(file, ['provider', provider]);
       if (config?.model?.startsWith(`${provider}/`)) removeJsoncField(file, ['model']);
+      // MCP общий для обоих семейств: убираем, только когда второго провайдера PurpleSchool в конфиге нет.
+      const rest = readJsonc<{ provider?: Record<string, unknown> }>(file)?.provider;
+      if (!rest?.[providerId(otherFamily(family))]) openCodeMcp.remove(file);
       return { notes: ['Провайдер OpenCode удалён. Общая переменная ключа сохранена: её могут использовать другие клиенты.'] };
     },
   };
@@ -128,6 +140,7 @@ export function buildPi(family: Family): Target {
       return {
         notes: [
           `Настроен ${piModelsPath()}. Модель новых сессий: ${provider}/${model}. Открой новый терминал и запусти pi; в существующей сессии выбери модель через /model.`,
+          NO_MCP('Pi'),
         ],
       };
     },
@@ -190,7 +203,10 @@ export function buildQwen(family: Family): Target {
       writeJsoncField(file, ['model', 'name'], model);
       writeJsoncField(file, ['model', 'baseUrl'], baseUrl);
       return {
-        notes: [`Настроен ${file}. Открой новый терминал и запусти qwen. Выбрана модель ${model}; проверить выбор можно через /model.`],
+        notes: [
+          `Настроен ${file}. Открой новый терминал и запусти qwen. Выбрана модель ${model}; проверить выбор можно через /model.`,
+          qwenMcp.apply(file, ctx.apiKey),
+        ],
       };
     },
     isConfigured: () => {
@@ -222,6 +238,10 @@ export function buildQwen(family: Family): Target {
         removeJsoncField(file, ['model', 'baseUrl']);
         removeJsoncField(file, ['security', 'auth', 'selectedType']);
       }
+      const other = otherFamily(family);
+      const otherEntries = config?.modelProviders?.[other];
+      if (!(Array.isArray(otherEntries) && otherEntries.some((entry) => entry.baseUrl?.includes(`/ai-proxy/${other}`))))
+        qwenMcp.remove(file);
       return { notes: ['Модели PurpleSchool удалены из Qwen Code. Остальные модели и общий ключ сохранены.'] };
     },
   };
@@ -257,6 +277,7 @@ export function buildNeovim(family: Family): Target {
         : ['Конфигурация Neovim не найдена. Добавь этот блок в настройку lazy.nvim:', snippet];
       notes.push(
         'Для lazy.nvim с импортом lua/plugins выполни :Lazy sync. Для другого менеджера перенеси блок вручную. Открой новый терминал перед запуском nvim. Наличие и загрузка avante.nvim автоматически не проверялись.',
+        NO_MCP('avante.nvim'),
       );
       return { notes };
     },
@@ -333,7 +354,10 @@ export function buildCrush(family: Family): Target {
         if (original) backupFile(file);
         fs.writeFileSync(file, next, 'utf8');
       }
-      return { notes: [`Настроен ${file}: провайдер ${provider} и модели PurpleSchool. Выберите модель в Crush через Ctrl+P → Models.`] };
+      const mcp = crushMcp.apply(crushJsonPath(), ctx.apiKey);
+      return {
+        notes: [`Настроен ${file}: провайдер ${provider} и модели PurpleSchool. Выберите модель в Crush через Ctrl+P → Models.`, mcp],
+      };
     },
     isConfigured: () => findCrushBlock(read(), family) !== null,
     async remove(ctx) {
@@ -345,6 +369,7 @@ export function buildCrush(family: Family): Target {
         backupFile(file);
         const next = (original.slice(0, found.from) + original.slice(found.to)).replace(/\n{3,}/g, '\n\n');
         fs.writeFileSync(file, next, 'utf8');
+        if (!findCrushBlock(next, otherFamily(family))) crushMcp.remove(crushJsonPath());
       }
       return { notes: ['Провайдер PurpleSchool убран из Crush. Общая переменная ключа сохранена для остальных клиентов.'] };
     },

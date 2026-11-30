@@ -266,7 +266,13 @@ async function connectCodexEditors(ctx: SetupContext): Promise<string[]> {
             await t.preflight?.(ctx);
             return t.apply(ctx);
           })
-        ).filter((n) => !n.startsWith('Провайдер PurpleSchool') && !n.startsWith('Конфигурация общая') && !n.startsWith('Ключ записан')),
+        ).filter(
+          (n) =>
+            !n.startsWith('Провайдер PurpleSchool') &&
+            !n.startsWith('Конфигурация общая') &&
+            !n.startsWith('Ключ записан') &&
+            !n.startsWith('MCP PurpleSchool'),
+        ),
       );
     } catch (e) {
       const text = message(e);

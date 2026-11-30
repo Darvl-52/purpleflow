@@ -3,6 +3,7 @@ import { readJsonc, writeJsoncField, removeJsoncField } from './jsonc.js';
 import { claudeJsonPath, claudeSettingsPath, detectClaudeConflicts, fixConflict, type SettingsConflict } from './claudeSettingsDoctor.js';
 import { claudeCatalog, defaultClaudeModel, proxyClaudeModels } from './models.js';
 import { DEFAULT_ANTHROPIC_MODEL, LEGACY_DEFAULT_ANTHROPIC_MODELS } from '../constants.js';
+import { claudeMcp } from './mcp.js';
 import type { SetupContext } from './types.js';
 
 /**
@@ -112,6 +113,7 @@ export function applyClaudeCore(ctx: SetupContext): string[] {
     writeJsoncField(jsonPath, ['customApiKeyResponses', 'approved'], [...approvedKeys, fingerprint]);
   }
   notes.push(`Онбординг отключён и ключ пред-одобрен в ${jsonPath} — без этого Claude Code пишет «Not logged in».`);
+  notes.push(claudeMcp.apply(jsonPath, ctx.apiKey));
 
   return notes;
 }
@@ -160,6 +162,7 @@ export function removeClaudeCore(): string[] {
     }
   }
 
-  notes.push(`Онбординг и одобрение ключа убраны из ${jsonPath}.`);
+  claudeMcp.remove(jsonPath);
+  notes.push(`Онбординг, одобрение ключа и MCP PurpleSchool убраны из ${jsonPath}.`);
   return notes;
 }

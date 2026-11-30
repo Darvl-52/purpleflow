@@ -48,3 +48,8 @@ export const DEFAULT_ANTHROPIC_MODEL = 'claude-sonnet-5';
 
 /** Пин по умолчанию из прошлых версий мастера — тоже наш, убираем его при удалении. */
 export const LEGACY_DEFAULT_ANTHROPIC_MODELS = ['claude-sonnet-4-6'];
+
+/** MCP PurpleSchool: генерация картинок (позже видео и озвучка) с тем же ключом и балансом, что у прокси. */
+export const MCP_URL = 'https://app.purpleschool.ru/api-v2/mcp';
+/** Имя сервера у агентов — как в PurpleFlow: инструменты видны как purpleschool · generate_image. */
+export const MCP_NAME = 'purpleschool';

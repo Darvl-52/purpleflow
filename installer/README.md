@@ -4,6 +4,7 @@
 
 - **PurpleFlow** — последний выпуск с GitHub. Файл и его sha512 берутся из `latest*.yml` выпуска. На macOS приложение распаковывается в `/Applications` (без прав на запись — в `~/Applications`), на Windows идёт тихая установка для текущего пользователя, на Linux AppImage кладётся в `~/Applications` вместе с ярлыком. Если PurpleFlow уже стоит, установщик его не трогает: обновляется PurpleFlow сам.
 - **Окружение** ставится теми же модулями ядра (`core/src/services`), что и кнопка «Настроить» в PurpleFlow.
+- **MCP PurpleSchool** (картинки, `https://app.purpleschool.ru/api-v2/mcp`, сервер `purpleschool`) подключается вместе с ключом во все клиенты, где есть MCP: Claude Code (`~/.claude.json`, им пользуются и расширения в редакторах), Codex (`config.toml`), OpenCode, Qwen Code и Crush (`crush.json`). У Pi и avante.nvim встроенного MCP нет — там только заметка. При отключении сервер убирается, если клиентом не пользуется второе семейство моделей; чужой сервер с тем же именем не трогается.
 - **Git**: на macOS открывается системное окно установки инструментов Xcode, на Windows используется winget, на Linux показывается подсказка.
 
 ```bash
