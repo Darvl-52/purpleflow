@@ -15,7 +15,17 @@ export {
   type Reuse,
 } from './document';
 export { layoutDocument, parseSize, parsePad, type LayoutOptions } from './layout';
-export { renderScene, documentBounds, drawNode, hitTest, type Camera, type SceneOptions, type View, type RenderCtx } from './render';
+export {
+  renderScene,
+  documentBounds,
+  drawNode,
+  hitTest,
+  SnapshotCache,
+  type Camera,
+  type SceneOptions,
+  type View,
+  type RenderCtx,
+} from './render';
 export { pathBounds, svgIconToPaths, type Box } from './geometry';
 export { createCanvasMeasurer, noResources, type TextMeasurer, type Resources, type ImageResource } from './host';
 

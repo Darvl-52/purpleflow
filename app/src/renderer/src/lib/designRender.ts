@@ -5,13 +5,16 @@ import { bridge, cleanErr } from './api';
 import { buildDoc, nodeAt } from './designDoc';
 import { DesignResources } from './designResources';
 import { exportSvg } from './designSvg';
-import { closeLibs, importsOf, openLibs } from './designLibs';
+import { closeLibs, importsOf, openLibs, type Lib } from './designLibs';
 import pixelmatch from 'pixelmatch';
 import {
+  affectedRoots,
+  applyOps,
   compareElements,
   mockBoxes,
   nodeToCode,
   type CodeFormat,
+  type DesignOp,
   type PageBox,
   type PenDocument,
   type PenNode,
@@ -20,81 +23,176 @@ import {
 
 const dirName = (p: string) => p.replace(/[\\/][^\\/]*$/, '') || p;
 
+/** Собранный макет прошлого запроса: агент обычно снимает один и тот же макет раз за разом. */
+interface Built {
+  file: string;
+  /** номер загрузки документа в main */
+  gen: string;
+  version: number;
+  /** своя копия исходника: правки из событий накатываются на неё */
+  raw: RawPen;
+  doc: PenDocument;
+  /** фреймы, задетые правками после сборки, — пересобрать перед следующим запросом */
+  dirty: Set<string>;
+  /** устарел целиком — собрать заново при следующем запросе (не сразу: запрос может ещё идти) */
+  stale: boolean;
+  res: DesignResources;
+  libs: Lib[];
+  timer: number;
+}
+/** Сколько держать собранный макет без запросов. */
+const KEEP_MS = 30_000;
+type RenderRequest = Parameters<Parameters<typeof bridge.design.onRender>[0]>[0];
+
 export function startDesignRenderService(): () => void {
-  return bridge.design.onRender(async (req) => {
-    let opened = false;
+  let built: Built | null = null;
+  const drop = () => {
+    if (!built) return;
+    window.clearTimeout(built.timer);
+    built.res.dispose();
+    closeLibs(built.libs);
+    built = null;
+  };
+  // Правка макета: накатываем на свою копию и помечаем задетые фреймы — следующий запрос пересоберёт только их
+  // (агент правит и тут же снимает — без этого каждый скриншот собирал бы весь большой макет заново).
+  // Что-то шире (переменные, темы, подключения, отмена, правка снаружи, правка общей системы) — собираем заново.
+  const offEvents = bridge.design.onEvent((e) => {
+    const b = built;
+    if (e.type === 'focus' || !b) return;
+    const stale = () => void (b.stale = true);
+    if (b.libs.some((l) => l.file === e.file)) return stale();
+    if (e.file !== b.file) return;
+    if (e.type !== 'ops' || e.version !== b.version + 1) return stale();
+    const ops = e.batch.applied as unknown as DesignOp[];
+    if (ops.some((o) => o.op === 'var' || o.op === 'themes' || o.op === 'imports')) return stale();
+    const ids = ops
+      .flatMap((o) => [
+        'path' in o ? o.path : '',
+        'parent' in o && o.parent ? o.parent : '',
+        o.op === 'insert' && o.node.id ? o.node.id : '',
+      ])
+      .filter(Boolean);
     try {
-      const { raw } = await bridge.design.open(req.file);
-      opened = true;
-      const res = new DesignResources(dirName(req.file), () => {});
-      // Общая дизайн-система макета — тоже: без неё токены «$ds:…» и её компоненты не нарисуются.
-      const { libs } = await openLibs(req.file, raw as unknown as RawPen);
-      try {
-        const doc = await buildDoc(raw as unknown as RawPen, res, undefined, importsOf(libs));
-        const node = req.path ? nodeAt(doc, req.path) : doc.children[0];
-        if (!node) throw new Error(`Нет узла ${req.path ?? ''}`);
-        // Каркас кода: раскладка уже посчитана (размеры текста — настоящим холстом).
-        if (req.code) {
-          const r = nodeToCode(node, req.code as CodeFormat);
-          await bridge.design.reply(req.id, {
-            ok: true,
-            data: new TextEncoder().encode(r.code),
-            mime: 'text/plain',
-            width: Math.round(node.$.ow),
-            height: Math.round(node.$.oh),
-            info: { css: r.css, tokens: r.tokens, images: r.images, nodes: r.nodes, truncated: r.truncated },
-          });
-          return;
-        }
-        await res.preload(node);
-        if (req.compare || req.elements) {
-          // По элементам: блоки макета против элементов страницы с теми же data-name.
-          const elements = req.elements ? compareElements(mockBoxes(node), parseElements(req.elements), node.name) : undefined;
-          if (!req.compare) {
-            await bridge.design.reply(req.id, {
-              ok: true,
-              data: new Uint8Array(),
-              mime: 'text/plain',
-              width: 0,
-              height: 0,
-              info: { elements },
-            });
-            return;
-          }
-          const r = await compare(doc, node, res, req.compare);
-          await bridge.design.reply(req.id, {
-            ok: true,
-            data: r.png,
-            mime: 'image/png',
-            width: r.width,
-            height: r.height,
-            info: { ...r.info, elements },
-          });
-          return;
-        }
-        // Превью: масштаб — чтобы длинная сторона уложилась в fit.
-        if (req.fit) req.scale = Math.min(1, req.fit / Math.max(1, node.$.ow, node.$.oh));
-        const w = Math.round(node.$.ow * (req.format === 'png' ? req.scale : 1));
-        const h = Math.round(node.$.oh * (req.format === 'png' ? req.scale : 1));
-        const data =
-          req.format === 'svg' ? new TextEncoder().encode(exportSvg(doc, node, res)) : await exportPng(doc, node, res, req.scale);
-        await bridge.design.reply(req.id, {
-          ok: true,
-          data,
-          mime: req.format === 'svg' ? 'image/svg+xml' : 'image/png',
-          width: w,
-          height: h,
-        });
-      } finally {
-        res.dispose();
-        closeLibs(libs);
-      }
-    } catch (e) {
-      await bridge.design.reply(req.id, { ok: false, error: cleanErr(e) });
-    } finally {
-      if (opened) void bridge.design.close(req.file);
+      const before = affectedRoots(b.raw, ids);
+      applyOps(b.raw, ops);
+      for (const id of [...before, ...affectedRoots(b.raw, [...ids, ...e.batch.touched].filter(Boolean))]) b.dirty.add(id);
+      b.version = e.version;
+    } catch {
+      stale();
     }
   });
+  /** Макет для запроса: прошлый, если файл тот же и с тех пор не менялся, иначе — собрать заново. */
+  const docFor = async (file: string, version: string | undefined): Promise<Built> => {
+    if (built && !built.stale && built.file === file && built.gen !== '' && version === `${built.gen}:${built.version}`) {
+      const b = built;
+      window.clearTimeout(b.timer);
+      b.timer = window.setTimeout(drop, KEEP_MS);
+      if (b.dirty.size) {
+        const dirty = b.dirty;
+        b.dirty = new Set();
+        b.doc = await buildDoc(b.raw, b.res, { prev: b.doc, dirty }, importsOf(b.libs));
+      }
+      return b;
+    }
+    drop();
+    // Макет в main не держим открытым: собранная копия своя, а сменится файл — у main будет другая загрузка
+    // или версия, и запрос сюда не попадёт. (Иначе main помнил бы и удалённый файл.)
+    const { raw, version: v } = await bridge.design.open(file);
+    void bridge.design.close(file).catch(() => {});
+    const res = new DesignResources(dirName(file), () => {});
+    let libs: Lib[] = [];
+    try {
+      // Общая дизайн-система макета — тоже: без неё токены «$ds:…» и её компоненты не нарисуются. Её держим
+      // открытой, пока держим макет: правки в ней приходят событиями.
+      libs = (await openLibs(file, raw as unknown as RawPen)).libs;
+      const doc = await buildDoc(raw as unknown as RawPen, res, undefined, importsOf(libs));
+      built = {
+        file,
+        gen: version?.split(':')[0] ?? '',
+        version: v,
+        raw: raw as unknown as RawPen,
+        doc,
+        dirty: new Set(),
+        stale: false,
+        res,
+        libs,
+        timer: window.setTimeout(drop, KEEP_MS),
+      };
+      return built;
+    } catch (e) {
+      res.dispose();
+      closeLibs(libs);
+      throw e;
+    }
+  };
+  // По одному запросу: общий собранный макет не пересобирается и не освобождается посреди чужого запроса.
+  let queue: Promise<unknown> = Promise.resolve();
+  const offRender = bridge.design.onRender((req) => void (queue = queue.then(() => handle(req))));
+  const handle = async (req: RenderRequest) => {
+    try {
+      const { doc, res } = await docFor(req.file, req.version);
+      const node = req.path ? nodeAt(doc, req.path) : doc.children[0];
+      if (!node) throw new Error(`Нет узла ${req.path ?? ''}`);
+      // Каркас кода: раскладка уже посчитана (размеры текста — настоящим холстом).
+      if (req.code) {
+        const r = nodeToCode(node, req.code as CodeFormat);
+        await bridge.design.reply(req.id, {
+          ok: true,
+          data: new TextEncoder().encode(r.code),
+          mime: 'text/plain',
+          width: Math.round(node.$.ow),
+          height: Math.round(node.$.oh),
+          info: { css: r.css, tokens: r.tokens, images: r.images, nodes: r.nodes, truncated: r.truncated },
+        });
+        return;
+      }
+      await res.preload(node);
+      if (req.compare || req.elements) {
+        // По элементам: блоки макета против элементов страницы с теми же data-name.
+        const elements = req.elements ? compareElements(mockBoxes(node), parseElements(req.elements), node.name) : undefined;
+        if (!req.compare) {
+          await bridge.design.reply(req.id, {
+            ok: true,
+            data: new Uint8Array(),
+            mime: 'text/plain',
+            width: 0,
+            height: 0,
+            info: { elements },
+          });
+          return;
+        }
+        const r = await compare(doc, node, res, req.compare);
+        await bridge.design.reply(req.id, {
+          ok: true,
+          data: r.png,
+          mime: 'image/png',
+          width: r.width,
+          height: r.height,
+          info: { ...r.info, elements },
+        });
+        return;
+      }
+      // Превью: масштаб — чтобы длинная сторона уложилась в fit.
+      const scale = req.fit ? Math.min(1, req.fit / Math.max(1, node.$.ow, node.$.oh)) : req.scale;
+      const w = Math.round(node.$.ow * (req.format === 'png' ? scale : 1));
+      const h = Math.round(node.$.oh * (req.format === 'png' ? scale : 1));
+      const data = req.format === 'svg' ? new TextEncoder().encode(exportSvg(doc, node, res)) : await exportPng(doc, node, res, scale);
+      await bridge.design.reply(req.id, {
+        ok: true,
+        data,
+        mime: req.format === 'svg' ? 'image/svg+xml' : 'image/png',
+        width: w,
+        height: h,
+      });
+    } catch (e) {
+      await bridge.design.reply(req.id, { ok: false, error: cleanErr(e) });
+    }
+  };
+  return () => {
+    offRender();
+    offEvents();
+    drop();
+  };
 }
 
 // ——— Сверка страницы с макетом ———

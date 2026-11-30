@@ -46,7 +46,10 @@ interface Live {
   lastText: string;
   watcher: fs.FSWatcher | null;
   refs: number;
+  /** Номер загрузки: файл закрыли и открыли снова — версии начинаются заново, а номер другой. */
+  gen: number;
 }
+let loads = 0;
 
 export type DesignEvent =
   | { type: 'ops'; file: string; version: number; batch: Omit<Batch, 'inverse'> }
@@ -80,6 +83,7 @@ function load(file: string): Live {
     lastText: text,
     watcher: null,
     refs: 0,
+    gen: ++loads,
   };
   watch(live);
   docs.set(file, live);
@@ -379,7 +383,9 @@ function renderInWindow(req: {
       clearTimeout(timer);
       resolve(r);
     });
-    wc.send('design:render', { id, ...req });
+    // Версия документа: окно держит собранный макет и пересобирает его, только если файл с тех пор менялся.
+    const live = docs.get(req.file);
+    wc.send('design:render', { id, ...req, version: live ? `${live.gen}:${live.version}` : undefined });
   });
 }
 

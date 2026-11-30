@@ -385,6 +385,8 @@ export interface PurpleFlowBridge {
         compare?: Uint8Array;
         /** Сверка по элементам: JSON элементов страницы с data-name (как их собирает pw eval). */
         elements?: string;
+        /** Загрузка и версия документа в main («загрузка:версия»): та же, что у прошлого запроса, — макет можно не собирать заново. */
+        version?: string;
       }) => void,
     ): () => void;
     /** Превью макета (первый фрейм) — PNG; null — не вышло. */

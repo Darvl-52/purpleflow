@@ -2,7 +2,16 @@
 // Правка: перетащить блок (в свободной раскладке — сдвиг, в потоке — порядок), потянуть за угол (размер),
 // двойной клик по тексту — правка текста. Пока тянешь — контур на новом месте; отпустил — одна операция хозяину.
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
-import { documentBounds, hitTest, renderScene, type DesignOp, type PenDocument, type PenNode, type Resources } from '@purpleflow/design';
+import {
+  documentBounds,
+  hitTest,
+  renderScene,
+  SnapshotCache,
+  type DesignOp,
+  type PenDocument,
+  type PenNode,
+  type Resources,
+} from '@purpleflow/design';
 import { pathOf } from '../lib/designDoc';
 
 /** Цвета оверлеев: фон холста, подписи фреймов, выделение. */
@@ -114,6 +123,12 @@ export const DesignCanvas = forwardRef<DesignCanvasApi, Props>(function DesignCa
   const drag = useRef<Drag | null>(null);
   const space = useRef(false);
   const [cursor, setCursor] = useState<string>('default');
+  // Снимки фреймов для отдалённого вида — свои у каждого холста; другой макет (ресурсы) — с чистого листа.
+  const snaps = useRef<{ resources: Resources | null; cache: SnapshotCache }>({ resources: null, cache: new SnapshotCache() });
+  if (snaps.current.resources !== resources) {
+    snaps.current.cache.clear();
+    snaps.current.resources = resources;
+  }
 
   const request = () => {
     if (pending.current) return;
@@ -138,7 +153,18 @@ export const DesignCanvas = forwardRef<DesignCanvasApi, Props>(function DesignCa
     // Камера — в атрибуте: сквозные тесты по ней находят блоки на экране.
     c.dataset.cam = JSON.stringify(k);
     if (!doc) return;
-    renderScene(ctx, doc, { camera: k, width: w, height: h, pixelRatio: dpr, resources, background: UI.canvas });
+    const more = renderScene(ctx, doc, {
+      camera: k,
+      width: w,
+      height: h,
+      pixelRatio: dpr,
+      resources,
+      background: UI.canvas,
+      snapshots: snaps.current.cache,
+      version: tick ?? 0,
+    });
+    // Не все снимки успели в этот кадр — дорисуем следующим.
+    if (more) request();
     // Подписи фреймов и обводки — в экранных координатах.
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.font = UI.font;

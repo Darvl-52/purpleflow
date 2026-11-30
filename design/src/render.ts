@@ -34,10 +34,18 @@ export interface SceneOptions {
   pixelRatio: number;
   resources: Resources;
   background?: string;
+  /**
+   * Снимки фреймов для мелкого масштаба: отдалённый фрейм рисуется готовой картинкой, а не всем деревом.
+   * Без него — всё вживую (экспорт, SVG).
+   */
+  snapshots?: SnapshotCache;
+  /** Версия ресурсов (догрузились картинки, иконки): снимки, где чего-то не хватало, перерисуются. */
+  version?: number;
 }
 
 /** Рисует документ целиком: фон, затем видимые узлы. Трансформацию ctx оставляет мировой. */
-export function renderScene(ctx: CanvasRenderingContext2D, doc: PenDocument, o: SceneOptions): void {
+/** true — со снимками дорисовано не всё (кончилось время кадра): нужен ещё кадр. */
+export function renderScene(ctx: CanvasRenderingContext2D, doc: PenDocument, o: SceneOptions): boolean {
   const { camera: cam, pixelRatio: dpr } = o;
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   if (o.background) {
@@ -53,8 +61,154 @@ export function renderScene(ctx: CanvasRenderingContext2D, doc: PenDocument, o: 
     minSize: 0.5 / s,
     resources: o.resources,
   };
-  for (const n of doc.children) drawNode(rc, n);
+  const snaps = o.snapshots && s < SNAP_BELOW ? o.snapshots : null;
+  if (!snaps) {
+    for (const n of doc.children) drawNode(rc, n);
+    return false;
+  }
+  snaps.begin(doc);
+  let pending = false;
+  for (const n of doc.children) if (!snaps.draw(rc, n, o.version ?? 0)) pending = true;
+  return pending;
 }
+
+/** Ниже этого масштаба (пикселей устройства на единицу) фреймы рисуются снимками. */
+const SNAP_BELOW = 0.5;
+/** Сторона снимка — не больше, пикселей. */
+const SNAP_MAX_SIDE = 2048;
+/** Сколько миллисекунд за кадр можно тратить на новые снимки — остальные дорисуются в следующих кадрах. */
+const SNAP_BUDGET_MS = 10;
+
+interface Snapshot {
+  image: OffscreenCanvas;
+  /** пикселей на единицу */
+  q: number;
+  x: number;
+  y: number;
+  version: number;
+  /** при отрисовке не хватило картинки или иконки — после догрузки перерисовать */
+  partial: boolean;
+}
+
+/**
+ * Снимки фреймов верхнего уровня для отдалённого вида. Большой макет (сотни экранов, десятки тысяч узлов,
+ * сотни картинок) целиком вживую рисуется сотни миллисекунд на кадр — снимками это несколько drawImage.
+ * Снимок — масштаба 2^k не меньше нужного; новые делаются в пределах бюджета кадра, остальные пока рисуются
+ * прошлым снимком или заливкой фрейма — и renderScene говорит, что нужен ещё кадр. Узлы неизменяемы:
+ * правка пересобирает фрейм новым объектом, поэтому ключ — сам узел.
+ */
+export class SnapshotCache {
+  private map = new Map<PenNode, Snapshot>();
+  private pixels = 0;
+  private doc: PenDocument | null = null;
+  private deadline = 0;
+
+  /** maxPixels — сколько пикселей держать во всех снимках (по 4 байта). */
+  constructor(private maxPixels = 32_000_000) {}
+
+  begin(doc: PenDocument): void {
+    this.deadline = now() + SNAP_BUDGET_MS;
+    if (doc === this.doc) return;
+    this.doc = doc;
+    const live = new Set(doc.children);
+    for (const n of [...this.map.keys()]) if (!live.has(n)) this.drop(n);
+  }
+
+  clear(): void {
+    this.map.clear();
+    this.pixels = 0;
+    this.doc = null;
+  }
+
+  /** Нарисовать фрейм снимком; false — пока не тем снимком (или заглушкой), нужен ещё кадр. */
+  draw(rc: RenderCtx, n: PenNode, version: number): boolean {
+    if (n.enabled === false) return true;
+    const b = n.$.bb;
+    const v = rc.view;
+    if (b[2] < v.x0 || b[0] > v.x1 || b[3] < v.y0 || b[1] > v.y1) return true;
+    const bw = b[2] - b[0];
+    const bh = b[3] - b[1];
+    if (bw < rc.minSize && bh < rc.minSize) return true;
+    // Повёрнутый фрейм — вживую: габарит снимка считается без поворота.
+    if (Math.abs(n.rotation ?? 0) > 0.01) {
+      drawNode(rc, n);
+      return true;
+    }
+    const want = Math.min(2 ** Math.ceil(Math.log2(rc.scale)), SNAP_MAX_SIDE / Math.max(bw, bh, 1));
+    let snap = this.map.get(n);
+    const fresh = snap && snap.q >= want * 0.99 && snap.q <= want * 4.01 && (!snap.partial || snap.version === version);
+    let done = Boolean(fresh);
+    if (!fresh && now() < this.deadline) {
+      const made = this.make(rc, n, want, version);
+      if (made) {
+        snap = made;
+        done = true;
+      }
+    }
+    if (snap) {
+      // LRU: недавно нарисованные — в конце.
+      this.map.delete(n);
+      this.map.set(n, snap);
+      const ctx = rc.ctx;
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = snap.q > rc.scale * 1.5 ? 'high' : 'low';
+      ctx.drawImage(snap.image, snap.x, snap.y, snap.image.width / snap.q, snap.image.height / snap.q);
+      return done;
+    }
+    // Снимка нет и время кадра вышло — заливка фрейма, дорисуем следующим кадром.
+    const ctx = rc.ctx;
+    const c = n.$;
+    const fill = paints(n.fill).find((p) => typeof p === 'string' || (p as PaintObj).type === 'color');
+    ctx.fillStyle = typeof fill === 'string' ? fill : ((fill as PaintObj | undefined)?.color ?? 'rgba(127,127,127,0.12)');
+    ctx.fillRect(c.ax + c.ox, c.ay + c.oy, c.ow, c.oh);
+    return false;
+  }
+
+  private make(rc: RenderCtx, n: PenNode, q: number, version: number): Snapshot | undefined {
+    const b = n.$.bb;
+    const w = Math.max(1, Math.ceil((b[2] - b[0]) * q));
+    const h = Math.max(1, Math.ceil((b[3] - b[1]) * q));
+    if (typeof OffscreenCanvas === 'undefined') return undefined;
+    const image = new OffscreenCanvas(w, h);
+    const ctx = image.getContext('2d') as unknown as CanvasRenderingContext2D | null;
+    if (!ctx) return undefined;
+    let partial = false;
+    const base = rc.resources;
+    const resources: Resources = {
+      icon: (name) => {
+        const r = base.icon(name);
+        if (!r && name) partial = true;
+        return r;
+      },
+      image: (url) => {
+        const r = base.image(url);
+        if (!r && url) partial = true;
+        return r;
+      },
+    };
+    ctx.setTransform(q, 0, 0, q, -b[0] * q, -b[1] * q);
+    drawNode({ ctx, scale: q, view: { x0: b[0], y0: b[1], x1: b[2], y1: b[3] }, minSize: 0.5 / q, resources }, n);
+    const snap: Snapshot = { image, q, x: b[0], y: b[1], version, partial };
+    this.drop(n);
+    this.map.set(n, snap);
+    this.pixels += w * h;
+    // Сверх бюджета памяти — выкидываем давно не нужные.
+    for (const k of this.map.keys()) {
+      if (this.pixels <= this.maxPixels || k === n) break;
+      this.drop(k);
+    }
+    return snap;
+  }
+
+  private drop(n: PenNode): void {
+    const s = this.map.get(n);
+    if (!s) return;
+    this.pixels -= s.image.width * s.image.height;
+    this.map.delete(n);
+  }
+}
+
+const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
 
 /** Габарит всех видимых макетов верхнего уровня. */
 export function documentBounds(doc: PenDocument): View | null {
