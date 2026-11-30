@@ -2436,3 +2436,86 @@ body.is-scrubbing {
   background: var(--bg-5);
   color: var(--text-1);
 }
+
+/* ——— Вкладка «Макет» в чате: холст макета для вёрстки, выделил блок — указатель в чат ——— */
+.chat-design {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  padding: 0 var(--s-4) var(--s-3);
+  outline: none;
+}
+.chat-design-pick {
+  margin: 0 var(--s-4);
+}
+.chat-design-bar {
+  display: flex;
+  flex: none;
+  gap: 6px;
+  align-items: center;
+  padding: 0 0 8px;
+}
+.chat-design-bar .insp-select {
+  max-width: 220px;
+}
+.chat-design-canvas {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  border-radius: 12px;
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.chat-design-canvas > .design-stage {
+  flex: 1;
+}
+.chat-design-foot {
+  display: flex;
+  flex: none;
+  gap: 8px;
+  align-items: center;
+  min-height: 48px;
+  padding: 8px 2px 0;
+  color: var(--text-3);
+  font-size: var(--fs-12);
+}
+.chat-design-foot.is-on {
+  animation: rise 0.25s var(--ease-soft) both;
+}
+.chat-design-sel {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-1);
+  font-size: var(--fs-13);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-design-sel strong {
+  font-weight: 500;
+}
+.chat-design-pick {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 8px 4px;
+  color: var(--text-2);
+}
+.chat-design-pick > svg {
+  color: var(--accent);
+}
+.chat-design-pick p {
+  margin: 0;
+  font-size: var(--fs-13);
+  line-height: 1.5;
+}
+.chat-design-pick .design-files {
+  width: 100%;
+}
+.chat-design-pick-actions {
+  display: flex;
+  gap: 6px;
+}

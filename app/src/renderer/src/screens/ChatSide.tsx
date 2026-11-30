@@ -1,5 +1,6 @@
 import { useEffect, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
-import { Activity, CircleAlert, FileCode2, FolderTree, GitBranch, Globe, Play, RefreshCw, SquareTerminal } from 'lucide-react';
+import { ChatDesignPane } from './ChatDesign';
+import { Activity, CircleAlert, FileCode2, FolderTree, GitBranch, Globe, PenTool, Play, RefreshCw, SquareTerminal } from 'lucide-react';
 import { TerminalPane } from '../components/TerminalPane';
 import { GitView } from '../components/GitView';
 import { ChatFiles } from './ChatFiles';
@@ -14,7 +15,7 @@ import { DiffReview } from '../components/diff/DiffReview';
 import { Button, Empty } from '../components/ui';
 import { bridge, cleanErr } from '../lib/api';
 
-export type ChatPane = 'session' | 'files' | 'code' | 'git' | 'run' | 'browser' | 'terminal';
+export type ChatPane = 'session' | 'files' | 'code' | 'git' | 'run' | 'browser' | 'terminal' | 'design';
 
 /** Изменённые файлы проекта чата — счётчик на кнопке «Код»; обновляется после каждого хода агента. */
 export function useChatChanged(chat: ChatFile | null, busy: boolean): string[] | null {
@@ -99,6 +100,7 @@ export function ChatSide({
   onResetWidth,
   model,
   onPick,
+  onRef,
   onMention,
   closing = false,
 }: {
@@ -111,6 +113,8 @@ export function ChatSide({
   model: string;
   /** Элемент, указанный во вкладке «Браузер», — в поле ввода чата. */
   onPick: (el: PickedElement) => void;
+  /** Блок, выделенный во вкладке «Макет», — указателем «⌖…» в поле ввода чата. */
+  onRef: (ref: { label: string; full: string }) => void;
   busy: boolean;
   pane: ChatPane;
   onPane: (p: ChatPane | null) => void;
@@ -183,6 +187,10 @@ export function ChatSide({
           <ChatRunPane projectPath={chat.projectPath} cfg={cfg} preview={preview} onOpenBrowser={() => onPane('browser')} />
         )}
       </div>
+      <div className="chat-side-body" hidden={pane !== 'design'}>
+        {/* Макет для вёрстки: смонтирован, пока открыт, — холст не перечитывает файл при каждом переключении. */}
+        {pane === 'design' && <ChatDesignPane chat={chat} onRef={onRef} />}
+      </div>
       <div className="chat-side-body" hidden={pane !== 'terminal'}>
         {/* Терминал — в папке проекта, без проекта — в рабочей папке чата. Оболочки живут и при закрытой панели. */}
         {pane === 'terminal' && <TerminalPane chatId={chat.id} cwd={chat.projectPath ?? workDir} />}
@@ -222,6 +230,7 @@ const PANE_TITLE: Record<ChatPane, { label: string; icon: ReactNode }> = {
   run: { label: 'Запуск приложения', icon: <Play size={16} /> },
   browser: { label: 'Браузер', icon: <Globe size={16} /> },
   terminal: { label: 'Терминал', icon: <SquareTerminal size={16} /> },
+  design: { label: 'Макет', icon: <PenTool size={16} /> },
 };
 
 /**
@@ -278,6 +287,17 @@ export function ChatSideRail({
       extra: preview.state.status === 'ready' ? <span className="tab-dot is-ok" /> : null,
     },
     { id: 'terminal', label: 'Терминал', icon: <SquareTerminal size={16} /> },
+    // Макет для вёрстки: выделил блок — указатель на него в поле ввода. В сессии «Дизайн» холст и так рядом.
+    ...(chat.design
+      ? []
+      : [
+          {
+            id: 'design' as const,
+            label: chat.mockups?.length ? `Макет: ${chat.mockups.length}` : 'Макет',
+            icon: <PenTool size={16} />,
+            extra: chat.mockups?.length ? <span className="chat-rail-count">{chat.mockups.length}</span> : null,
+          },
+        ]),
   ];
   const sessionTip = ctx
     ? `Сессия · контекст ${ctx.pct != null ? `${ctx.pct}% окна` : `${Math.round(ctx.used / 1000)} тыс. токенов`}`

@@ -123,7 +123,7 @@ export function ChatScreen({
   const [pane, setPaneState] = useState<ChatPane | null>(() => {
     try {
       const v = localStorage.getItem(PANE_KEY);
-      return v === 'session' || v === 'files' || v === 'code' || v === 'git' || v === 'run' || v === 'browser' ? v : null;
+      return v === 'session' || v === 'files' || v === 'code' || v === 'git' || v === 'run' || v === 'browser' || v === 'design' ? v : null;
     } catch {
       return null;
     }
@@ -840,6 +840,15 @@ export function ChatScreen({
             pane={shownPane}
             model={shownModel}
             onPick={onPick}
+            onRef={(r) => {
+              setText((t) => insertPick(t, refToken(r.label, r.full)));
+              requestAnimationFrame(() => {
+                const box = input.current;
+                if (!box) return;
+                box.focus();
+                box.setSelectionRange(box.value.length, box.value.length);
+              });
+            }}
             onMention={mentionPath}
             onPane={setPane}
             width={side.width}

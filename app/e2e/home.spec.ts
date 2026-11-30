@@ -1,4 +1,4 @@
-// Главный экран: две большие карточки — «Создать задачу» и «Новый чат»; логотип возвращает сюда.
+// Главный экран: три большие карточки — «Новый чат», «Создать задачу» и «Новый дизайн»; логотип возвращает сюда.
 import path from 'node:path';
 import { expect, test } from '@playwright/test';
 import { launch, makeSandbox, quit } from './harness';
@@ -20,10 +20,16 @@ test('главный экран: «Создать задачу» и «Новый
     // Заголовки карточек на одной высоте, хоть описания и разной длины.
     const ty = async (kind: string) => (await page.locator(`.home-card.is-${kind} strong`).boundingBox())!.y;
     expect(Math.abs((await ty('task')) - (await ty('chat')))).toBeLessThan(1);
+    expect(Math.abs((await ty('design')) - (await ty('chat')))).toBeLessThan(1);
     if (process.env.PURPLEFLOW_SHOTS) {
       await page.waitForTimeout(700);
       await page.screenshot({ path: path.join(box.root, '..', 'pf-home.png') });
     }
+
+    // Третья карточка — «Новый дизайн»: выбор макета.
+    await page.getByRole('button', { name: /^Новый дизайн/ }).click();
+    await expect(page.getByRole('heading', { name: 'Новый дизайн' })).toBeVisible();
+    await page.getByRole('button', { name: 'Главная' }).click();
 
     await task.click();
     await expect(page.locator('#task')).toBeVisible();

@@ -1,5 +1,5 @@
-// Главный экран: что делаем — задачу через весь конвейер или чат. Две большие карточки и «Продолжить».
-import { ArrowRight, ChevronRight, FolderPlus, MessageSquare, Workflow } from 'lucide-react';
+// Главный экран: что делаем — чат, задачу через весь конвейер или дизайн. Три большие карточки и «Продолжить».
+import { ArrowRight, ChevronRight, FolderPlus, MessageSquare, PenTool, Workflow } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { when } from '../lib/format';
 import { MODES } from '../lib/stages';
@@ -15,7 +15,7 @@ function Card({
   icon,
   onOpen,
 }: {
-  kind: 'task' | 'chat';
+  kind: 'task' | 'chat' | 'design';
   title: string;
   desc: string;
   icon: ReactNode;
@@ -77,6 +77,13 @@ export function HomeScreen() {
             desc="Агенты ведут задачу до готового результата и показывают каждый шаг."
             icon={<Workflow size={26} />}
             onOpen={() => go({ name: 'new' })}
+          />
+          <Card
+            kind="design"
+            title="Новый дизайн"
+            desc="Макет на холсте: правите сами или вместе с агентом, потом верстаете по нему."
+            icon={<PenTool size={26} />}
+            onOpen={() => go({ name: 'design' })}
           />
         </div>
         {/* Проект — реже, чем чат и задача: строкой под карточками, открывает мастер «папка → сканирование → готово». */}

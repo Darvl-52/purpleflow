@@ -37,8 +37,9 @@ import { Button } from '../components/ui';
 import { Select, useOutside } from '../components/Dropdown';
 import { DesignCanvas, exportPng, isFree, rootOf, type AgentMark, type DesignCanvasApi } from '../components/DesignCanvas';
 import { ChatScreen } from './Chat';
-import { Inspector, LayerIcon, TYPE_NAMES } from './DesignInspector';
+import { Inspector, LayerIcon } from './DesignInspector';
 import { DesignSystem } from './DesignSystem';
+import { blockRef } from '../lib/designRef';
 import type { BindApi } from './DesignBind';
 import { extractToLibrary, freeName, textStyles, tokensOf, typeForProp } from '../lib/designTokens';
 import { closeLibs, importsOf, LIB_ALIAS, LIB_FILE, openLibs, relImport, type Lib } from '../lib/designLibs';
@@ -1189,31 +1190,6 @@ function DesignEditor({ chatId }: { chatId: string }) {
       </div>
     </div>
   );
-}
-
-/** Указатель на блок для чата: короткая метка-чип и описание, по которому агент найдёт узел инструментами. */
-function blockRef(n: PenNode, file: string): { label: string; full: string } {
-  const kind = n.$.component ? 'Компонент' : (TYPE_NAMES[n.type] ?? n.type);
-  const text =
-    n.type === 'text'
-      ? String(n.content ?? '')
-          .replace(/\s+/g, ' ')
-          .trim()
-      : '';
-  const title = (n.name ?? '').replace(/\s+/g, ' ').trim() || text || n.id || '';
-  const short = title.length > 28 ? `${title.slice(0, 27)}…` : title;
-  const path = pathOf(n);
-  const frame = rootOf(n);
-  const lines = [`Блок макета ${baseName(file)}: ${kind.toLowerCase()}${n.name ? ` «${n.name}»` : ''}, адрес узла \`${path}\``];
-  if (frame && frame !== n) lines.push(`- во фрейме: ${frame.name ?? frame.id} (\`${frame.id}\`)`);
-  if (text) lines.push(`- текст: «${text.length > 160 ? `${text.slice(0, 159)}…` : text}»`);
-  if (n.$.component) lines.push(`- экземпляр компонента ${n.$.component}`);
-  lines.push(`- размер: ${Math.round(n.$.w)}×${Math.round(n.$.h)}, на холсте: ${Math.round(n.$.ax)}, ${Math.round(n.$.ay)}`);
-  lines.push(`- свойства — design_node с адресом \`${path}\``);
-  // Путь к макету: вставили блок в обычный чат или задачу — макет подключится к агенту (только чтение).
-  lines.push(`- файл макета: \`${file}\``);
-  // Пробелы в имени — внутри «»: так метку узнаёт поле ввода.
-  return { label: `${kind.replace(/\s+/g, '')}${short ? ` «${short.replace(/[«»]/g, '"')}»` : ''}`, full: lines.join('\n') };
 }
 
 type SidePanel = 'layers' | 'chat' | 'system';

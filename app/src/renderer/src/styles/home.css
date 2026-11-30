@@ -11,7 +11,8 @@
   align-items: center;
   gap: var(--s-8);
   width: 100%;
-  max-width: 680px;
+  /* Три карточки — чат, задача, дизайн: шире прежних двух, чтобы описания не сжимались. */
+  max-width: 900px;
 }
 .home-title {
   margin: 0;
@@ -22,7 +23,7 @@
 }
 .home-cards {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--s-5);
   width: 100%;
 }
@@ -46,6 +47,9 @@
 }
 .home-card.is-task {
   animation-delay: 0.06s;
+}
+.home-card.is-design {
+  animation-delay: 0.12s;
 }
 .home-card:hover {
   transform: translateY(-3px);
@@ -87,8 +91,8 @@
   font-weight: 500;
 }
 .home-card-text span {
-  /* Место под две строки у каждого описания — заголовки карточек на одной высоте. */
-  min-height: calc(2 * 1.5em);
+  /* Место под три строки у каждого описания — заголовки карточек на одной высоте. */
+  min-height: calc(3 * 1.5em);
   color: var(--text-3);
   font-size: var(--fs-13);
   line-height: 1.5;

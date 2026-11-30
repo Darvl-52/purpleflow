@@ -805,6 +805,16 @@ test('вёрстка по макету: @макет в обычном чате �
     expect(call.prompt).toContain('## Макет');
     expect(call.prompt).not.toContain('Файлы, которые упомянул человек');
 
+    // Вкладка «Макет»: холст макета; фрейм — «В чат» кладёт указатель на него в поле ввода.
+    await page.getByRole('button', { name: 'Макет: 1' }).click();
+    await expect(page.locator('.chat-design canvas.design-canvas')).toBeVisible();
+    await page.getByRole('button', { name: 'Фрейм' }).click();
+    await page.getByRole('option', { name: 'Главная' }).click();
+    await expect(page.locator('.chat-design-sel')).toContainText('«Главная»');
+    await page.getByRole('button', { name: 'В чат' }).click();
+    await expect(input).toHaveValue(/⌖Фрейм «Главная» $/);
+    await input.fill('');
+
     // Отключить макет — чип пропадает.
     await page.getByRole('button', { name: 'Отключить макет landing.pen' }).click();
     await expect(page.locator('.chat-file.is-mockup')).toHaveCount(0);
