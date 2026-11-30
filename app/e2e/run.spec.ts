@@ -117,10 +117,17 @@ test('приёмка: дифф показывает изменение, возв
   // На приёмке дифф открывается сам.
   await expect(l.page.getByRole('button', { name: 'math.js', exact: true })).toBeVisible({ timeout: 60_000 });
   await expect(l.page.locator('.monaco-diff-editor').getByText('mul', { exact: false }).first()).toBeVisible();
-  await l.page.getByRole('tab', { name: 'Таймлайн' }).click();
-  await expect(l.page.locator('.monaco-diff-editor')).toHaveCount(0);
-  await l.page.getByRole('tab', { name: /^Код/ }).first().click();
-  await expect(l.page.locator('.monaco-diff-editor').getByText('mul', { exact: false }).first()).toBeVisible();
+  // Модели диффа удаляются вместе с ним: уход с вкладки и возврат не копят их (раньше — по паре на каждый показ).
+  const models = () => l.page.evaluate(() => (window as unknown as { __pfMonacoModels: () => number }).__pfMonacoModels());
+  const shown = await models();
+  for (let i = 0; i < 3; i++) {
+    await l.page.getByRole('tab', { name: 'Таймлайн' }).click();
+    await expect(l.page.locator('.monaco-diff-editor')).toHaveCount(0);
+    await expect.poll(models).toBe(0);
+    await l.page.getByRole('tab', { name: /^Код/ }).first().click();
+    await expect(l.page.locator('.monaco-diff-editor').getByText('mul', { exact: false }).first()).toBeVisible();
+  }
+  expect(await models()).toBe(shown);
   // Узкое окно: вкладки прогона сжимаются до иконок, все остаются в строке.
   const size = await l.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getSize());
   const runTabs = l.page.locator('.run-main .tab-groups > .tabs');

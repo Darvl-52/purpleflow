@@ -259,9 +259,11 @@ export function DiffReview({
   const onMount: DiffOnMount = (mounted) => {
     editorRef.current = mounted;
     // Библиотека удаляет модели раньше редактора, и тот падает с необработанной ошибкой. Поэтому модели она не трогает
-    // (keepCurrent…), а мы удаляем их сами, когда редактора уже нет.
+    // (keepCurrent…), а мы удаляем их сами, когда редактора уже нет. onDidDispose самого диффа в Monaco 0.5x
+    // не срабатывает никогда (событие объявлено, но не вызывается) — модели копились по паре на каждый открытый
+    // файл, и Monaco сыпал «potential listener LEAK». Внутренний редактор своё событие шлёт при удалении диффа.
     const models = mounted.getModel();
-    mounted.onDidDispose(() =>
+    mounted.getModifiedEditor().onDidDispose(() =>
       queueMicrotask(() => {
         models?.original.dispose();
         models?.modified.dispose();

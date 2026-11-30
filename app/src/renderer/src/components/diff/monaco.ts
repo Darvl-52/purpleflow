@@ -6,6 +6,8 @@ import EditorWorker from 'monaco-editor/editor/editor.worker?worker';
 // Monaco из бандла, без CDN: приложение работает офлайн.
 self.MonacoEnvironment = { getWorker: () => new EditorWorker() };
 loader.config({ monaco });
+// Сколько моделей Monaco живо — для e2e: утечка видна сразу, а не после двухсот открытых файлов.
+(window as unknown as { __pfMonacoModels?: () => number }).__pfMonacoModels = () => monaco.editor.getModels().length;
 
 // Дифф только для чтения: языковые сервисы TS/JS не нужны и без своих воркеров дают ложные ошибки.
 {
