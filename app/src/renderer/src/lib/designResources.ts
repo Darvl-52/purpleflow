@@ -4,6 +4,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { svgIconToPaths, type ImageResource, type Resources } from '@purpleflow/design';
 import { bridge } from './api';
+import { localImagePath } from './designPaths';
 
 /** arrow-right → ArrowRight: так lucide-react называет иконки. */
 const pascal = (name: string) =>
@@ -61,8 +62,7 @@ export class DesignResources implements Resources {
     try {
       let src = url;
       if (!/^(https?:|data:|blob:)/.test(url)) {
-        const rel = url.replace(/^file:\/\//, '');
-        const f = await bridge.core.readChatFile(this.dir, decodeURIComponent(rel));
+        const f = await bridge.core.readChatFile(this.dir, localImagePath(url));
         if (!f.media?.data) throw new Error('не картинка');
         src = URL.createObjectURL(new Blob([f.media.data as BlobPart], { type: f.media.mime }));
         this.urls.push(src);

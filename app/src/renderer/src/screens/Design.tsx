@@ -571,6 +571,14 @@ function DesignEditor({ chatId }: { chatId: string }) {
       fontSize: Math.max(10, (n.$.fs ?? 14) * (canvasApi.current?.zoom() ?? 1)),
     });
   };
+  // Название фрейма — правится прямо в подписи над ним (двойной клик).
+  const [rename, setRename] = useState<{ node: PenNode; rect: { x: number; y: number; w: number; h: number } } | null>(null);
+  const finishRename = (value: string) => {
+    const r = rename;
+    setRename(null);
+    const name = value.trim();
+    if (r && name && name !== (r.node.name ?? '')) void commit([{ op: 'set', path: pathOf(r.node), props: { name } }]);
+  };
   const finishTextEdit = (value: string) => {
     const t = textEdit;
     setTextEdit(null);
@@ -1014,7 +1022,28 @@ function DesignEditor({ chatId }: { chatId: string }) {
               insets={insets}
               flash={doc ? flash.map((id) => nodeAt(doc, id)).filter((n): n is PenNode => Boolean(n)) : []}
               agent={agentMark}
-              edit={{ commit: (ops) => void commit(ops), editText: startTextEdit, dropFiles: (f, at, hit) => void dropImages(f, at, hit) }}
+              edit={{
+                commit: (ops) => void commit(ops),
+                editText: startTextEdit,
+                renameFrame: (n, rect) => setRename({ node: n, rect }),
+                dropFiles: (f, at, hit) => void dropImages(f, at, hit),
+              }}
+            />
+          )}
+          {rename && (
+            <input
+              className="design-frame-rename"
+              aria-label="Название фрейма"
+              autoFocus
+              defaultValue={rename.node.name ?? ''}
+              style={{ left: rename.rect.x - 4, top: rename.rect.y, width: Math.max(160, rename.rect.w + 40) }}
+              onFocus={(e) => e.currentTarget.select()}
+              onBlur={(e) => finishRename(e.currentTarget.value)}
+              onKeyDown={(e) => {
+                e.stopPropagation();
+                if (e.key === 'Enter') e.currentTarget.blur();
+                else if (e.key === 'Escape') setRename(null);
+              }}
             />
           )}
           {textEdit && (

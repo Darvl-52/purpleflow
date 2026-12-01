@@ -897,6 +897,22 @@ test('дизайн: правка мышью — перетаскивание, р
       return { x: b.x + (wx - cam.x) * cam.zoom, y: b.y + (wy - cam.y) * cam.zoom, zoom: cam.zoom };
     };
 
+    // Название фрейма над ним: клик — выделить фрейм, двойной клик — переименовать прямо там.
+    await page.locator('aside.design-layers').click({ position: { x: 60, y: 5 } });
+    await page.keyboard.press('Escape');
+    const frameRow = page.locator('.design-tree .design-layer-row[data-path="home1"]');
+    await expect(frameRow).not.toHaveClass(/is-on/);
+    const lbl = await at(0, 0);
+    await page.mouse.click(lbl.x + 12, lbl.y - 9);
+    await expect(frameRow).toHaveClass(/is-on/);
+    await page.mouse.dblclick(lbl.x + 12, lbl.y - 9);
+    const rename = page.getByRole('textbox', { name: 'Название фрейма' });
+    await expect(rename).toHaveValue('Главная');
+    await rename.fill('Главная страница');
+    await rename.press('Enter');
+    await expect(rename).toBeHidden();
+    await expect.poll(async () => (await disk()).children[0].name).toBe('Главная страница');
+
     // Перетащить кнопку (свободная раскладка) на +100 по X.
     const p = await at(40 + 100, 120 + 24);
     await page.mouse.move(p.x, p.y);

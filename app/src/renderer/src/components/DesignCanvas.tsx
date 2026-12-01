@@ -70,6 +70,8 @@ interface Props {
   edit?: {
     commit: (ops: DesignOp[]) => void;
     editText: (n: PenNode) => void;
+    /** Двойной клик по названию фрейма над ним — переименовать; rect — где подпись на экране. */
+    renameFrame?: (n: PenNode, rect: { x: number; y: number; w: number; h: number }) => void;
     /** Бросили файлы картинок: точка в мировых координатах и узел под ней. */
     dropFiles?: (files: File[], at: { x: number; y: number }, hit: PenNode | null) => void;
   };
@@ -509,6 +511,32 @@ export const DesignCanvas = forwardRef<DesignCanvasApi, Props>(function DesignCa
   }, []);
 
   const toWorld = (sx: number, sy: number) => ({ x: cam.current.x + sx / cam.current.zoom, y: cam.current.y + sy / cam.current.zoom });
+  /**
+   * Подпись фрейма верхнего уровня под точкой экрана (название над фреймом): клик — выделить фрейм, двойной — переименовать.
+   * Та же геометрия, что у рисования подписей; ширина — по тексту (не шире фрейма).
+   */
+  const labelAt = (sx: number, sy: number): { node: PenNode; rect: { x: number; y: number; w: number; h: number } } | null => {
+    if (!doc) return null;
+    const k = cam.current;
+    const ctx = canvas.current?.getContext('2d');
+    for (let i = doc.children.length - 1; i >= 0; i--) {
+      const n = doc.children[i];
+      if (n.enabled === false) continue;
+      const { x, y } = toScreen(n.$.ax, n.$.ay);
+      const fw = n.$.w * k.zoom;
+      if (fw < 50) continue;
+      let tw = fw;
+      if (ctx) {
+        ctx.save();
+        ctx.font = UI.font;
+        tw = Math.min(fw, ctx.measureText(n.name ?? n.id ?? '').width + 8);
+        ctx.restore();
+      }
+      const rect = { x, y: y - 20, w: Math.max(tw, 24), h: 20 };
+      if (sx >= rect.x && sx <= rect.x + rect.w && sy >= rect.y && sy <= rect.y + rect.h) return { node: n, rect };
+    }
+    return null;
+  };
   /** Угол выделения под курсором — потянуть за размер. */
   const cornerAt = (sx: number, sy: number): Corner | null => {
     if (!selected || !edit) return null;
@@ -585,7 +613,8 @@ export const DesignCanvas = forwardRef<DesignCanvasApi, Props>(function DesignCa
             drag.current = { kind: 'resize', node: selected, corner, x: e.clientX, y: e.clientY, dx: 0, dy: 0 };
             return;
           }
-          const hit = doc && !space.current && e.button === 0 ? hitTest(doc.children, w.x, w.y) : null;
+          const label = !space.current && e.button === 0 ? labelAt(sx, sy) : null;
+          const hit = label?.node ?? (doc && !space.current && e.button === 0 ? hitTest(doc.children, w.x, w.y) : null);
           if (!hit || !edit) {
             drag.current = { kind: 'pan', x: e.clientX, y: e.clientY, camX: cam.current.x, camY: cam.current.y, moved: false };
             return;
@@ -594,7 +623,8 @@ export const DesignCanvas = forwardRef<DesignCanvasApi, Props>(function DesignCa
           // (выделили карточку — тянется карточка, а не текст в ней). Фрейм верхнего уровня так не перехватывает.
           let owner: PenNode | null = hit;
           while (owner && owner !== selected) owner = owner.$.parent;
-          const node = owner && selected?.$.parent ? selected : hit;
+          // За подпись тянется сам фрейм.
+          const node = label ? hit : owner && selected?.$.parent ? selected : hit;
           drag.current = { kind: 'move', node, x: e.clientX, y: e.clientY, wx: w.x, wy: w.y, moved: false, dx: 0, dy: 0, hit };
         }}
         onPointerMove={(e) => {
@@ -606,7 +636,7 @@ export const DesignCanvas = forwardRef<DesignCanvasApi, Props>(function DesignCa
             const c = cornerAt(sx, sy);
             setCursor(space.current ? 'grab' : c === 'nw' || c === 'se' ? 'nwse-resize' : c ? 'nesw-resize' : 'default');
             const w = toWorld(sx, sy);
-            const hit = hitTest(doc.children, w.x, w.y);
+            const hit = labelAt(sx, sy)?.node ?? hitTest(doc.children, w.x, w.y);
             if (hit !== hovered.current) {
               hovered.current = hit;
               request();
@@ -643,7 +673,7 @@ export const DesignCanvas = forwardRef<DesignCanvasApi, Props>(function DesignCa
             if (!d.moved) {
               // Клик по пустому месту (или без правки) — выбор того, что под курсором.
               const w = toWorld(e.nativeEvent.offsetX, e.nativeEvent.offsetY);
-              let hit = doc ? hitTest(doc.children, w.x, w.y) : null;
+              let hit = labelAt(e.nativeEvent.offsetX, e.nativeEvent.offsetY)?.node ?? (doc ? hitTest(doc.children, w.x, w.y) : null);
               if (hit && e.altKey && selected && hit !== selected) hit = selected.$.parent ?? selected;
               onSelect(hit);
             }
@@ -661,6 +691,12 @@ export const DesignCanvas = forwardRef<DesignCanvasApi, Props>(function DesignCa
         }}
         onDoubleClick={(e) => {
           if (!doc || !edit) return;
+          const label = labelAt(e.nativeEvent.offsetX, e.nativeEvent.offsetY);
+          if (label && edit.renameFrame) {
+            onSelect(label.node);
+            edit.renameFrame(label.node, label.rect);
+            return;
+          }
           const w = toWorld(e.nativeEvent.offsetX, e.nativeEvent.offsetY);
           const hit = hitTest(doc.children, w.x, w.y);
           if (hit?.type === 'text') {

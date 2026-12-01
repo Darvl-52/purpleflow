@@ -423,6 +423,24 @@ body.is-pane-resizing .design-tabs {
   resize: none;
 }
 
+/* Название фрейма — правка прямо в подписи над ним */
+.design-frame-rename {
+  position: absolute;
+  z-index: 5;
+  height: 20px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 4px;
+  outline: 2px solid #b2a5f5;
+  background: rgba(20, 20, 22, 0.95);
+  color: #fff;
+  font:
+    500 11.5px 'Geist Variable',
+    'Geist',
+    system-ui,
+    sans-serif;
+}
+
 /* Превью макета в списках */
 .design-thumb {
   flex: none;
