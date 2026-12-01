@@ -1,7 +1,7 @@
 // Вкладка «Система»: токены макета (цвета, числа, шрифты), темы и стили текста. Меняешь значение —
 // меняется весь макет; правки — операциями, одна правка — один ⌘Z.
 import { useMemo, useState, type ReactNode } from 'react';
-import { FileCode, Library, Link2, Moon, Plus, Trash2, Type, X } from 'lucide-react';
+import { FolderOpen, FileCode, Library, Link2, Moon, Plus, Trash2, Type, X } from 'lucide-react';
 import type { DesignOp, PenNode, RawPen } from '@purpleflow/design';
 import { pathOf } from '../lib/designDoc';
 import {
@@ -298,6 +298,8 @@ export function DesignSystem({
   candidates,
   onCreate,
   onConnect,
+  onPick,
+  onDetach,
   onExtract,
   imports,
   frame,
@@ -320,6 +322,10 @@ export function DesignSystem({
   candidates: string[];
   onCreate: () => void;
   onConnect: (file: string) => void;
+  /** Подключить систему из любого файла .pen (другая папка, общий репозиторий дизайна). */
+  onPick: () => void;
+  /** Отключить общую систему: ссылки на её токены станут значениями. */
+  onDetach: () => void;
   onExtract: () => void;
 }) {
   if (!mock) return null;
@@ -328,13 +334,7 @@ export function DesignSystem({
   return (
     <div className="ds-panel">
       {library ? (
-        <div className="ds-lib">
-          <Library size={15} />
-          <div>
-            <strong>Общая система</strong>
-            <span title={library.file}>{base(library.file)} · для всех макетов, где она подключена</span>
-          </div>
-        </div>
+        <LibraryRow file={library.file} onDetach={onDetach} />
       ) : (
         <div className="ds-lib is-empty">
           <Library size={15} />
@@ -356,6 +356,9 @@ export function DesignSystem({
                 <Plus size={13} /> {local ? 'Создать из токенов этого макета' : 'Создать общую систему'}
               </button>
             )}
+            <button type="button" className="insp-add" onClick={onPick}>
+              <FolderOpen size={13} /> Подключить из файла…
+            </button>
           </div>
         </div>
       )}
@@ -462,6 +465,38 @@ function TokensExport({ onExport }: { onExport: (format: 'css' | 'tailwind' | 'j
             </button>
           ))}
         </div>
+      )}
+    </div>
+  );
+}
+
+/** Подключённая общая система — строкой: какая, и «Отключить» (с вопросом: ссылки на её токены станут значениями). */
+function LibraryRow({ file, onDetach }: { file: string; onDetach: () => void }) {
+  const [ask, setAsk] = useState(false);
+  return (
+    <div className="ds-lib-row">
+      <Library size={14} />
+      <span className="ds-lib-name" title={file}>
+        Общая система: <strong>{file.split(/[\\/]/).pop() ?? file}</strong>
+      </span>
+      {ask ? (
+        <span className="ds-lib-ask" role="group" aria-label="Отключить общую систему">
+          <button type="button" className="ds-link is-danger" onClick={() => (setAsk(false), onDetach())}>
+            Отключить
+          </button>
+          <button type="button" className="ds-link" onClick={() => setAsk(false)}>
+            Нет
+          </button>
+        </span>
+      ) : (
+        <button
+          type="button"
+          className="ds-link"
+          title="Токены системы в макете станут обычными значениями — вид не изменится"
+          onClick={() => setAsk(true)}
+        >
+          Отключить
+        </button>
       )}
     </div>
   );

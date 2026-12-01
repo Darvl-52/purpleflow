@@ -44,7 +44,7 @@ import { Inspector, LayerIcon } from './DesignInspector';
 import { DesignSystem } from './DesignSystem';
 import { blockRef } from '../lib/designRef';
 import type { BindApi } from './DesignBind';
-import { extractToLibrary, freeName, textStyles, tokensOf, typeForProp } from '../lib/designTokens';
+import { detachLibrary, extractToLibrary, freeName, textStyles, tokensOf, typeForProp } from '../lib/designTokens';
 import { closeLibs, importsOf, LIB_ALIAS, LIB_FILE, openLibs, relImport, type Lib } from '../lib/designLibs';
 import { usePaneWidth } from '../lib/usePaneWidth';
 
@@ -894,6 +894,14 @@ function DesignEditor({ chatId }: { chatId: string }) {
     await commit([{ op: 'imports', value: { ...imports, [alias]: relImport(file, libFile) } }]);
     setNote(`Подключена общая система ${libFile.split(/[\\/]/).pop()}`);
   };
+  /** Общая система из любого файла .pen — другая папка, общий репозиторий дизайна команды. */
+  const pickLibrary = async () => {
+    if (!file) return;
+    const f = await bridge.pickDesign(dirName(file)).catch(() => null);
+    if (!f) return;
+    if (f === file) return setNote('Это сам макет — выберите файл общей системы');
+    await connectLibrary(f);
+  };
   const createLibrary = async () => {
     if (!file || !raw.current) return;
     const target = `${dirName(file)}${sepOf(file)}${LIB_FILE}`;
@@ -1046,6 +1054,12 @@ function DesignEditor({ chatId }: { chatId: string }) {
                 candidates={libState.candidates}
                 onCreate={() => void createLibrary()}
                 onConnect={(f) => void connectLibrary(f)}
+                onPick={() => void pickLibrary()}
+                onDetach={() => {
+                  if (!raw.current || !lib) return;
+                  void commit(detachLibrary(raw.current, lib.raw, lib.alias));
+                  setNote(`Общая система отключена — её токены в макете стали значениями`);
+                }}
                 onExtract={() => void extractLocal()}
                 imports={libImports}
                 onExportTokens={(f) =>

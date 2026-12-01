@@ -451,7 +451,7 @@ test('дизайн: общая система — создать из токен
     expect((await read(libFile)).variables!.brand).toEqual({ type: 'color', value: '#8A74EE' });
     expect((await read(one)).children[0].fill).toBe('$ds:brand');
     expect((await read(one)).variables ?? {}).toEqual({});
-    await expect(page.locator('.ds-lib')).toContainText('design-system.lib.pen');
+    await expect(page.locator('.ds-lib-row')).toContainText('design-system.lib.pen');
 
     // Правка токена системы — в её файле; ⌘Z отменяет её там же.
     const colors = page.getByRole('list', { name: 'Цвета' });
@@ -496,6 +496,29 @@ test('дизайн: общая система — создать из токен
     await expect(answer).toContainText('Общая система «ds» — design-system.lib.pen');
     await expect(answer).toContainText('$ds:brand = #8A74EE');
     await expect(answer).toContainText('Готово, общая система design-system.lib.pen');
+
+    // Третий макет — в другой папке, систему рядом не найти: «Подключить из файла…» берёт её откуда угодно.
+    const three = path.join(box.repo, 'other', 'three.pen');
+    fs.mkdirSync(path.dirname(three), { recursive: true });
+    fs.writeFileSync(
+      three,
+      JSON.stringify({ version: '2.25', children: [{ id: 'f3', type: 'frame', name: 'Третий', x: 0, y: 0, width: 300, height: 200 }] }),
+    );
+    await l.app.evaluate(({ dialog }, f) => {
+      dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [f] })) as typeof dialog.showOpenDialog;
+    }, libFile);
+    await open(/three\.pen/);
+    await expect(page.getByLabel('Название сессии')).toHaveValue('three');
+    await panel(page, 'Система');
+    await page.getByRole('button', { name: 'Подключить из файла…' }).click();
+    await expect.poll(async () => (await read(three)).imports).toEqual({ ds: '../design/design-system.lib.pen' });
+    const row = page.locator('.ds-lib-row');
+    await expect(row).toContainText('Общая система: design-system.lib.pen');
+    // Отключить — с вопросом; после — подключения нет, снова можно подключить.
+    await row.getByRole('button', { name: 'Отключить' }).click();
+    await row.getByRole('group', { name: 'Отключить общую систему' }).getByRole('button', { name: 'Отключить' }).click();
+    await expect.poll(async () => (await read(three)).imports ?? null).toBeNull();
+    await expect(page.getByRole('button', { name: 'Подключить из файла…' })).toBeVisible();
     expect(l.errors).toEqual([]);
   } finally {
     await quit(l);

@@ -2642,3 +2642,37 @@ body.is-scrubbing {
   color: #fff;
   background: var(--err);
 }
+
+/* Подключённая общая система — строкой, без плашки: какая и «Отключить». */
+.ds-lib-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+  padding: 2px 2px 4px;
+  color: var(--text-3);
+  font-size: var(--fs-12);
+}
+.ds-lib-row > svg {
+  flex: none;
+  color: var(--text-4);
+}
+.ds-lib-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ds-lib-name strong {
+  color: var(--text-2);
+  font-weight: 500;
+}
+.ds-lib-ask {
+  display: inline-flex;
+  flex: none;
+  gap: 10px;
+}
+.ds-link.is-danger {
+  color: var(--err);
+}

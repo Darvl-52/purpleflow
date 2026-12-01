@@ -89,3 +89,25 @@ test('переменные и формат файла: без правок — �
   const tabbed = JSON.stringify(doc(), null, '\t') + '\n';
   assert.equal(stringifyPen(JSON.parse(tabbed), penFormat(tabbed)), tabbed);
 });
+
+test('applyOps: тысячи правок свойств на большом макете — быстро (индекс узлов один на пачку)', () => {
+  const N = 20_000;
+  const raw: RawPen = {
+    version: '2.25',
+    children: [
+      { id: 'root', type: 'frame', children: Array.from({ length: N }, (_, i) => ({ id: `n${i}`, type: 'rectangle', fill: '$a' })) },
+    ],
+  };
+  const ops = Array.from({ length: N }, (_, i) => ({ op: 'set' as const, path: `n${i}`, props: { fill: '$ds:a' } }));
+  const t = performance.now();
+  const r = applyOps(raw, ops);
+  assert.ok(performance.now() - t < 2000, `заняло ${Math.round(performance.now() - t)} мс`);
+  assert.equal(r.applied.length, N);
+  assert.equal((raw.children[0].children as { fill: string }[])[N - 1].fill, '$ds:a');
+  // Вставка посреди пачки — индекс перестраивается: следом можно править новый узел.
+  applyOps(raw, [
+    { op: 'insert', parent: 'root', node: { id: 'fresh', type: 'rectangle' } },
+    { op: 'set', path: 'fresh', props: { fill: '#FFF' } },
+  ]);
+  assert.equal((raw.children[0].children as { id: string; fill?: string }[]).find((n) => n.id === 'fresh')?.fill, '#FFF');
+});

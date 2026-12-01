@@ -89,8 +89,8 @@ export function newId(taken: (id: string) => boolean): string {
 const clone = <T>(v: T): T => structuredClone(v);
 
 /** Одна операция; возвращает обратную (у вставки прямая меняется — получает id, см. applyOps). */
-function applyOne(raw: RawPen, op: DesignOp, done?: (forward: DesignOp) => void): DesignOp {
-  const ix = index(raw);
+function applyOne(raw: RawPen, op: DesignOp, done?: (forward: DesignOp) => void, known?: Map<string, Where>): DesignOp {
+  const ix = known ?? index(raw);
   switch (op.op) {
     case 'set': {
       const { where, sub } = locate(ix, op.path);
@@ -182,10 +182,16 @@ function contains(a: RawNode, b: RawNode): boolean {
 export function applyOps(raw: RawPen, ops: DesignOp[]): { applied: DesignOp[]; inverse: DesignOp[] } {
   const inverse: DesignOp[] = [];
   const applied: DesignOp[] = [];
+  // Индекс узлов — один на пачку: правка свойств, токенов и тем структуру не меняет, перестраиваем только после
+  // вставки, удаления и переноса. Раньше — на каждую операцию: пачка в тысячи правок (перенос токенов в общую
+  // систему на большом макете) шла десятки секунд и вешала окно.
+  let ix: Map<string, Where> | null = null;
   try {
     for (const op of ops) {
       let forward: DesignOp = op;
-      inverse.unshift(applyOne(raw, op, (f) => (forward = f)));
+      ix ??= index(raw);
+      inverse.unshift(applyOne(raw, op, (f) => (forward = f), ix));
+      if (op.op === 'insert' || op.op === 'remove' || op.op === 'move') ix = null;
       applied.push(forward);
     }
   } catch (e) {

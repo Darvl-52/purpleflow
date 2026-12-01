@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { applyOps, type RawPen } from '@purpleflow/design';
 import {
+  detachLibrary,
   extractToLibrary,
   styleOfVars,
   deleteToken,
@@ -123,4 +124,35 @@ test('стили текста библиотеки: имя «ds:h1», токен
   const s = styleFromText('t1', 'body', { fontSize: 16 }, 'ds');
   assert.deepEqual(s.bind, [{ op: 'set', path: 't1', props: { fontSize: '$ds:text-body-size' } }]);
   assert.deepEqual(s.vars, [{ op: 'var', name: 'text-body-size', value: { type: 'number', value: 16 } }]);
+});
+
+test('detachLibrary: ссылки «$ds:…» — значениями (по умолчанию темы), тема «ds:…» и подключение — прочь', () => {
+  const lib = {
+    version: '2.25',
+    variables: {
+      brand: { type: 'color', value: [{ value: '#111111' }, { value: '#EEEEEE', theme: { mode: 'dark' } }] },
+      gap: { type: 'number', value: 8 },
+    },
+    children: [],
+  } as unknown as Parameters<typeof detachLibrary>[1];
+  const mock = {
+    version: '2.25',
+    imports: { ds: 'design-system.lib.pen' },
+    children: [
+      {
+        id: 'f',
+        type: 'frame',
+        theme: { 'ds:mode': 'dark' },
+        fill: '$ds:brand',
+        gap: '$ds:gap',
+        children: [{ id: 't', type: 'text', fill: '$own' }],
+      },
+    ],
+  } as unknown as Parameters<typeof detachLibrary>[0];
+  const ops = detachLibrary(mock, lib, 'ds');
+  assert.deepEqual(ops, [
+    { op: 'set', path: 'f', props: { fill: '#111111', gap: 8 } },
+    { op: 'set', path: 'f', props: { theme: null } },
+    { op: 'imports', value: null },
+  ]);
 });

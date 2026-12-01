@@ -61,38 +61,6 @@ export function typeForProp(prop: string): TokenType {
   return 'number';
 }
 
-const hasRef = (v: unknown, ref: string): boolean =>
-  v === ref ||
-  (Array.isArray(v) ? v.some((x) => hasRef(x, ref)) : !!v && typeof v === 'object' && Object.values(v).some((x) => hasRef(x, ref)));
-const swap = (v: unknown, ref: string, to: unknown): unknown =>
-  v === ref
-    ? to
-    : Array.isArray(v)
-      ? v.map((x) => swap(x, ref, to))
-      : v && typeof v === 'object'
-        ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, swap(x, ref, to)]))
-        : v;
-
-/** Где используется токен: узел (id или «экземпляр/узел») и свойства. */
-function refsTo(raw: RawPen, name: string): { path: string; props: string[] }[] {
-  const ref = `$${name}`;
-  const out: { path: string; props: string[] }[] = [];
-  const walk = (list: RawNode[]) => {
-    for (const n of list) {
-      const props = Object.keys(n).filter((k) => k !== 'children' && k !== 'descendants' && hasRef(n[k], ref));
-      if (props.length && n.id) out.push({ path: n.id, props });
-      const d = n.descendants as Record<string, Record<string, unknown>> | undefined;
-      for (const [sub, ov] of Object.entries(d ?? {})) {
-        const p = Object.keys(ov).filter((k) => k !== 'children' && hasRef(ov[k], ref));
-        if (p.length && n.id) out.push({ path: `${n.id}/${sub}`, props: p });
-      }
-      if (n.children) walk(n.children);
-    }
-  };
-  walk(raw.children);
-  return out;
-}
-
 /** Сколько раз токен использован — у каждого токена макета. */
 export function usages(raw: RawPen | null): Map<string, number> {
   const m = new Map<string, number>();
@@ -114,21 +82,66 @@ export function usages(raw: RawPen | null): Map<string, number> {
 
 /** Операции: все ссылки на токен name — на to (новое имя «$…» или само значение). */
 function rewriteRefs(raw: RawPen, name: string, to: unknown): DesignOp[] {
-  const ref = `$${name}`;
-  const ix = new Map<string, RawNode>();
+  return rewriteMany(raw, new Map([[`$${name}`, to]]));
+}
+
+/**
+ * Заменить ссылки на несколько токенов за один проход по макету: по одной правке на узел (или переопределение
+ * внутри экземпляра) со всеми задетыми свойствами. Раньше — проход на каждый токен, и на большом макете
+ * (сотни токенов × десятки тысяч узлов) окно вставало.
+ */
+function rewriteMany(raw: RawPen, swaps: Map<string, unknown>): DesignOp[] {
+  if (!swaps.size) return [];
+  /** Новое значение или то же самое (тот же объект), если ссылок нет. */
+  const sub = (v: unknown): unknown => {
+    if (typeof v === 'string') return v.length > 1 && v[0] === '$' && swaps.has(v) ? swaps.get(v) : v;
+    if (Array.isArray(v)) {
+      let changed = false;
+      const out = v.map((x) => {
+        const y = sub(x);
+        if (y !== x) changed = true;
+        return y;
+      });
+      return changed ? out : v;
+    }
+    if (v && typeof v === 'object') {
+      let changed = false;
+      const out: Record<string, unknown> = {};
+      for (const [k, x] of Object.entries(v)) {
+        const y = sub(x);
+        if (y !== x) changed = true;
+        out[k] = y;
+      }
+      return changed ? out : v;
+    }
+    return v;
+  };
+  const changedProps = (o: Record<string, unknown>, skip: (k: string) => boolean) => {
+    const props: Record<string, unknown> = {};
+    for (const [k, x] of Object.entries(o)) {
+      if (skip(k)) continue;
+      const y = sub(x);
+      if (y !== x) props[k] = y;
+    }
+    return props;
+  };
+  const ops: DesignOp[] = [];
   const walk = (list: RawNode[]) => {
     for (const n of list) {
-      if (n.id) ix.set(n.id, n);
+      if (n.id) {
+        const props = changedProps(n, (k) => k === 'children' || k === 'descendants');
+        if (Object.keys(props).length) ops.push({ op: 'set', path: n.id, props });
+        const d = n.descendants as Record<string, Record<string, unknown>> | undefined;
+        for (const [path, ov] of Object.entries(d ?? {})) {
+          const pr = changedProps(ov, (k) => k === 'children');
+          if (Object.keys(pr).length) ops.push({ op: 'set', path: `${n.id}/${path}`, props: pr });
+        }
+      }
       if (n.children) walk(n.children);
     }
   };
   walk(raw.children);
-  return refsTo(raw, name).map(({ path, props }) => {
-    const [head, ...sub] = path.split('/');
-    const node = ix.get(head)!;
-    const src = sub.length ? (node.descendants as Record<string, Record<string, unknown>>)[sub.join('/')] : node;
-    return { op: 'set', path, props: Object.fromEntries(props.map((p) => [p, swap(src[p], ref, to)])) };
-  });
+  return ops;
 }
 
 /** Переименовать токен: новая переменная, ссылки на неё, старая — прочь. */
@@ -244,6 +257,9 @@ export function extractToLibrary(
   const mockOps: DesignOp[] = [];
   const kept: string[] = [];
   const libVars = (lib?.variables ?? {}) as Record<string, { type?: string; value: unknown }>;
+  // Ссылки на все переносимые токены — одним проходом по макету (см. rewriteMany).
+  const swaps = new Map<string, unknown>();
+  const drop: DesignOp[] = [];
   for (const t of tokensOf(mock)) {
     const have = libVars[t.name];
     if (have && JSON.stringify(have.value) !== JSON.stringify(t.value)) {
@@ -251,8 +267,10 @@ export function extractToLibrary(
       continue;
     }
     if (!have) libOps.push({ op: 'var', name: t.name, value: { type: t.type, value: t.value } });
-    mockOps.push(...rewriteRefs(mock, t.name, `$${alias}:${t.name}`), { op: 'var', name: t.name, value: null });
+    swaps.set(`$${t.name}`, `$${alias}:${t.name}`);
+    drop.push({ op: 'var', name: t.name, value: null });
   }
+  mockOps.push(...rewriteMany(mock, swaps), ...drop);
   const themes = (mock.themes ?? {}) as Record<string, string[]>;
   const axes = Object.keys(themes);
   if (axes.length) {
@@ -276,6 +294,33 @@ export function extractToLibrary(
     mockOps.push({ op: 'themes', value: null });
   }
   return { libOps, mockOps, kept };
+}
+
+/**
+ * Отключить общую систему от макета: ссылки на её токены («$ds:имя») становятся значениями (по умолчанию темы),
+ * тема фрейма по её осям («ds:mode») — прочь, подключение — прочь. Макет выглядит как раньше, но от системы
+ * больше не зависит.
+ */
+export function detachLibrary(mock: RawPen, lib: RawPen | null, alias: string): DesignOp[] {
+  const swaps = new Map<string, unknown>();
+  for (const t of tokensOf(lib)) swaps.set(`$${alias}:${t.name}`, tokenValue(t));
+  const ops: DesignOp[] = [...rewriteMany(mock, swaps)];
+  const prefix = `${alias}:`;
+  const walk = (list: RawNode[]) => {
+    for (const n of list) {
+      const th = n.theme as Record<string, string> | undefined;
+      if (th && n.id && Object.keys(th).some((k) => k.startsWith(prefix))) {
+        const rest = Object.fromEntries(Object.entries(th).filter(([k]) => !k.startsWith(prefix)));
+        ops.push({ op: 'set', path: n.id, props: { theme: Object.keys(rest).length ? rest : null } });
+      }
+      if (n.children) walk(n.children);
+    }
+  };
+  walk(mock.children);
+  const imports = { ...((mock.imports ?? {}) as Record<string, string>) };
+  delete imports[alias];
+  ops.push({ op: 'imports', value: Object.keys(imports).length ? imports : null });
+  return ops;
 }
 
 /** Привязать текст к стилю: свойства, которые в стиле есть, — на его токены. */
