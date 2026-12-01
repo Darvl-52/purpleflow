@@ -325,28 +325,38 @@ export class Git {
   async stashExcept(dir: string, message: string, keep: string[]): Promise<string | null> {
     if (!(await this.dirtyFiles(dir)).length) return null;
     return serialized(await this.stashLock(dir), async () => {
-      const status = (d: string) => this.git(d, ['--no-optional-locks', 'status', '--porcelain', '-z', '--untracked-files=all']);
+      const status = (...spec: string[]) =>
+        this.git(dir, [
+          '--no-optional-locks',
+          'status',
+          '--porcelain',
+          '-z',
+          '--untracked-files=all',
+          ...(spec.length ? ['--', ...spec] : []),
+        ]);
       const before = (await this.git(dir, ['stash', 'list', '--format=%H'])).trim().split('\n')[0] ?? '';
-      const was = await status(dir);
+      // Было ли что-то в индексе до push: если нет, после сбоя индекс можно смело вернуть к HEAD.
+      const stagedBefore = (await status()).split('\0').some((e) => e.length > 3 && e[0] !== ' ' && e[0] !== '?');
       const excludes = (await this.stashKeeps(dir, keep)).map((k) => `:(glob,exclude)${k}`);
+      const spec = ['.', ...excludes];
       try {
-        await this.git(dir, ['stash', 'push', '--include-untracked', '-m', message, '--', '.', ...excludes], 60_000);
+        await this.git(dir, ['stash', 'push', '--include-untracked', '-m', message, '--', ...spec], 60_000);
       } catch (e) {
         const top = (await this.git(dir, ['stash', 'list', '--format=%H']).catch(() => '')).trim().split('\n')[0] ?? '';
         if (!top || top === before) throw e;
-        // push успел записать stash и упал на сбросе дерева. Дерево не тронуто — запись дублирует рабочую копию,
-        // и место ей не в общем списке: иначе каждый сбой оставлял бы в нём копию всей работы.
-        if ((await status(dir).catch(() => '')) === was) {
-          const ref = (await this.git(dir, ['stash', 'list', '--format=%gd %H']).catch(() => ''))
-            .trim()
-            .split('\n')
-            .find((l) => l.endsWith(` ${top}`))
-            ?.split(' ')[0];
-          if (ref) await this.git(dir, ['stash', 'drop', ref], 60_000).catch(() => {});
-          throw e;
-        }
-        // Дерево сброшено — «исходный код» получен, шаг можно продолжать.
-        return top;
+        // push успел записать stash и упал позже. Успех — только если дерево (кроме keep) действительно чистое.
+        if (!(await status(...spec).catch(() => 'unknown'))) return top;
+        // Дерево не сброшено: правки на месте, git лишь переложил их в индекс («M », «A »). Запись дублирует рабочую
+        // копию — убираем её из общего списка, иначе каждый сбой оставлял бы там копию всей работы; индекс
+        // возвращаем, как был, и отдаём ошибку: «исходный код» не получен.
+        const ref = (await this.git(dir, ['stash', 'list', '--format=%gd %H']).catch(() => ''))
+          .trim()
+          .split('\n')
+          .find((l) => l.endsWith(` ${top}`))
+          ?.split(' ')[0];
+        if (ref) await this.git(dir, ['stash', 'drop', ref], 60_000).catch(() => {});
+        if (!stagedBefore) await this.git(dir, ['reset', '-q'], 60_000).catch(() => {});
+        throw e;
       }
       const top = (await this.git(dir, ['stash', 'list', '--format=%H'])).trim().split('\n')[0] ?? '';
       return top && top !== before ? top : null;

@@ -320,3 +320,28 @@ test('stash: игнорируемые файлы окружения в keep не
   assert.equal(fs.readFileSync(path.join(w, 'a.txt'), 'utf8'), 'правка\n', 'правки вернулись');
   assert.equal(g('stash', 'list').trim(), '', 'запись убрана из списка');
 });
+
+test('stash: push упал, а дерево не сброшено — ошибка, запись убрана, индекс как был', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'purpleflow-stash-fail-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const g = (...a: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd: dir }).toString();
+  g('init', '-q', '-b', 'main');
+  g('config', 'core.autocrlf', 'false');
+  fs.writeFileSync(path.join(dir, 'a.txt'), 'a\n');
+  fs.writeFileSync(path.join(dir, '.gitignore'), '.env\n');
+  g('add', '-A');
+  g('commit', '-qm', 'init');
+  fs.writeFileSync(path.join(dir, '.env'), 'SECRET=1\n');
+  fs.writeFileSync(path.join(dir, 'a.txt'), 'правка\n');
+  fs.writeFileSync(path.join(dir, 'new.txt'), 'новый\n');
+
+  // Прежнее поведение: игнорируемый .env попадает в exclude-pathspec — git записывает stash и падает на `git add`,
+  // не сбросив дерево (правки только переезжают в индекс).
+  const git = new Git('git', process.env);
+  (git as unknown as { stashKeeps: (d: string, k: string[]) => Promise<string[]> }).stashKeeps = async (_d, k) => k;
+  await assert.rejects(git.stashExcept(dir, 'проба', ['.env']));
+
+  assert.equal(fs.readFileSync(path.join(dir, 'a.txt'), 'utf8'), 'правка\n', 'правки на месте');
+  assert.equal(g('stash', 'list').trim(), '', 'осиротевшей записи в списке нет');
+  assert.deepEqual(g('status', '--porcelain', '--untracked-files=all').trimEnd().split('\n').sort(), [' M a.txt', '?? new.txt']);
+});
