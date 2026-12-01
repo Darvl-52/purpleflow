@@ -30,6 +30,8 @@ import { agentModel, service, serviceAgent } from './agents.js';
 import { findMentions, listSkills, mentionsBlock, walkFiles } from './mentions.js';
 import { launchPreview, stopPreview } from './preview.js';
 import { chatBrowser, closeChatBrowser } from './chatbrowser.js';
+import { appMcp } from './appmcp.js';
+import type { ExtraMcp } from '../agents/common.js';
 import { DESIGN_MCP_NAME, designEndpoint } from '../designbridge.js';
 import { getProjectConfig, knowledgeOf } from './projects.js';
 
@@ -324,6 +326,7 @@ export const DESIGN_TOOL_NAMES = [
   'design_tokens',
   'design_assets',
   'design_compare',
+  'design_check',
 ];
 
 /** Блок системного промпта сессии дизайна: что за макет и как его править. live — редактор доступен (есть мост MCP). */
@@ -534,7 +537,13 @@ async function turn(k: Kernel, chat: ChatFile, batch: ChatMessage[], compact = f
     const media = !compact && s.media && (agent === 'claude' || agent === 'codex') ? s.media : undefined;
     // Картинок нет, а человек просит нарисовать — под ответом карточка: войти в PurpleSchool или включить картинки.
     if (!compact && !media && s.mediaOffer && wantsImage(said)) offer = s.mediaOffer;
-    const sys = systemPrompt(k, chat, cwd) + (browser ? `\n${browser.block}` : '') + (media ? `\n\n${k.prompts.raw('chat-media.md')}` : '');
+    // Приложение проекта: агент поднимает его инструментами (сам — нет: песочница не даст занять порт).
+    const app = !compact && chat.projectPath ? await appMcp(k, id).catch(() => null) : null;
+    const sys =
+      systemPrompt(k, chat, cwd) +
+      (browser ? `\n${browser.block}` : '') +
+      (app ? `\n\n${k.prompts.raw('chat-app.md')}` : '') +
+      (media ? `\n\n${k.prompts.raw('chat-media.md')}` : '');
     const images = attachments.filter(isImageFile);
     const others = attachments.filter((f) => !isImageFile(f));
     let prompt = (session ? '' : historyBlock(prevMessages)) + (text.trim() || 'Посмотри вложения.');
@@ -564,14 +573,21 @@ async function turn(k: Kernel, chat: ChatFile, batch: ChatMessage[], compact = f
     // Сессия дизайна: MCP-сервер редактора — адрес подписан на этот ход (по нему отменяются правки хода);
     // сам файл агенту текстом не править — только инструментами, иначе он и редактор затрут друг друга.
     const designUrl = chat.design && !compact ? designEndpoint(chat.id, answer.id, chat.design.file) : null;
+    // MCP хода: редактор макета (сессия дизайна) или макеты на чтение, плюс запуск приложения проекта.
+    const mcp: ExtraMcp[] = [
+      ...(designUrl
+        ? [{ name: DESIGN_MCP_NAME, url: designUrl, tools: DESIGN_TOOL_NAMES }]
+        : mockups.length
+          ? mockupMcp(chat.id, answer.id, mockups)
+          : []),
+      ...(app ? [app] : []),
+    ];
+    const denyEdit = designUrl ? [chat.design!.file] : mockups;
     const common = {
       bin: tools[agent],
       cwd,
-      ...(designUrl
-        ? { mcp: [{ name: DESIGN_MCP_NAME, url: designUrl, tools: DESIGN_TOOL_NAMES }], denyEdit: [chat.design!.file] }
-        : mockups.length
-          ? { mcp: mockupMcp(chat.id, answer.id, mockups), denyEdit: mockups }
-          : {}),
+      ...(mcp.length ? { mcp } : {}),
+      ...(denyEdit.length ? { denyEdit } : {}),
       env: browser?.env ?? k.opts.env,
       model,
       effort,

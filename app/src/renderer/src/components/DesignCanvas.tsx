@@ -56,6 +56,10 @@ interface Props {
   resources: Resources;
   selected: PenNode | null;
   onSelect: (n: PenNode | null) => void;
+  /** Несколько выделенных (Shift+клик, рамка): все, включая selected. Пусто — выделен один selected. */
+  selection?: PenNode[];
+  /** Выделили несколько — список; один — через onSelect. */
+  onSelectMany?: (nodes: PenNode[]) => void;
   /** Камера изменилась — экран показывает масштаб. */
   onZoom?: (zoom: number) => void;
   /** Номер «перерисуй»: растёт, когда догрузились картинки. */
@@ -99,11 +103,30 @@ type Drag =
       dx: number;
       dy: number;
       hit: PenNode | null;
+      /** Тянем всё выделенное разом. */
+      group?: PenNode[];
     }
-  | { kind: 'resize'; node: PenNode; corner: Corner; x: number; y: number; dx: number; dy: number };
+  | { kind: 'resize'; node: PenNode; corner: Corner; x: number; y: number; dx: number; dy: number }
+  /**
+   * Рамка выделения: тянем по пустому холсту (кандидаты — фреймы верхнего уровня) или по фону фрейма (его блоки).
+   * base — что было выделено (с Shift рамка добавляет к нему); click — что выбрать, если рамку так и не потянули.
+   */
+  | {
+      kind: 'marquee';
+      x: number;
+      y: number;
+      wx0: number;
+      wy0: number;
+      wx1: number;
+      wy1: number;
+      scope: PenNode[];
+      base: PenNode[];
+      click: PenNode | null;
+      moved: boolean;
+    };
 
 export const DesignCanvas = forwardRef<DesignCanvasApi, Props>(function DesignCanvas(
-  { doc, resources, selected, onSelect, onZoom, tick, flash, edit, insets, agent },
+  { doc, resources, selected, onSelect, selection, onSelectMany, onZoom, tick, flash, edit, insets, agent },
   ref,
 ) {
   const stage = useRef<HTMLDivElement>(null);
@@ -196,7 +219,17 @@ export const DesignCanvas = forwardRef<DesignCanvasApi, Props>(function DesignCa
     };
     for (const n of flash ?? []) rect(box(n), UI.flash, 2);
     if (hovered.current && hovered.current !== selected) rect(box(hovered.current), UI.hover, 1);
-    if (selected) {
+    const many = selection && selection.length > 1 ? selection : null;
+    if (many) {
+      // Несколько выделенных: рамка у каждого и общая — вокруг всех; углов размера нет.
+      for (const n of many) rect(box(n), UI.select, 1.5);
+      const bs = many.map(box);
+      const x0 = Math.min(...bs.map((b) => b.x));
+      const y0 = Math.min(...bs.map((b) => b.y));
+      const x1 = Math.max(...bs.map((b) => b.x + b.w));
+      const y1 = Math.max(...bs.map((b) => b.y + b.h));
+      rect({ x: x0, y: y0, w: x1 - x0, h: y1 - y0 }, UI.flash, 1, [3, 3]);
+    } else if (selected) {
       const b = box(selected);
       rect(b, UI.select, 1.5);
       if (edit && !drag.current) {
@@ -212,7 +245,24 @@ export const DesignCanvas = forwardRef<DesignCanvasApi, Props>(function DesignCa
     }
     // Перетаскивание: контур на новом месте; в потоке — линия, куда встанет блок.
     const d = drag.current;
-    if (d?.kind === 'move' && d.moved) {
+    if (d?.kind === 'marquee' && d.moved) {
+      for (const n of inMarquee(d)) rect(box(n), UI.hover, 1);
+      const a = toScreen(Math.min(d.wx0, d.wx1), Math.min(d.wy0, d.wy1));
+      const mw = Math.abs(d.wx1 - d.wx0) * k.zoom;
+      const mh = Math.abs(d.wy1 - d.wy0) * k.zoom;
+      ctx.fillStyle = 'rgba(178, 165, 245, 0.1)';
+      ctx.fillRect(a.x, a.y, mw, mh);
+      ctx.strokeStyle = UI.flash;
+      ctx.lineWidth = 1;
+      ctx.strokeRect(a.x, a.y, mw, mh);
+    }
+    if (d?.kind === 'move' && d.moved && d.group) {
+      for (const n of d.group) {
+        if (!isFree(n)) continue;
+        const b = box(n);
+        rect({ ...b, x: b.x + d.dx, y: b.y + d.dy }, UI.flash, 1.5, [4, 3]);
+      }
+    } else if (d?.kind === 'move' && d.moved) {
       if (isFree(d.node)) {
         const b = box(d.node);
         rect({ ...b, x: b.x + d.dx, y: b.y + d.dy }, UI.flash, 1.5, [4, 3]);
@@ -471,7 +521,7 @@ export const DesignCanvas = forwardRef<DesignCanvasApi, Props>(function DesignCa
     // eslint-disable-next-line react-hooks/exhaustive-deps -- один наблюдатель на жизнь холста
   }, []);
 
-  useEffect(request, [doc, selected, tick, flash]);
+  useEffect(request, [doc, selected, selection, tick, flash]);
 
   // Колесо: прокрутка — пан, с ⌘/Ctrl или щипок — масштаб. Слушатель не пассивный — иначе страница уедет.
   useEffect(() => {
@@ -537,6 +587,26 @@ export const DesignCanvas = forwardRef<DesignCanvasApi, Props>(function DesignCa
     }
     return null;
   };
+  /** Что выделено сейчас: несколько или один. */
+  const selectedAll = (): PenNode[] => (selection && selection.length > 1 ? selection : selected ? [selected] : []);
+  /** Выделить список: пусто — ничего, один — onSelect, несколько — onSelectMany. */
+  const selectList = (list: PenNode[]) => {
+    // Список задаём явно и для одного: иначе, если остался тот же «главный» блок, лишние не снялись бы.
+    if (onSelectMany) onSelectMany(list);
+    else onSelect(list[list.length - 1] ?? null);
+  };
+  /** Блоки, задетые рамкой (мировые координаты). */
+  const inMarquee = (d: Extract<Drag, { kind: 'marquee' }>) => {
+    const x0 = Math.min(d.wx0, d.wx1);
+    const x1 = Math.max(d.wx0, d.wx1);
+    const y0 = Math.min(d.wy0, d.wy1);
+    const y1 = Math.max(d.wy0, d.wy1);
+    return d.scope.filter((n) => {
+      if (n.enabled === false) return false;
+      const b = box(n);
+      return b.x < x1 && b.x + b.w > x0 && b.y < y1 && b.y + b.h > y0;
+    });
+  };
   /** Угол выделения под курсором — потянуть за размер. */
   const cornerAt = (sx: number, sy: number): Corner | null => {
     if (!selected || !edit) return null;
@@ -564,6 +634,15 @@ export const DesignCanvas = forwardRef<DesignCanvasApi, Props>(function DesignCa
       return;
     }
     if (d.kind !== 'move' || !d.moved) return;
+    if (d.group) {
+      // Несколько: сдвигаем те, что стоят свободно (в потоке место задаёт раскладка), одной правкой.
+      if (!Math.round(d.dx) && !Math.round(d.dy)) return;
+      const ops: DesignOp[] = d.group
+        .filter((n) => isFree(n) && plain(n))
+        .map((n) => ({ op: 'set', path: pathOf(n), props: { x: Math.round(n.$.x + d.dx), y: Math.round(n.$.y + d.dy) } }));
+      if (ops.length) edit.commit(ops);
+      return;
+    }
     const n = d.node;
     if (isFree(n)) {
       if (Math.round(d.dx) || Math.round(d.dy))
@@ -613,19 +692,62 @@ export const DesignCanvas = forwardRef<DesignCanvasApi, Props>(function DesignCa
             drag.current = { kind: 'resize', node: selected, corner, x: e.clientX, y: e.clientY, dx: 0, dy: 0 };
             return;
           }
-          const label = !space.current && e.button === 0 ? labelAt(sx, sy) : null;
-          const hit = label?.node ?? (doc && !space.current && e.button === 0 ? hitTest(doc.children, w.x, w.y) : null);
-          if (!hit || !edit) {
-            drag.current = { kind: 'pan', x: e.clientX, y: e.clientY, camX: cam.current.x, camY: cam.current.y, moved: false };
-            return;
-          }
+          const pan = () =>
+            (drag.current = { kind: 'pan', x: e.clientX, y: e.clientY, camX: cam.current.x, camY: cam.current.y, moved: false });
+          // Рука: пробел или средняя кнопка — тянуть холст, что бы ни было под курсором.
+          if (space.current || e.button === 1) return pan();
+          if (e.button !== 0) return;
+          const label = labelAt(sx, sy);
+          const hit = label?.node ?? (doc ? hitTest(doc.children, w.x, w.y) : null);
+          const sel = selectedAll();
+          const marquee = (scope: PenNode[], click: PenNode | null) =>
+            (drag.current = {
+              kind: 'marquee',
+              x: e.clientX,
+              y: e.clientY,
+              wx0: w.x,
+              wy0: w.y,
+              wx1: w.x,
+              wy1: w.y,
+              scope,
+              base: e.shiftKey ? sel : [],
+              click,
+              moved: false,
+            });
+          // Только просмотр без выделения нескольких — по-старому: тянем холст, клик выбирает.
+          if (!edit && !onSelectMany) return pan();
+          // Пустой холст — рамкой выделяем фреймы.
+          if (!hit) return marquee(doc?.children ?? [], null);
+          // Фон фрейма верхнего уровня (не за подпись, фрейм не выделен) — рамкой выделяем его блоки, как в Figma;
+          // сам фрейм тянется за подпись или когда он уже выделен.
+          if (!label && !hit.$.parent && hit.children?.length && !sel.some((n) => pathOf(n) === pathOf(hit)))
+            return marquee(hit.children, hit);
+          // Только просмотр: по блоку — тянем холст; клик выберет его (с Shift — добавит или уберёт).
+          if (!edit) return pan();
           // Тянем то, что под курсором; но если выделен вложенный блок и курсор на его содержимом — сам выделенный
           // (выделили карточку — тянется карточка, а не текст в ней). Фрейм верхнего уровня так не перехватывает.
           let owner: PenNode | null = hit;
           while (owner && owner !== selected) owner = owner.$.parent;
           // За подпись тянется сам фрейм.
           const node = label ? hit : owner && selected?.$.parent ? selected : hit;
-          drag.current = { kind: 'move', node, x: e.clientX, y: e.clientY, wx: w.x, wy: w.y, moved: false, dx: 0, dy: 0, hit };
+          // Взялись за один из выделенных — тянем все (кроме Shift: это добавить/убрать из выделения).
+          const selPaths = new Set(sel.map(pathOf));
+          let inSel: PenNode | null = node;
+          while (inSel && !selPaths.has(pathOf(inSel))) inSel = inSel.$.parent;
+          const group = sel.length > 1 && inSel && !e.shiftKey ? sel : undefined;
+          drag.current = {
+            kind: 'move',
+            node: group ? inSel! : node,
+            x: e.clientX,
+            y: e.clientY,
+            wx: w.x,
+            wy: w.y,
+            moved: false,
+            dx: 0,
+            dy: 0,
+            hit,
+            group,
+          };
         }}
         onPointerMove={(e) => {
           const d = drag.current;
@@ -656,9 +778,17 @@ export const DesignCanvas = forwardRef<DesignCanvasApi, Props>(function DesignCa
             }
             return;
           }
+          if (d.kind === 'marquee') {
+            if (!d.moved && Math.hypot(dx, dy) > 3) d.moved = true;
+            const w = toWorld(e.nativeEvent.offsetX, e.nativeEvent.offsetY);
+            d.wx1 = w.x;
+            d.wy1 = w.y;
+            request();
+            return;
+          }
           if (d.kind === 'move' && !d.moved && Math.hypot(dx, dy) > 3) {
             d.moved = true;
-            if (d.node !== selected) onSelect(d.node);
+            if (!d.group && d.node !== selected) onSelect(d.node);
           }
           d.dx = dx / cam.current.zoom;
           d.dy = dy / cam.current.zoom;
@@ -675,8 +805,27 @@ export const DesignCanvas = forwardRef<DesignCanvasApi, Props>(function DesignCa
               const w = toWorld(e.nativeEvent.offsetX, e.nativeEvent.offsetY);
               let hit = labelAt(e.nativeEvent.offsetX, e.nativeEvent.offsetY)?.node ?? (doc ? hitTest(doc.children, w.x, w.y) : null);
               if (hit && e.altKey && selected && hit !== selected) hit = selected.$.parent ?? selected;
-              onSelect(hit);
+              if (hit && e.shiftKey && onSelectMany) selectList(toggle(selectedAll(), hit));
+              else onSelect(hit);
             }
+            return;
+          }
+          if (d.kind === 'marquee') {
+            if (!d.moved) {
+              // Клик без рамки: по фону фрейма — сам фрейм (с Shift — добавить/убрать), по пустому — снять выделение.
+              if (d.click && e.shiftKey) selectList(toggle(d.base, d.click));
+              else if (!e.shiftKey) onSelect(d.click);
+            } else {
+              const picked = inMarquee(d);
+              const had = new Set(d.base.map(pathOf));
+              selectList([...d.base, ...picked.filter((n) => !had.has(pathOf(n)))]);
+            }
+            request();
+            return;
+          }
+          if (d.kind === 'move' && !d.moved && e.shiftKey && d.hit) {
+            // Shift+клик — добавить блок к выделению или убрать из него.
+            selectList(toggle(selectedAll(), d.hit));
             return;
           }
           if (d.kind === 'move' && !d.moved) {
@@ -800,4 +949,11 @@ export async function exportPng(doc: PenDocument, n: PenNode, resources: Resourc
     resources,
   });
   return new Uint8Array(await (await c.convertToBlob({ type: 'image/png' })).arrayBuffer());
+}
+
+/** Добавить узел в список или убрать из него (Shift+клик). */
+function toggle(list: PenNode[], n: PenNode): PenNode[] {
+  // По адресу, а не по объекту: после правки документ пересобран, и тот же блок — уже другой объект.
+  const p = pathOf(n);
+  return list.some((x) => pathOf(x) === p) ? list.filter((x) => pathOf(x) !== p) : [...list, n];
 }

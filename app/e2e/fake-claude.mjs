@@ -87,6 +87,53 @@ if (/^Придумай короткое название для чата/.test(p
   await new Promise((r) => setTimeout(r, 600));
   reply(prompt.match(/Человек: ([^\n]*)/)?.[1]?.slice(0, 60) ?? 'Чат');
 }
+// ПОДНИМИ_ПРИЛОЖЕНИЕ: агент чата с проектом поднимает приложение инструментами purpleflow-app (свой сервер ему
+// не дали бы), открывает адрес и останавливает. В ответе — что вернули инструменты и что отдал сервер.
+if (/ПОДНИМИ_ПРИЛОЖЕНИЕ/.test(prompt)) {
+  const cfg = opt('--mcp-config');
+  const server = cfg ? JSON.parse(cfg).mcpServers?.['purpleflow-app'] : null;
+  if (!server) reply('MCP приложения не подключён');
+  let n = 0;
+  const call = async (name, args) => {
+    const r = await fetch(server.url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: ++n, method: 'tools/call', params: { name, arguments: args } }),
+    });
+    return ((await r.json()).result?.content ?? [])[0]?.text ?? '';
+  };
+  const tools = await fetch(server.url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 0, method: 'tools/list' }),
+  }).then((r) => r.json());
+  const before = await call('app_status', {});
+  const noCfg = await call('app_start', {});
+  const started = await call('app_start', {
+    command: `"${process.execPath}" -e "require('http').createServer((q, s) => s.end('привет от приложения')).listen({port})"`,
+    url: 'http://127.0.0.1:{port}',
+  });
+  const url = /запущено: (\S+)/.exec(started)?.[1];
+  const page = url ? await fetch(url).then((r) => r.text()) : 'нет адреса';
+  const again = await call('app_start', {});
+  const stopped = await call('app_stop', {});
+  reply(
+    [
+      `Инструменты: ${tools.result?.tools?.map((t) => t.name).join(',')}`,
+      `До: ${before.split('\n')[0]}`,
+      `Без команды: ${noCfg.split('.')[0]}`,
+      `Запуск: ${started.split('\n')[0]}`,
+      `Страница: ${page}`,
+      `Повтор: ${again.split('\n')[0] === started.split('\n')[0] ? 'тот же адрес' : again.split('\n')[0]}`,
+      `Стоп: ${stopped}`,
+    ].join('\n'),
+  );
+}
+// ДОЛГИЙ_ОТВЕТ: ответ думает несколько секунд — успеть поставить сообщения в очередь.
+if (/ДОЛГИЙ_ОТВЕТ/.test(prompt)) {
+  await new Promise((r) => setTimeout(r, 8000));
+  reply('Подумал');
+}
 if (/Ты — менеджер прогона/.test(prompt)) reply('{"reply": "Всё идёт по плану."}');
 if (/Перед планом проверь/.test(prompt)) reply('{"questions": []}');
 if (/второй, независимый ревьюер/.test(prompt)) reply('{"items": []}');
@@ -241,6 +288,19 @@ if (/ВЕРСТКА/.test(prompt)) {
   const shot = path.join(shotDir, fs.readdirSync(shotDir)[0] ?? 'none.png');
   const cmp = await call('design_compare', { path: 'home1', image: shot });
   const els = await call('design_compare', { path: 'home1', elements: '[]' });
+  // design_check: страница из каркаса того же фрейма — со своего сервера; инструмент сам откроет, снимет и сверит.
+  const html = (await call('design_code', { path: 'home1', format: 'html' })).map((c) => c.text ?? '').join('');
+  const body = html.slice(html.indexOf('<'));
+  const http = await import('node:http');
+  const srv = http.createServer((q, r) => {
+    r.setHeader('content-type', 'text/html; charset=utf-8');
+    r.end(`<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0">${body}</body></html>`);
+  });
+  await new Promise((res) => srv.listen(0, '127.0.0.1', res));
+  const pageUrl = `http://127.0.0.1:${srv.address().port}/`;
+  const chk = await call('design_check', { checks: [{ path: 'home1', url: pageUrl }] });
+  srv.close();
+  const chkText = chk.find((c) => c.type === 'text')?.text ?? '';
   reply(
     [
       `Инструменты: ${tools.includes('design_set') ? 'есть правка' : 'только чтение'}, code=${tools.includes('design_code')}`,
@@ -250,6 +310,7 @@ if (/ВЕРСТКА/.test(prompt)) {
       `Правка: ${set}`,
       `Сверка: ${cmp.find((c) => c.type === 'text')?.text.split('\n')[0] ?? 'нет'} картинка=${cmp.some((c) => c.type === 'image')}`,
       `Элементы: ${els.find((c) => c.type === 'text')?.text.split('\n')[0] ?? 'нет'}`,
+      `Проверка: ${chkText.split('\n')[0].replace(pageUrl, 'URL')} | ${chkText.split('\n').find((l) => l.startsWith('По элементам')) ?? 'нет'} | пиксели ${/Отличается ([\d.]+)%/.exec(chkText)?.[1] ?? '?'} | картинка=${chk.some((c) => c.type === 'image')} | ${chkText.split('\n').find((l) => l.startsWith('- «')) ?? 'без расхождений'}`,
     ].join('\n'),
   );
 }

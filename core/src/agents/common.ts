@@ -86,6 +86,8 @@ export type AgentStep =
   | { kind: 'question'; id?: string; questions: ChatQuestion[] }
   | { kind: 'permission'; id: string; text: string; detail?: string; reason: string; state: PermissionState }
   | { kind: 'notice'; level: 'info' | 'warn' | 'error'; text: string; key?: string }
+  /** Лимит агента (окно, статус, израсходовано) — ядро запоминает для подвала боковой панели. */
+  | { kind: 'limit'; window: string; status: 'allowed' | 'allowed_warning' | 'rejected'; pct?: number; resetsAt?: number }
   | {
       kind: 'meta';
       model?: string;

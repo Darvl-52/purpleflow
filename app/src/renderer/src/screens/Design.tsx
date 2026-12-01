@@ -32,7 +32,7 @@ import { useStore } from '../lib/store';
 import { bridge, cleanErr } from '../lib/api';
 import { shortPath, when } from '../lib/format';
 import { DesignResources } from '../lib/designResources';
-import { buildDoc, nodeAt, pathOf } from '../lib/designDoc';
+import { buildDoc, nodeAt, pathOf, sortByDoc } from '../lib/designDoc';
 import { saveAll, useSaveState, type SaveSummary } from '../lib/designSave';
 import { exportSvg } from '../lib/designSvg';
 import { DesignThumb } from '../components/DesignThumb';
@@ -231,6 +231,8 @@ function DesignEditor({ chatId }: { chatId: string }) {
   const [chat, setChat] = useState<ChatFile | null>(null);
   const [loaded, setLoaded] = useState<Loaded>(null);
   const [selected, setSelected] = useState<PenNode | null>(null);
+  // Несколько выделенных (Shift+клик, рамка) — по адресам: документ пересобирается после правок, узлы новые.
+  const [multi, setMulti] = useState<string[]>([]);
   const [zoom, setZoom] = useState(0.1);
   const [tick, setTick] = useState(0);
   const [filter, setFilter] = useState('');
@@ -270,6 +272,12 @@ function DesignEditor({ chatId }: { chatId: string }) {
   });
   const [exporting, setExporting] = useState(false);
   const [note, setNote] = useState<string | null>(null);
+  // Подсказка вверху холста — ненадолго: висела бы до следующей.
+  useEffect(() => {
+    if (!note) return;
+    const t = window.setTimeout(() => setNote(null), 4000);
+    return () => window.clearTimeout(t);
+  }, [note]);
   const canvasApi = useRef<DesignCanvasApi>(null);
   const file = chat?.design?.file;
   const resources = useMemo(() => (file ? new DesignResources(dirName(file), () => setTick((t) => t + 1)) : null), [file]);
@@ -640,6 +648,8 @@ function DesignEditor({ chatId }: { chatId: string }) {
   };
 
   /** Поддерево узла из исходника (для копирования и дублирования) — без id: при вставке выдадутся новые. */
+  /** Место узла среди соседей (у верхнего уровня — среди фреймов). */
+  const indexIn = (n: PenNode) => (n.$.parent ? (n.$.parent.children ?? []).indexOf(n) : (doc?.children ?? []).indexOf(n));
   const rawCopy = (n: PenNode): RawNode | null => {
     const id = pathOf(n);
     if (!raw.current || id.includes('/')) return null;
@@ -719,6 +729,54 @@ function DesignEditor({ chatId }: { chatId: string }) {
         pasteForeign(r);
         return;
       }
+      if (e.key === 'Escape' && selection.length) return setSelected(null);
+      if (selection.length > 1) {
+        // Несколько выделенных: удалить все разом, стрелками — сдвинуть свободно стоящие.
+        const own = selection.filter((n) => !pathOf(n).includes('/'));
+        if (e.key === 'Delete' || e.key === 'Backspace') {
+          e.preventDefault();
+          if (!own.length) return setNote('Узлы внутри экземпляра не удаляются — скройте их в инспекторе');
+          setSelected(null);
+          await commit(own.map((n) => ({ op: 'remove', path: pathOf(n) })));
+        } else if (mod && key === 'c') {
+          // Все выделенные: копии блоков (⌘V на холсте вставит их) и указатель на каждый (⌘V в чате — чип на блок).
+          e.preventDefault();
+          // В порядке макета (как в слоях), а не в порядке кликов.
+          const inOrder = doc ? sortByDoc(doc, selection) : selection;
+          const copies = inOrder
+            .filter((n) => !pathOf(n).includes('/'))
+            .map(rawCopy)
+            .filter((n): n is RawNode => Boolean(n));
+          const refs = inOrder.map((n) => blockRef(n, file));
+          await navigator.clipboard.writeText(
+            JSON.stringify({ ...(copies.length ? { purpleflowPen: copies } : {}), purpleflowRef: refs[0], purpleflowRefs: refs }),
+          );
+          setNote(`Скопировано блоков: ${selection.length} — ⌘V на холсте вставит копии, в чате — ссылки на них`);
+        } else if (mod && key === 'd') {
+          // Копия каждого — следом за ним в том же родителе (со сдвигом, если стоит свободно).
+          e.preventDefault();
+          const ops: DesignOp[] = [];
+          // С конца: вставка не сдвигает места тех, что ещё впереди.
+          const order = [...own].sort((a, b) => indexIn(b) - indexIn(a));
+          for (const n of order) {
+            const copy = rawCopy(n);
+            if (!copy) continue;
+            const node = isFree(n) ? { ...copy, x: Number(copy.x ?? 0) + 20, y: Number(copy.y ?? 0) + 20 } : copy;
+            ops.push({ op: 'insert', parent: n.$.parent?.id ?? null, index: indexIn(n) + 1, node });
+          }
+          if (ops.length) await commit(ops);
+        } else if (e.key.startsWith('Arrow')) {
+          e.preventDefault();
+          const step = e.shiftKey ? 10 : 1;
+          const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0;
+          const dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0;
+          const ops: DesignOp[] = own
+            .filter(isFree)
+            .map((n) => ({ op: 'set', path: pathOf(n), props: { x: Math.round(n.$.x + dx), y: Math.round(n.$.y + dy) } }));
+          if (ops.length) await commit(ops);
+        }
+        return;
+      }
       if (!selected) return;
       const sel = selected;
       if (e.key === 'Delete' || e.key === 'Backspace') {
@@ -766,6 +824,19 @@ function DesignEditor({ chatId }: { chatId: string }) {
   };
 
   const doc = loaded && 'doc' in loaded ? loaded.doc : null;
+  const selection = useMemo(
+    () => (doc && multi.length > 1 ? multi.map((p) => nodeAt(doc, p)).filter((n): n is PenNode => Boolean(n)) : []),
+    [doc, multi],
+  );
+  // Выделили один блок (кликом, в слоях, вставкой) — выделение из нескольких сбрасывается.
+  useEffect(() => {
+    setMulti((m) => (m.length && (!selected || !m.includes(pathOf(selected))) ? [] : m));
+  }, [selected]);
+  /** Выделить список (Shift+клик, рамка): несколько — все, один — он, пусто — ничего. */
+  const selectMany = (nodes: PenNode[]) => {
+    setMulti(nodes.length > 1 ? [...new Set(nodes.map(pathOf))] : []);
+    setSelected(nodes[nodes.length - 1] ?? null);
+  };
   // Дизайн-система: токены и стили текста для свойств; пересчёт — с каждой правкой (loaded меняется).
   // Общая система макета (если подключена): её токены — «ds:имя», новые токены из значений — туда.
   const lib = libState.libs.find((l) => l.alias === LIB_ALIAS) ?? libState.libs[0] ?? null;
@@ -930,9 +1001,17 @@ function DesignEditor({ chatId }: { chatId: string }) {
                     node={n}
                     depth={0}
                     selected={selected}
+                    many={selection}
                     toggled={toggled}
                     onToggle={(key, open) => setToggled((m) => new Map(m).set(key, open))}
-                    onSelect={(x) => {
+                    onSelect={(x, add) => {
+                      // Shift — добавить в выделение или убрать из него, как на холсте.
+                      if (add && selected) {
+                        const cur = selection.length > 1 ? selection : [selected];
+                        const px = pathOf(x);
+                        const next = cur.some((n) => pathOf(n) === px) ? cur.filter((n) => pathOf(n) !== px) : [...cur, x];
+                        return selectMany(next);
+                      }
                       setSelected(x);
                       if (!x.$.parent) canvasApi.current?.fitNode(x);
                     }}
@@ -949,9 +1028,7 @@ function DesignEditor({ chatId }: { chatId: string }) {
                 messageExtra={(m) =>
                   file && turns.includes(m.id) && !m.pending ? (
                     <div className="design-turn">
-                      <Button tone="quiet" icon={<Undo2 size={14} />} onClick={() => void undoTurn(m.id)}>
-                        Отменить правки макета
-                      </Button>
+                      <UndoTurn label="Отменить правки макета" onUndo={() => void undoTurn(m.id)} />
                       {undoNote?.turn === m.id && <span className="design-note">{undoNote.text}</span>}
                     </div>
                   ) : null
@@ -1017,6 +1094,8 @@ function DesignEditor({ chatId }: { chatId: string }) {
               resources={resources!}
               selected={selected}
               onSelect={setSelected}
+              selection={selection}
+              onSelectMany={selectMany}
               onZoom={setZoom}
               tick={tick}
               insets={insets}
@@ -1214,11 +1293,7 @@ function DesignEditor({ chatId }: { chatId: string }) {
                   <span>{bubbleText(bubble)}</span>
                 </div>
                 <div className="design-bubble-actions">
-                  {turns.includes(bubble.id) && (
-                    <button type="button" onClick={() => void undoTurn(bubble.id)}>
-                      <Undo2 size={13} /> Отменить правки
-                    </button>
-                  )}
+                  {turns.includes(bubble.id) && <UndoTurn label="Отменить правки" onUndo={() => void undoTurn(bubble.id)} />}
                   <button type="button" onClick={openChat}>
                     Открыть чат
                   </button>
@@ -1237,6 +1312,7 @@ function DesignEditor({ chatId }: { chatId: string }) {
           <PaneHandle side="left" label="Ширина панели свойств" handle={props.handle} />
           <Inspector
             node={selected}
+            count={selection.length}
             onSet={selected ? (p) => void commit([{ op: 'set', path: pathOf(selected), props: p }]) : undefined}
             onPickImage={selected ? () => void pickImageFor(selected) : undefined}
             onExport={(f, sc) => void exportSelected(f, sc)}
@@ -1387,6 +1463,7 @@ function LayerTree({
   node,
   depth,
   selected,
+  many,
   toggled,
   onToggle,
   onSelect,
@@ -1394,9 +1471,11 @@ function LayerTree({
   node: PenNode;
   depth: number;
   selected: PenNode | null;
+  /** Несколько выделенных — все подсвечены. */
+  many?: PenNode[];
   toggled: Map<string, boolean>;
   onToggle: (key: string, open: boolean) => void;
-  onSelect: (n: PenNode) => void;
+  onSelect: (n: PenNode, add?: boolean) => void;
 }) {
   const key = pathOf(node) || String(depth);
   const kids = node.children ?? [];
@@ -1406,7 +1485,11 @@ function LayerTree({
   const name = node.name ?? (node.type === 'text' ? String(node.content ?? '') : node.id);
   return (
     <li>
-      <div className={`design-layer-row ${node === selected ? 'is-on' : ''}`} style={{ paddingLeft: 4 + depth * 14 }} data-path={key}>
+      <div
+        className={`design-layer-row ${node === selected || many?.includes(node) ? 'is-on' : ''}`}
+        style={{ paddingLeft: 4 + depth * 14 }}
+        data-path={key}
+      >
         {kids.length ? (
           <button
             type="button"
@@ -1420,7 +1503,7 @@ function LayerTree({
         ) : (
           <span className="design-layer-chev" aria-hidden />
         )}
-        <button type="button" className="design-layer" onClick={() => onSelect(node)} title={node.name ?? node.id}>
+        <button type="button" className="design-layer" onClick={(e) => onSelect(node, e.shiftKey)} title={node.name ?? node.id}>
           <LayerIcon node={node} />
           <span className="design-layer-name">{name || 'без имени'}</span>
           {depth === 0 && (
@@ -1438,6 +1521,7 @@ function LayerTree({
               node={c}
               depth={depth + 1}
               selected={selected}
+              many={many}
               toggled={toggled}
               onToggle={onToggle}
               onSelect={onSelect}
@@ -1481,53 +1565,85 @@ function parseClip(text: string): RawNode[] | null {
   return null;
 }
 
-/** Записано ли на диск, и «Сохранить» (⌘S). Конфликт с файлом снаружи — выбрать: перезаписать или взять с диска. */
+/**
+ * Записано ли на диск — значком: галочка — сохранено; дискета с точкой — есть несохранённое (клик — сохранить, ⌘S);
+ * красный — запись не удалась или файл изменили снаружи. Рядом ↶ — выбросить несохранённое / взять файл с диска.
+ */
 function SaveStatus({ summary, onSave, onRevert }: { summary: SaveSummary; onSave: () => void; onRevert: () => void }) {
   const [confirm, setConfirm] = useState(false);
-  useEffect(() => {
-    if (summary.state === 'saved') setConfirm(false);
-  }, [summary.state]);
+  // «Точно выбросить?» — только для того состояния, в котором его спросили.
+  useEffect(() => setConfirm(false), [summary.state]);
   if (summary.state === 'saved')
     return (
-      <span className="design-save is-saved" role="status" aria-label="Сохранено" title="Все правки записаны в файл">
-        <Check size={12} /> Сохранено
+      <span className="design-save is-saved" role="status" aria-label="Сохранено" title="Сохранено — все правки в файле">
+        <Check size={14} />
       </span>
     );
-  const label = summary.state === 'conflict' ? 'Файл изменён снаружи' : summary.state === 'error' ? 'Не сохранилось' : 'Не сохранено';
-  const hint =
-    summary.state === 'conflict'
-      ? 'Файл изменили снаружи, а здесь есть несохранённые правки. «Сохранить» перезапишет файл, «Взять с диска» — выбросит правки.'
-      : summary.state === 'error'
-        ? `Запись не удалась: ${summary.error ?? ''}`
-        : 'Правки пока только здесь — в файл они попадут по «Сохранить» (⌘S).';
+  const conflict = summary.state === 'conflict';
+  const label = conflict ? 'Файл изменён снаружи' : summary.state === 'error' ? 'Не сохранилось' : 'Не сохранено';
+  const hint = conflict
+    ? 'Файл изменили снаружи, а здесь есть несохранённые правки. Сохранить — перезаписать файл (⌘S); ↶ — взять файл с диска.'
+    : summary.state === 'error'
+      ? `Не сохранилось: ${summary.error ?? ''}. Нажмите, чтобы повторить (⌘S).`
+      : 'Не сохранено — нажмите, чтобы сохранить (⌘S)';
   return (
-    <span className={`design-save is-${summary.state}`}>
-      <span role="status" aria-label={label} title={hint} className="design-save-label">
-        <span className="design-save-dot" aria-hidden /> {label}
-      </span>
-      <button
-        type="button"
-        className="design-save-btn"
-        title={`${summary.state === 'conflict' ? 'Перезаписать файл' : 'Сохранить'} (⌘S)`}
-        onClick={onSave}
-      >
-        <Save size={13} /> Сохранить
+    <span className={`design-save is-${summary.state}`} role="status" aria-label={label}>
+      <button type="button" className="design-save-btn" aria-label="Сохранить" title={hint} onClick={onSave}>
+        {summary.state === 'dirty' ? <Save size={14} /> : <TriangleAlert size={14} />}
+        <span className="design-save-dot" aria-hidden />
       </button>
-      {confirm ? (
-        <button type="button" className="design-save-btn is-danger" title="Несохранённые правки пропадут" onClick={onRevert}>
-          {summary.state === 'conflict' ? 'Взять с диска' : 'Да, выбросить'}
+      {confirm && !conflict ? (
+        <button
+          type="button"
+          className="design-save-btn is-danger"
+          aria-label="Да, выбросить"
+          title="Несохранённые правки пропадут"
+          onClick={onRevert}
+        >
+          <Undo2 size={14} />
         </button>
       ) : (
         <button
           type="button"
           className="design-save-btn is-quiet"
-          aria-label={summary.state === 'conflict' ? 'Взять с диска' : 'Не сохранять'}
-          title={summary.state === 'conflict' ? 'Взять файл с диска, правки здесь выбросить' : 'Выбросить несохранённые правки'}
-          onClick={() => (summary.state === 'conflict' ? onRevert() : setConfirm(true))}
+          aria-label={conflict ? 'Взять с диска' : 'Не сохранять'}
+          title={conflict ? 'Взять файл с диска, правки здесь выбросить' : 'Выбросить несохранённые правки'}
+          onClick={() => (conflict ? onRevert() : setConfirm(true))}
         >
-          <Undo2 size={13} />
+          <Undo2 size={14} />
         </button>
       )}
+    </span>
+  );
+}
+
+/**
+ * Откат хода агента — маленькой ссылкой и с подтверждением: кнопка под ответом, в неё легко попасть случайно,
+ * а откат убирает все правки хода разом.
+ */
+function UndoTurn({ label, onUndo }: { label: string; onUndo: () => void }) {
+  const [ask, setAsk] = useState(false);
+  useEffect(() => {
+    if (!ask) return;
+    // Не подтвердили — вопрос сам уходит.
+    const t = window.setTimeout(() => setAsk(false), 5000);
+    return () => window.clearTimeout(t);
+  }, [ask]);
+  if (!ask)
+    return (
+      <button type="button" className="design-undo-turn" title="Откатить все правки макета из этого ответа" onClick={() => setAsk(true)}>
+        <Undo2 size={12} /> {label}
+      </button>
+    );
+  return (
+    <span className="design-undo-turn is-ask" role="group" aria-label="Подтвердить откат">
+      Откатить правки ответа?
+      <button type="button" className="is-danger" onClick={() => (setAsk(false), onUndo())}>
+        Откатить
+      </button>
+      <button type="button" onClick={() => setAsk(false)}>
+        Нет
+      </button>
     </span>
   );
 }

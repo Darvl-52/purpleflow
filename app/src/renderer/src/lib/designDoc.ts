@@ -72,3 +72,19 @@ function find(list: PenNode[], id: string): PenNode | undefined {
   }
   return undefined;
 }
+
+/** Узлы в порядке макета (как в дереве слоёв): по местам среди соседей от корня. */
+export function sortByDoc(doc: PenDocument, nodes: PenNode[]): PenNode[] {
+  const indexIn = (n: PenNode) => (n.$.parent ? (n.$.parent.children ?? []).indexOf(n) : doc.children.indexOf(n));
+  const chain = (n: PenNode) => {
+    const out: number[] = [];
+    for (let p: PenNode | null = n; p; p = p.$.parent) out.unshift(indexIn(p));
+    return out;
+  };
+  return [...nodes].sort((a, b) => {
+    const x = chain(a);
+    const y = chain(b);
+    for (let i = 0; i < Math.min(x.length, y.length); i++) if (x[i] !== y[i]) return x[i] - y[i];
+    return x.length - y.length;
+  });
+}

@@ -188,6 +188,11 @@ const bridge: PurpleFlowBridge = {
     ipcRenderer.on('app:material', h);
     return () => ipcRenderer.removeListener('app:material', h);
   },
+  onFullscreen(fn) {
+    const h = (_: unknown, on: boolean) => fn(on);
+    ipcRenderer.on('win:fullscreen', h);
+    return () => ipcRenderer.removeListener('win:fullscreen', h);
+  },
 };
 
 contextBridge.exposeInMainWorld('purpleflow', bridge);

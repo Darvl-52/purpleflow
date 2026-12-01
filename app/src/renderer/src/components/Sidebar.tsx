@@ -24,7 +24,8 @@ import type { ChatSummary, ProjectListItem, RunSummary } from '@purpleflow/core'
 import { useActions, useStore } from '../lib/store';
 import { shortPath, when } from '../lib/format';
 import { MODES } from '../lib/stages';
-import { shownTools, toolNeeded } from '../lib/tools';
+import { shownTools } from '../lib/tools';
+import { LimitBars } from './LimitBars';
 import { bridge } from '../lib/api';
 import { openWhatsNew, useUpdateState } from '../lib/update';
 import { recentProjects } from '../lib/recentProjects';
@@ -616,23 +617,7 @@ export function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle:
             </span>
           </button>
         </div>
-        <div className="side-tools" title="Найденные инструменты">
-          {shownTools(state.settings?.enabledAgents).map((t) => {
-            const info = state.tools?.[t];
-            const ok = info?.path && !info.error;
-            const needed = toolNeeded(t, state.settings?.agents, state.settings?.enabledAgents);
-            return (
-              <span
-                key={t}
-                className={`tool-chip ${state.toolsLoading && !info ? 'is-loading' : ok ? 'is-ok' : needed ? 'is-bad' : 'is-off'}`}
-                title={info ? `${info.path ?? 'не найден'} ${info.version ?? ''}` : 'проверяем…'}
-              >
-                <i />
-                {t}
-              </span>
-            );
-          })}
-        </div>
+        <LimitBars />
       </div>
     </aside>
   );

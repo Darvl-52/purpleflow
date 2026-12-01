@@ -407,6 +407,48 @@ body.is-pane-resizing .design-tabs {
   align-items: center;
   margin-top: calc(var(--s-6) * -1 + var(--s-2));
 }
+/* Откат хода агента — маленькой ссылкой; по клику — вопрос «Откатить?» рядом. */
+.design-undo-turn {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: var(--text-4);
+  font: inherit;
+  font-size: var(--fs-12);
+  cursor: pointer;
+  transition: color 0.15s var(--ease);
+}
+button.design-undo-turn:hover {
+  color: var(--text-2);
+}
+.design-undo-turn.is-ask {
+  gap: 8px;
+  color: var(--text-2);
+  cursor: default;
+}
+.design-undo-turn.is-ask button {
+  padding: 2px 8px;
+  border: 0;
+  border-radius: var(--r-pill);
+  background: var(--bg-4);
+  color: var(--text-2);
+  font: inherit;
+  cursor: pointer;
+}
+.design-undo-turn.is-ask button:hover {
+  color: var(--text-1);
+}
+.design-undo-turn.is-ask button.is-danger {
+  background: var(--err-wash);
+  color: var(--err);
+}
+.design-undo-turn.is-ask button.is-danger:hover {
+  background: var(--err);
+  color: #fff;
+}
 
 /* Правка на месте: текст блока и поля инспектора */
 .design-text-edit {
@@ -681,7 +723,8 @@ body.is-scrubbing {
 }
 .design-toast {
   position: absolute;
-  top: var(--s-4);
+  /* Под шапкой сессии (таблетка вверху), а не за ней. */
+  top: calc(var(--s-4) + 52px);
   left: 50%;
   z-index: 6;
   max-width: 70%;
@@ -1487,6 +1530,20 @@ body.is-scrubbing {
 }
 .chat-compose.is-pill .chat-compose-bar {
   flex: none;
+}
+/* Длинный текст — в два этажа: текст на всю ширину, кнопки строкой ниже справа. */
+.chat-compose.is-pill.is-tall {
+  align-items: flex-start;
+  padding: 10px 8px 6px 8px;
+  border-radius: 22px;
+}
+.chat-compose.is-pill.is-tall .chat-compose-row {
+  flex-basis: 100%;
+  align-items: flex-start;
+}
+.chat-compose.is-pill.is-tall .chat-compose-bar {
+  flex-basis: 100%;
+  justify-content: flex-end;
 }
 /* Режим — только значком: подпись в подсказке. */
 .chat-compose.is-pill .chat-mode .dd-value,
@@ -2538,67 +2595,44 @@ body.is-scrubbing {
   gap: 6px;
 }
 
-/* ——— Запись на диск: «Сохранено» / «Не сохранено» и «Сохранить» в шапке сессии ——— */
+/* ——— Запись на диск — значком в шапке сессии ——— */
 .design-save {
   display: inline-flex;
-  gap: 2px;
+  gap: 1px;
   align-items: center;
   flex: none;
-  height: 24px;
-  font-size: var(--fs-12);
-  white-space: nowrap;
 }
 .design-save.is-saved {
-  gap: 4px;
-  padding: 0 8px;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
   color: var(--text-4);
 }
-.design-save-label {
-  display: inline-flex;
-  gap: 6px;
-  align-items: center;
-  padding: 0 6px 0 8px;
-  color: var(--text-2);
+.design-dock .design-save-btn {
+  position: relative;
+  color: var(--text-1);
 }
 .design-save-dot {
-  width: 7px;
-  height: 7px;
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
   background: var(--accent);
+  box-shadow: 0 0 0 2px var(--pop-bg);
 }
-.design-save.is-error .design-save-label,
-.design-save.is-conflict .design-save-label {
+.design-save.is-error .design-save-btn:first-child,
+.design-save.is-conflict .design-save-btn:first-child {
   color: var(--err);
 }
 .design-save.is-error .design-save-dot,
 .design-save.is-conflict .design-save-dot {
   background: var(--err);
 }
-.design-dock .design-save-btn {
-  display: inline-flex;
-  gap: 5px;
-  width: auto;
-  height: 24px;
-  padding: 0 10px;
-  border-radius: var(--r-pill);
-  color: var(--text-1);
-  background: var(--accent-wash);
-  font-size: var(--fs-12);
-}
-.design-dock .design-save-btn:hover {
-  background: var(--accent);
-  color: #fff;
-}
 .design-dock .design-save-btn.is-quiet {
-  width: 24px;
-  padding: 0;
-  justify-content: center;
-  color: var(--text-3);
-  background: none;
-}
-.design-dock .design-save-btn.is-quiet:hover {
-  background: var(--bg-5);
-  color: var(--text-1);
+  color: var(--text-4);
 }
 .design-dock .design-save-btn.is-danger {
   color: var(--err);

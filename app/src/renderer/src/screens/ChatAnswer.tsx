@@ -13,6 +13,7 @@ import {
   LockOpen,
   LoaderCircle,
   MessageCircleQuestion,
+  ChevronRight,
   ShieldAlert,
   ShieldCheck,
   ShieldQuestion,
@@ -125,18 +126,37 @@ export function AssistantMessage({
           <i />
         </div>
       )}
-      {m.changedFiles?.length ? (
-        <div className="chat-changed">
-          <FilePen size={13} />
-          <span>Изменены: </span>
-          {m.changedFiles.map((f) => (
-            <code key={f}>{f}</code>
-          ))}
-        </div>
-      ) : null}
+      {m.changedFiles?.length ? <ChangedFiles files={m.changedFiles} /> : null}
       {m.stopped && <p className="chat-note">Ответ остановлен.</p>}
       {m.error && <p className="chat-msg-error">{cleanErr(m.error)}</p>}
       {footer.length > 0 && <p className="chat-meta">{footer.join(' · ')}</p>}
+    </div>
+  );
+}
+
+/** Что поменял ход: до трёх файлов — именами, больше — числом; список раскрывается по клику. */
+function ChangedFiles({ files }: { files: string[] }) {
+  const [open, setOpen] = useState(false);
+  const n = files.length;
+  const word = n % 10 === 1 && n % 100 !== 11 ? 'файл' : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100) ? 'файла' : 'файлов';
+  if (n <= 3)
+    return (
+      <div className="chat-changed">
+        <FilePen size={13} />
+        <span>Изменены: </span>
+        {files.map((f) => (
+          <code key={f}>{f}</code>
+        ))}
+      </div>
+    );
+  return (
+    <div className="chat-changed">
+      <FilePen size={13} />
+      <button type="button" className="chat-changed-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
+        Изменено {n} {word}
+        <ChevronRight size={12} className={open ? 'is-open' : ''} />
+      </button>
+      {open && files.map((f) => <code key={f}>{f}</code>)}
     </div>
   );
 }

@@ -48,6 +48,8 @@ export interface GateLimitInfo {
 }
 
 export type CoreEvent =
+  /** Лимиты агентов обновились (подвал боковой панели перечитает). */
+  | { type: 'limits.updated' }
   | { type: 'stage.started'; runId: string; stage: StageId; attempt: number }
   | { type: 'agent.output'; runId: string; stage: StageId; text: string }
   | { type: 'tests.result'; runId: string; result: TestResult }

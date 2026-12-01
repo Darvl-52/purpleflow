@@ -5,7 +5,9 @@ import { FolderOpen, Maximize, MessageSquarePlus, PenTool, Plus, X } from 'lucid
 import type { ChatFile } from '@purpleflow/core';
 import type { PenDocument, PenNode, RawPen } from '@purpleflow/design';
 import { bridge, cleanErr } from '../lib/api';
-import { buildDoc } from '../lib/designDoc';
+import { useStore } from '../lib/store';
+import { shortPath } from '../lib/format';
+import { buildDoc, nodeAt, pathOf, sortByDoc } from '../lib/designDoc';
 import { closeLibs, importsOf, openLibs, type Lib } from '../lib/designLibs';
 import { blockRef } from '../lib/designRef';
 import { DesignResources } from '../lib/designResources';
@@ -67,6 +69,17 @@ function MockupPicker({ projectPath, onPick, onCancel }: { projectPath?: string;
     const f = await bridge.pickDesign(projectPath);
     if (f) onPick(f);
   };
+  // Макеты из других мест: файлы сессий «Дизайна» (любых проектов), свежие сверху, без тех, что уже в списке проекта.
+  const { state } = useStore();
+  const own = new Set((files ?? []).map((f) => (projectPath ? `${projectPath}/${f.path}` : f.path)));
+  const recent = [
+    ...new Map(
+      [...state.chats]
+        .filter((c) => c.design && !c.design.missing && !/\.lib\.pen$/i.test(c.design.file) && !own.has(c.design.file))
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+        .map((c) => [c.design!.file, c] as const),
+    ).values(),
+  ].slice(0, 8);
   return (
     <div className="chat-design-pick">
       <PenTool size={22} />
@@ -89,9 +102,25 @@ function MockupPicker({ projectPath, onPick, onCancel }: { projectPath?: string;
             ))}
         </ul>
       )}
+      {recent.length > 0 && (
+        <>
+          <p className="chat-design-pick-head muted">Недавние макеты</p>
+          <ul className="design-files" aria-label="Недавние макеты">
+            {recent.map((c) => (
+              <li key={c.design!.file}>
+                <button type="button" onClick={() => onPick(c.design!.file)}>
+                  <PenTool size={14} />
+                  <span>{baseName(c.design!.file)}</span>
+                  <span className="muted">{shortPath(dirName(c.design!.file))}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
       <div className="chat-design-pick-actions">
         <Button tone="quiet" icon={<FolderOpen size={14} />} onClick={() => void fromDisk()}>
-          Открыть макет…
+          Другой файл с диска…
         </Button>
         {onCancel && (
           <Button tone="quiet" onClick={onCancel}>
@@ -123,6 +152,8 @@ function MockupView({
   const [error, setError] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
   const [selected, setSelected] = useState<PenNode | null>(null);
+  // Несколько блоков (Shift+клик, рамка) — по адресам: документ пересобирается, узлы новые.
+  const [multi, setMulti] = useState<string[]>([]);
   const [copied, setCopied] = useState(false);
   const api = useRef<DesignCanvasApi>(null);
   const resources = useMemo(() => new DesignResources(dirName(file), () => setTick((t) => t + 1)), [file]);
@@ -169,12 +200,27 @@ function MockupView({
     requestAnimationFrame(() => api.current?.fitAll());
   }, [doc]);
 
-  const ref = selected ? blockRef(selected, file) : null;
-  const send = () => ref && onRef(ref);
+  const selection = useMemo(
+    () => (doc && multi.length > 1 ? multi.map((p) => nodeAt(doc, p)).filter((n): n is PenNode => Boolean(n)) : []),
+    [doc, multi],
+  );
+  const select = (n: PenNode | null) => {
+    setMulti([]);
+    setSelected(n);
+  };
+  const selectMany = (nodes: PenNode[]) => {
+    setMulti(nodes.length > 1 ? [...new Set(nodes.map(pathOf))] : []);
+    setSelected(nodes[nodes.length - 1] ?? null);
+  };
+  // Указатели — на каждый выделенный, в порядке макета.
+  const chosen = selection.length > 1 && doc ? sortByDoc(doc, selection) : selected ? [selected] : [];
+  const refs = chosen.map((n) => blockRef(n, file));
+  const ref = refs[0] ?? null;
+  const send = () => refs.forEach((r) => onRef(r));
   const copy = async () => {
     if (!ref) return;
-    // Тот же формат, что у ⌘C в «Дизайне»: ⌘V в поле чата вставит чип.
-    await navigator.clipboard.writeText(JSON.stringify({ purpleflowRef: ref }));
+    // Тот же формат, что у ⌘C в «Дизайне»: ⌘V в поле чата вставит по чипу на блок.
+    await navigator.clipboard.writeText(JSON.stringify({ purpleflowRef: ref, purpleflowRefs: refs }));
     setCopied(true);
     window.setTimeout(() => setCopied(false), 1400);
   };
@@ -197,7 +243,7 @@ function MockupView({
           e.preventDefault();
           void copy();
         }
-        if (e.key === 'Escape') setSelected(null);
+        if (e.key === 'Escape') select(null);
       }}
     >
       <div className="chat-design-bar">
@@ -218,7 +264,7 @@ function MockupView({
               const n = doc.children.find((x) => x.id === id);
               if (n) {
                 api.current?.fitNode(n);
-                setSelected(n);
+                select(n);
               }
             }}
           />
@@ -241,19 +287,36 @@ function MockupView({
         </button>
       </div>
       <div className="chat-design-canvas">
-        {doc && <DesignCanvas ref={api} doc={doc} resources={resources} selected={selected} onSelect={setSelected} tick={tick} />}
+        {doc && (
+          <DesignCanvas
+            ref={api}
+            doc={doc}
+            resources={resources}
+            selected={selected}
+            onSelect={select}
+            selection={selection}
+            onSelectMany={selectMany}
+            tick={tick}
+          />
+        )}
       </div>
       <div className={`chat-design-foot ${selected ? 'is-on' : ''}`}>
         {selected ? (
           <>
-            <span className="chat-design-sel">
-              <strong>{TYPE_NAMES[selected.type] ?? selected.type}</strong>
-              {selected.name ? ` «${selected.name}»` : ''}
-              <span className="muted">
-                {' '}
-                · {Math.round(selected.$.w)}×{Math.round(selected.$.h)}
+            {chosen.length > 1 ? (
+              <span className="chat-design-sel">
+                <strong>Выделено блоков: {chosen.length}</strong>
               </span>
-            </span>
+            ) : (
+              <span className="chat-design-sel">
+                <strong>{TYPE_NAMES[selected.type] ?? selected.type}</strong>
+                {selected.name ? ` «${selected.name}»` : ''}
+                <span className="muted">
+                  {' '}
+                  · {Math.round(selected.$.w)}×{Math.round(selected.$.h)}
+                </span>
+              </span>
+            )}
             <button type="button" className="ds-link" onClick={() => void copy()} title="Скопировать указатель (⌘C) — ⌘V в поле чата">
               {copied ? 'Скопировано' : '⌘C'}
             </button>
@@ -262,7 +325,7 @@ function MockupView({
             </Button>
           </>
         ) : (
-          <span className="muted">Выделите блок, который верстать, — он уйдёт в чат указателем.</span>
+          <span className="muted">Выделите блок, который верстать (Shift или рамкой — несколько), — он уйдёт в чат указателем.</span>
         )}
       </div>
     </div>

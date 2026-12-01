@@ -338,6 +338,7 @@ test('runClaude: субагент, итоги вызовов, размышлен
     },
     { kind: 'tool_result', id: 'b1', ok: false, output: 'Exit code 1\nнет файла' },
     { kind: 'notice', level: 'warn', key: 'rate', text: 'Израсходовано 85% недельного лимита' },
+    { kind: 'limit', window: 'seven_day', status: 'allowed_warning', pct: 0.85 },
     { kind: 'text', text: 'Готово', delta: true, fresh: true },
     { kind: 'meta', turns: 3, durationMs: 1200 },
     { kind: 'notice', level: 'warn', key: 'denied', text: 'Агенту не дали выполнить: Bash rm -rf /' },
@@ -367,6 +368,7 @@ test('runClaude: без partial текст и размышления прихо�
     { kind: 'thinking', text: 'мысль' },
     { kind: 'text', text: 'ответ' },
     { kind: 'notice', level: 'error', key: 'rate', text: 'Лимит пятичасового использования исчерпан' },
+    { kind: 'limit', window: 'five_hour', status: 'rejected' },
   ]);
   assert.equal(r.ok, false);
   assert.match(r.error ?? '', /предел ходов/);

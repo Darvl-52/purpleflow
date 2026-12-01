@@ -1,3 +1,4 @@
+import { getLimits } from './services/limits.js';
 // Фасад ядра: публичный API (CoreApi) поверх движка, стадий и сервисов.
 // Логики здесь нет — только сборка ядра и разводка команд по модулям.
 import { chatBrowserAvailable, controlChatBrowser, type ChatBrowserAction } from './services/chatbrowser.js';
@@ -303,6 +304,10 @@ export class Orchestrator implements CoreApi {
   async forgetProject(dir: string) {
     projects.forgetProject(this.kernel, dir);
   }
+  async getLimits() {
+    return getLimits(this.kernel);
+  }
+
   async getProjectConfig(dir: string) {
     return projects.getProjectConfig(this.kernel, dir);
   }

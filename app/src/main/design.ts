@@ -530,6 +530,110 @@ function renderInWindow(req: {
   });
 }
 
+type Content = { type: 'image'; data: string; mimeType: string } | { type: 'text'; text: string };
+
+/** Ответ сверки текстом и картинкой «макет | страница | отличия» — для design_compare и design_check. */
+function compareContent(r: Extract<RenderResult, { ok: true }>, shot: boolean): Content[] {
+  const i = r.info as {
+    mismatch?: number;
+    regions?: { x: number; y: number; w: number; h: number; share: number }[];
+    frame?: { width: number; height: number };
+    page?: { width: number; height: number };
+    heightDelta?: number;
+    elements?: ElementsResult;
+  };
+  const lines: string[] = [];
+  if (shot && i.frame && i.page) {
+    lines.push(
+      `Отличается ${i.mismatch}% пикселей (фрейм ${i.frame.width}×${i.frame.height}, страница ${i.page.width}×${i.page.height}).`,
+      Math.abs(i.heightDelta ?? 0) > 4
+        ? `Страница ${(i.heightDelta ?? 0) > 0 ? 'выше' : 'ниже'} макета на ${Math.abs(i.heightDelta ?? 0)} px (в единицах макета).`
+        : 'Высота совпадает.',
+      i.regions?.length
+        ? `Где больше всего отличий (x,y w×h в макете — смотри design_tree/design_node этих мест):\n${i.regions.map((g) => `- ${g.x},${g.y} ${g.w}×${g.h}: ${g.share}%`).join('\n')}`
+        : 'Крупных областей с отличиями нет.',
+    );
+  }
+  const e = i.elements;
+  if (e) {
+    lines.push(
+      `По элементам: сопоставлено ${e.matched}, с расхождениями ${e.diffs.length}, нет на странице ${e.missing.length}${e.origin ? '' : ' (корня с data-name фрейма нет — координаты от угла страницы)'}.`,
+    );
+    if (e.diffs.length)
+      lines.push(
+        e.diffs
+          .slice(0, 60)
+          .map((d) => `- «${d.name}» (${d.path}): ${d.issues.join(', ')}`)
+          .join('\n') + (e.diffs.length > 60 ? `\n…и ещё ${e.diffs.length - 60}` : ''),
+      );
+    if (e.missing.length)
+      lines.push(
+        `Нет на странице (data-name): ${e.missing
+          .slice(0, 40)
+          .map((m) => `«${m.name}» ${m.path}`)
+          .join(', ')}${e.missing.length > 40 ? ` и ещё ${e.missing.length - 40}` : ''}`,
+      );
+    if (!e.diffs.length && !e.missing.length && e.matched) lines.push('Все сопоставленные блоки совпадают с макетом.');
+  }
+  if (shot) lines.push('Картинка: макет | страница | отличия красным.');
+  const out: Content[] = [];
+  if (shot) out.push({ type: 'image', data: Buffer.from(r.data).toString('base64'), mimeType: 'image/png' });
+  out.push({ type: 'text', text: lines.join('\n') });
+  return out;
+}
+
+/** Самая высокая страница, которую снимаем целиком (в CSS-пикселях). */
+const PAGE_MAX_H = 12000;
+
+/**
+ * Открыть страницу в скрытом окне шириной как фрейм, снять целиком и собрать элементы с data-name. Анимации,
+ * переходы и плавная прокрутка выключены, страница один раз прокручена до конца — чтобы подгрузилось ленивое.
+ */
+async function capturePage(url: string, width: number, height: number): Promise<{ png: Uint8Array; elements: string; height: number }> {
+  const w = Math.max(200, Math.round(width));
+  const win = new BrowserWindow({
+    show: false,
+    width: w,
+    height: Math.max(200, Math.round(height)),
+    useContentSize: true,
+    webPreferences: { offscreen: true, sandbox: true, contextIsolation: true, partition: 'purpleflow-check' },
+  });
+  try {
+    win.webContents.setZoomFactor(1);
+    await win.loadURL(url);
+    await win.webContents.insertCSS(
+      '*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important}html{scroll-behavior:auto!important}',
+    );
+    const full = Number(
+      await win.webContents.executeJavaScript(`(async () => {
+        await document.fonts?.ready;
+        const h = () => Math.max(document.documentElement.scrollHeight, document.body?.scrollHeight ?? 0);
+        for (let y = 0; y < h() && y < ${PAGE_MAX_H}; y += innerHeight) { scrollTo(0, y); await new Promise((r) => setTimeout(r, 60)); }
+        scrollTo(0, 0);
+        await new Promise((r) => setTimeout(r, 150));
+        return h();
+      })()`),
+    );
+    const pageH = Math.min(PAGE_MAX_H, Math.max(200, Math.round(full || height)));
+    win.setContentSize(w, pageH);
+    // Дождаться кадра нового размера.
+    await new Promise<void>((resolve) => {
+      const t = setTimeout(resolve, 1200);
+      win.webContents.once('paint', () => {
+        clearTimeout(t);
+        setTimeout(resolve, 250);
+      });
+      win.webContents.invalidate();
+    });
+    const img = await win.webContents.capturePage({ x: 0, y: 0, width: w, height: pageH });
+    const sized = img.getSize().width === w ? img : img.resize({ width: w });
+    const elements = String(await win.webContents.executeJavaScript(`(${ELEMENTS_SNIPPET})()`));
+    return { png: new Uint8Array(sized.toPNG()), elements, height: pageH };
+  } finally {
+    win.destroy();
+  }
+}
+
 // ——— Превью макетов в списках: первый фрейм, кэш на диске по пути и времени изменения ———
 
 let thumbQueue: Promise<unknown> = Promise.resolve();
@@ -742,6 +846,22 @@ export const DESIGN_TOOLS: { name: string; description: string; inputSchema: Jso
       type: 'object',
       properties: { path: pathProp, image: { type: 'string' }, elements: { type: 'string' } },
       required: ['path'],
+    },
+  },
+  {
+    name: 'design_check',
+    description:
+      'Сверить страницу с макетом одним вызовом: откроет url в скрытом окне ровно в ширину фрейма (анимации выключены, страница прокручена для ленивой подгрузки), снимет её целиком, соберёт элементы с data-name и сверит — пиксели и расхождения по блокам, как design_compare. Несколько разрешений сразу — checks: [{path: фрейм десктопа, url}, {path: фрейм мобилки, url}] (до 4). Настраивать окно, скриншот и eval самому не нужно. url — адрес приложения (app_start вернёт его), со страницей: http://localhost:5173/flow.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: pathProp,
+        url: { type: 'string' },
+        checks: {
+          type: 'array',
+          items: { type: 'object', properties: { path: pathProp, url: { type: 'string' } }, required: ['path'] },
+        },
+      },
     },
   },
 ];
@@ -1160,51 +1280,44 @@ async function callTool(ctx: Ctx, name: string, args: Json) {
       }
       const r = await renderInWindow({ file: ctx.file, path: String(args.path), scale: 1, format: 'png', compare: shot, elements });
       if (!r.ok) return text(r.error, true);
-      const i = r.info as {
-        mismatch?: number;
-        regions?: { x: number; y: number; w: number; h: number; share: number }[];
-        frame?: { width: number; height: number };
-        page?: { width: number; height: number };
-        heightDelta?: number;
-        elements?: ElementsResult;
-      };
-      const lines: string[] = [];
-      if (shot && i.frame && i.page) {
-        lines.push(
-          `Отличается ${i.mismatch}% пикселей (фрейм ${i.frame.width}×${i.frame.height}, скриншот ${i.page.width}×${i.page.height}).`,
-          Math.abs(i.heightDelta ?? 0) > 4
-            ? `Страница ${(i.heightDelta ?? 0) > 0 ? 'выше' : 'ниже'} макета на ${Math.abs(i.heightDelta ?? 0)} px (в единицах макета).`
-            : 'Высота совпадает.',
-          i.regions?.length
-            ? `Где больше всего отличий (x,y w×h в макете — смотри design_tree/design_node этих мест):\n${i.regions.map((g) => `- ${g.x},${g.y} ${g.w}×${g.h}: ${g.share}%`).join('\n')}`
-            : 'Крупных областей с отличиями нет.',
-        );
+      return { content: compareContent(r, Boolean(shot)) };
+    }
+    case 'design_check': {
+      // Страница по адресу против фреймов: сама откроет её в ширину каждого фрейма, снимет целиком, соберёт элементы
+      // с data-name и сверит — агенту не нужно настраивать окно, скриншот и eval самому.
+      const list: { path: string; url: string }[] = Array.isArray(args.checks)
+        ? (args.checks as Json[]).map((c) => ({ path: String(c.path ?? ''), url: String(c.url ?? args.url ?? '') }))
+        : [{ path: String(args.path ?? ''), url: String(args.url ?? '') }];
+      if (!list.length || list.some((c) => !c.path || !c.url))
+        return text('Нужны path (фрейм) и url (страница) — или checks: [{path, url}]', true);
+      if (list.length > 4) return text('Не больше 4 сверок за вызов', true);
+      const content: Content[] = [];
+      for (const c of list) {
+        if (!/^https?:\/\//i.test(c.url)) return text(`url — адрес страницы http(s): ${c.url}`, true);
+        const size = await renderInWindow({ file: ctx.file, path: c.path, scale: 1, format: 'png', code: 'css' });
+        if (!size.ok) return text(size.error, true);
+        const head = `## ${c.path} · ${size.width}px — ${c.url}`;
+        let page: { png: Uint8Array; elements: string; height: number };
+        try {
+          page = await capturePage(c.url, size.width, size.height);
+        } catch (e) {
+          content.push({ type: 'text', text: `${head}\nСтраница не открылась: ${e instanceof Error ? e.message : String(e)}` });
+          continue;
+        }
+        const r = await renderInWindow({
+          file: ctx.file,
+          path: c.path,
+          scale: 1,
+          format: 'png',
+          compare: page.png,
+          elements: page.elements,
+        });
+        if (!r.ok) return text(r.error, true);
+        const parts = compareContent(r, true);
+        const t = parts.find((x): x is { type: 'text'; text: string } => x.type === 'text');
+        if (t) t.text = `${head}\n${t.text}`;
+        content.push(...parts);
       }
-      const e = i.elements;
-      if (e) {
-        lines.push(
-          `По элементам: сопоставлено ${e.matched}, с расхождениями ${e.diffs.length}, нет на странице ${e.missing.length}${e.origin ? '' : ' (корня с data-name фрейма нет — координаты от угла страницы)'}.`,
-        );
-        if (e.diffs.length)
-          lines.push(
-            e.diffs
-              .slice(0, 60)
-              .map((d) => `- «${d.name}» (${d.path}): ${d.issues.join(', ')}`)
-              .join('\n') + (e.diffs.length > 60 ? `\n…и ещё ${e.diffs.length - 60}` : ''),
-          );
-        if (e.missing.length)
-          lines.push(
-            `Нет на странице (data-name): ${e.missing
-              .slice(0, 40)
-              .map((m) => `«${m.name}» ${m.path}`)
-              .join(', ')}${e.missing.length > 40 ? ` и ещё ${e.missing.length - 40}` : ''}`,
-          );
-        if (!e.diffs.length && !e.missing.length && e.matched) lines.push('Все сопоставленные блоки совпадают с макетом.');
-      }
-      if (shot) lines.push('Картинка: макет | страница | отличия красным.');
-      const content: ({ type: 'image'; data: string; mimeType: string } | { type: 'text'; text: string })[] = [];
-      if (shot) content.push({ type: 'image', data: Buffer.from(r.data).toString('base64'), mimeType: 'image/png' });
-      content.push({ type: 'text', text: lines.join('\n') });
       return { content };
     }
     case 'design_themes': {

@@ -1,7 +1,18 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { mentionSegments } from './mentions';
-import { expandPicks, formatPick, insertPick, PICK_SCRIPT, pickLabel, pickToken, splitPicks, type PickedElement } from './pickElement';
+import {
+  clipRef,
+  clipRefs,
+  expandPicks,
+  formatPick,
+  insertPick,
+  PICK_SCRIPT,
+  pickLabel,
+  pickToken,
+  splitPicks,
+  type PickedElement,
+} from './pickElement';
 
 test('formatPick: тег, текст, компонент с файлом, селектор, атрибуты и размер', () => {
   assert.equal(
@@ -76,4 +87,14 @@ test('элемент страницы: в поле — короткий чип, 
   // Без элементов — текст как есть.
   assert.equal(expandPicks('просто текст'), 'просто текст');
   assert.equal(splitPicks('просто текст').text, 'просто текст');
+});
+
+test('clipRefs: несколько блоков из буфера — все; старый формат с одним — тоже; чужое — пусто', () => {
+  const a = { label: 'Текст «A»', full: 'a' };
+  const b = { label: 'Кнопка «B»', full: 'b' };
+  assert.deepEqual(clipRefs(JSON.stringify({ purpleflowRef: a, purpleflowRefs: [a, b] })), [a, b]);
+  assert.deepEqual(clipRefs(JSON.stringify({ purpleflowRef: a })), [a]);
+  assert.deepEqual(clipRef(JSON.stringify({ purpleflowRefs: [a, b] })), a);
+  assert.deepEqual(clipRefs('просто текст'), []);
+  assert.deepEqual(clipRefs(JSON.stringify({ purpleflowRefs: [{ label: 1 }] })), []);
 });

@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import {
   ArrowUp,
+  CornerDownLeft,
   PenTool,
   Brain,
   Clock,
@@ -34,7 +35,7 @@ import { enabledList } from '../lib/tools';
 import { EFFORT_LEVELS, effortOf, effortOptions } from '../lib/effort';
 import { ACCESS_OPTIONS, accessOf, accessPatch, type ChatAccess } from '../lib/chatAccess';
 import { GenLoginHint, GenMenu, GenPill, genFromText, genPrompt, type GenMode } from '../components/ComposeGen';
-import { PICK_MARK, clipRef, expandPicks, insertPick, pickToken, refToken, splitPicks, type PickedElement } from '../lib/pickElement';
+import { PICK_MARK, clipRefs, expandPicks, insertPick, pickToken, refToken, splitPicks, type PickedElement } from '../lib/pickElement';
 import { useChatWeb } from '../lib/chatWeb';
 import { PATH_DRAG, chipRange, insertMention, mentionSegments } from '../lib/mentions';
 import { ChatSide, ChatSideRail, useChatChanged, useSideExit, useSideWidth, type ChatPane } from './ChatSide';
@@ -51,6 +52,9 @@ const PANE_KEY = 'purpleflow.chatPane';
 const isImage = (f: File) => /^image\/(png|jpe?g|gif|webp|bmp)$/.test(f.type);
 const baseName = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
 const shownName = (p: string) => baseName(p).replace(/^[a-z0-9]+-/, '');
+
+/** «Изменить» в очереди ленты — текст в поле ввода того же чата, которое живёт в другом месте экрана. */
+const COMPOSE_EDIT = 'purpleflow:compose-edit';
 
 interface Picked {
   id: string;
@@ -116,6 +120,22 @@ export function ChatScreen({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const list = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
+  /** Текст из очереди — обратно в поле (поверх уже набранного — над ним). */
+  const editInCompose = (t: string) => {
+    setText((cur) => (cur.trim() ? `${t}\n${cur}` : t));
+    requestAnimationFrame(() => input.current?.focus());
+  };
+  const editRef = useRef(editInCompose);
+  editRef.current = editInCompose;
+  useEffect(() => {
+    if (layout === 'feed') return;
+    const on = (e: Event) => {
+      const d = (e as CustomEvent<{ chatId: string; text: string }>).detail;
+      if (d?.chatId === chatId) editRef.current(d.text);
+    };
+    window.addEventListener(COMPOSE_EDIT, on);
+    return () => window.removeEventListener(COMPOSE_EDIT, on);
+  }, [chatId, layout]);
   const mirror = useRef<HTMLDivElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const stick = useRef(true);
@@ -210,6 +230,36 @@ export function ChatScreen({
     return () => ro.disconnect();
   }, []);
 
+  // Поле в одну строку (таблетка): текст перенёсся — таблетка становится двухэтажной: текст на всю ширину, кнопки
+  // строкой ниже. Назад — когда текст заметно короче, чем был при переходе (иначе на границе мигало бы туда-сюда).
+  const [tall, setTall] = useState(false);
+  const tallAt = useRef(0);
+  useLayoutEffect(() => {
+    if (layout !== 'pill') return;
+    const el = input.current;
+    if (!el) return;
+    if (!text.trim()) {
+      setTall(false);
+      return;
+    }
+    if (tall) {
+      if (text.length < tallAt.current - 8 && !text.includes('\n')) setTall(false);
+      return;
+    }
+    const cs = getComputedStyle(el);
+    const line = parseFloat(cs.lineHeight) || 22;
+    const pad = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
+    const prev = el.style.height;
+    el.style.height = 'auto';
+    // Высота с полями: больше полутора строк — перенёсся.
+    const wrapped = el.scrollHeight - pad > line * 1.5;
+    el.style.height = prev;
+    if (wrapped) {
+      tallAt.current = text.length;
+      setTall(true);
+    }
+  }, [text, tall, layout]);
+
   // Поле ввода растёт по тексту.
   useLayoutEffect(() => {
     const el = input.current;
@@ -221,7 +271,7 @@ export function ChatScreen({
     el.style.height = prev;
     void el.offsetHeight;
     el.style.height = next;
-  }, [text]);
+  }, [text, tall]);
 
   useEffect(() => input.current?.focus(), [chatId]);
 
@@ -311,7 +361,8 @@ export function ChatScreen({
   const sending = useRef(false);
   const send = async (override?: string) => {
     const t = (override ?? text).trim();
-    if ((!t && !files.length) || sending.current) return;
+    // Пока заводится новый чат — второй раз не отправляем (иначе два чата); в существующий — можно сразу следующее.
+    if ((!t && !files.length) || (sending.current && !chat)) return;
     // «Создать картинку»: из плашки режима или «/картинка …» в начале сообщения.
     const typed = !gen && override === undefined ? genFromText(t) : null;
     const mode = override === undefined ? (gen ?? typed?.mode ?? null) : null;
@@ -323,6 +374,14 @@ export function ChatScreen({
     sending.current = true;
     setError(null);
     stick.current = true;
+    // Поле — пустое сразу: пока ядро принимает сообщение, человек может набрать следующее, и его нельзя затереть.
+    // Не ушло — вернём набранное (если поле так и осталось пустым).
+    const sentText = text;
+    const sentFiles = files;
+    const sentGen = gen;
+    setText('');
+    setFiles([]);
+    setGen(null);
     try {
       const attachments = await Promise.all(
         files.map(async (f) => ({ name: f.file.name || 'screenshot.png', data: new Uint8Array(await f.file.arrayBuffer()) })),
@@ -335,13 +394,15 @@ export function ChatScreen({
       // Элементы страницы: в поле — чипы, агенту — полные описания в конце сообщения.
       const said = expandPicks(body);
       await bridge.core.sendChat(id, mode ? genPrompt(mode, said) : said, attachments);
-      setGen(null);
-      setText('');
-      for (const f of files) if (f.url) URL.revokeObjectURL(f.url);
-      setFiles([]);
+      for (const f of sentFiles) if (f.url) URL.revokeObjectURL(f.url);
       if (!chat) go({ name: 'chat', chatId: id });
     } catch (e) {
       setError(cleanErr(e));
+      if (override === undefined) {
+        setText((cur) => (cur.trim() ? cur : sentText));
+        setFiles((cur) => (cur.length ? cur : sentFiles));
+        setGen((cur) => cur ?? sentGen);
+      }
     } finally {
       sending.current = false;
     }
@@ -405,6 +466,25 @@ export function ChatScreen({
   const lastUser = messages.reduce((at, m, i) => (m.role === 'user' ? i : at), -1);
   const empty = !loading && messages.length === 0;
   const pill = layout === 'pill';
+  // Очередь: в полном чате — над полем ввода; в ленте без поля — под последним сообщением. «Изменить» кладёт текст
+  // в поле: своё или, если поле в другом месте (таблетка на холсте «Дизайна»), — туда событием.
+  const queueBar = chat ? (
+    <QueueBar
+      chatId={chat.id}
+      messages={messages}
+      inFeed={layout === 'feed'}
+      onEdit={(m) => {
+        // Сообщение из очереди убираем, чтобы не ушло дважды.
+        void bridge.core
+          .unqueueChat(chat.id, m.id)
+          .then(() => {
+            if (layout === 'feed') window.dispatchEvent(new CustomEvent(COMPOSE_EDIT, { detail: { chatId: chat.id, text: m.text } }));
+            else editInCompose(m.text);
+          })
+          .catch((e) => setError(cleanErr(e)));
+      }}
+    />
+  ) : null;
   const onMessagesRef = useRef(onMessages);
   onMessagesRef.current = onMessages;
   useEffect(() => onMessagesRef.current?.(chat?.messages ?? []), [chat?.messages]);
@@ -574,7 +654,10 @@ export function ChatScreen({
               )}
               {messages.map((m, i) =>
                 m.role === 'user' ? (
-                  <UserMessage key={m.id} m={m} chatId={chat!.id} skills={mention.skillNames} />
+                  // Сообщения в очереди — не в ленте, а тонкой полоской над полем ввода.
+                  m.queued ? null : (
+                    <UserMessage key={m.id} m={m} skills={mention.skillNames} />
+                  )
                 ) : (
                   <Fragment key={m.id}>
                     <AssistantMessage
@@ -595,14 +678,17 @@ export function ChatScreen({
                   </Fragment>
                 ),
               )}
+              {/* Поле ввода отдельно (чат «Дизайна»: лента слева, поле — на холсте) — очередь в ленте, под ответом. */}
+              {layout === 'feed' && queueBar}
             </div>
           </div>
 
           <div className="chat-compose-wrap" ref={composeWrap} hidden={layout === 'feed'}>
             {error && <p className="chat-error">{error}</p>}
             {loginHint > 0 && <GenLoginHint key={loginHint} onClose={() => setLoginHint(0)} />}
+            {layout === 'full' && queueBar}
             <form
-              className={`chat-compose ${pill ? 'is-pill' : ''}`}
+              className={`chat-compose ${pill ? 'is-pill' : ''} ${pill && tall ? 'is-tall' : ''}`}
               onSubmit={(e) => {
                 e.preventDefault();
                 void send();
@@ -730,15 +816,17 @@ export function ChatScreen({
                     onSelect={mention.onCaret}
                     onPaste={(e) => {
                       // Скопированный блок макета (⌘C на холсте) — чипом-указателем, а не JSON-ом.
-                      const ref = clipRef(e.clipboardData.getData('text/plain'));
-                      if (!ref) return;
+                      // Блоки макета (⌘C в «Дизайне»): один или несколько — чипом на каждый.
+                      const refs = clipRefs(e.clipboardData.getData('text/plain'));
+                      if (!refs.length) return;
                       e.preventDefault();
                       const box = e.currentTarget;
                       const a = box.selectionStart;
                       const b = box.selectionEnd;
                       const before = text.slice(0, a);
                       const after = text.slice(b);
-                      const insert = `${before && !/\s$/.test(before) ? ' ' : ''}${refToken(ref.label, ref.full)}${/^\s/.test(after) ? '' : ' '}`;
+                      const tokens = refs.map((r) => refToken(r.label, r.full)).join(' ');
+                      const insert = `${before && !/\s$/.test(before) ? ' ' : ''}${tokens}${/^\s/.test(after) ? '' : ' '}`;
                       setText(before + insert + after);
                       requestAnimationFrame(() => box.setSelectionRange(a + insert.length, a + insert.length));
                     }}
@@ -883,11 +971,112 @@ export function ChatScreen({
   );
 }
 
-function UserMessage({ m, chatId, skills }: { m: ChatMessage; chatId: string; skills: ReadonlySet<string> }) {
+/**
+ * Очередь — тонкими полосками над полем ввода, а не пузырями в ленте: начало сообщения и быстрые действия —
+ * отправить сейчас (прервать текущий ответ), изменить (вернуть текст в поле), убрать.
+ */
+function QueueBar({
+  chatId,
+  messages,
+  inFeed,
+  onEdit,
+}: {
+  chatId: string;
+  messages: ChatMessage[];
+  /** В узкой ленте: число — заголовком над полосками, в полосках — только текст. */
+  inFeed?: boolean;
+  onEdit: (m: ChatMessage) => void;
+}) {
+  const queued = messages.filter((m) => m.role === 'user' && m.queued);
+  if (!queued.length) return null;
+  const count =
+    queued.length === 1 ? '1 сообщение в очереди' : `${queued.length} ${queued.length < 5 ? 'сообщения' : 'сообщений'} в очереди`;
+  const acts = (m: ChatMessage, files: number) => (
+    <span className="chat-queue-acts">
+      <button
+        type="button"
+        aria-label="Отправить сейчас"
+        title="Отправить сейчас — текущий ответ остановится"
+        onClick={() => void bridge.core.stopChat(chatId).catch(() => {})}
+      >
+        <CornerDownLeft size={14} />
+      </button>
+      <button
+        type="button"
+        aria-label="Изменить"
+        title={files ? 'С вложениями не изменить — уберите и отправьте заново' : 'Изменить — вернуть текст в поле ввода'}
+        disabled={files > 0}
+        onClick={() => onEdit(m)}
+      >
+        <Pencil size={13} />
+      </button>
+      <button
+        type="button"
+        aria-label="Убрать из очереди"
+        title="Убрать из очереди"
+        onClick={() => void bridge.core.unqueueChat(chatId, m.id).catch(() => {})}
+      >
+        <X size={14} />
+      </button>
+    </span>
+  );
+  // В ленте — пузырями, как сообщения человека, но пунктиром и с плашкой «В очереди»: видно, что ещё не ушло.
+  if (inFeed)
+    return (
+      <ul className="chat-queue is-feed" aria-label="Очередь сообщений">
+        {queued.map((m) => {
+          const shown = splitPicks(m.text).text.trim();
+          const files = m.attachments?.length ?? 0;
+          return (
+            <li key={m.id} className="chat-queue-bubble">
+              <p className="chat-queue-body" title={m.text}>
+                {files > 0 && (
+                  <span className="chat-queue-files">
+                    <Paperclip size={11} /> {files}
+                  </span>
+                )}
+                {shown || (files ? 'Вложения' : '')}
+              </p>
+              <div className="chat-queue-meta">
+                <span className="chat-queue-tag">
+                  <Clock size={12} /> В очереди
+                </span>
+                {acts(m, files)}
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+    );
+  return (
+    <ul className="chat-queue" aria-label="Очередь сообщений">
+      {queued.map((m, i) => {
+        const shown = splitPicks(m.text).text.replace(/\s+/g, ' ').trim();
+        const files = m.attachments?.length ?? 0;
+        return (
+          <li key={m.id} className="chat-queue-row">
+            {i === 0 ? <span className="chat-queue-count">{count}</span> : <Clock size={12} className="chat-queue-ico" aria-hidden />}
+            <span className="chat-queue-text" title={m.text}>
+              {files > 0 && (
+                <span className="chat-queue-files">
+                  <Paperclip size={11} /> {files}
+                </span>
+              )}
+              {shown || (files ? 'Вложения' : '')}
+            </span>
+            {acts(m, files)}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+function UserMessage({ m, skills }: { m: ChatMessage; skills: ReadonlySet<string> }) {
   // Раздел с полными описаниями элементов — для агента; в пузыре — только чипы.
   const shown = splitPicks(m.text);
   return (
-    <div className={`chat-msg is-user ${m.queued ? 'is-queued' : ''}`}>
+    <div className="chat-msg is-user">
       {m.attachments?.length ? (
         <div className="chat-msg-files">
           {m.attachments.map((f) => (
@@ -916,22 +1105,6 @@ function UserMessage({ m, chatId, skills }: { m: ChatMessage; chatId: string; sk
             ),
           )}
         </p>
-      )}
-      {m.queued && (
-        <div className="chat-queued">
-          <Clock size={12} />
-          <span>Уйдёт после ответа</span>
-          <button
-            type="button"
-            onClick={() => void bridge.core.stopChat(chatId).catch(() => {})}
-            title="Остановить текущий ответ и сразу отправить это сообщение"
-          >
-            Прервать и отправить
-          </button>
-          <button type="button" onClick={() => void bridge.core.unqueueChat(chatId, m.id).catch(() => {})}>
-            Убрать
-          </button>
-        </div>
       )}
     </div>
   );

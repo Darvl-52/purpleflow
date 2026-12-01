@@ -200,12 +200,18 @@ export interface ClipRef {
   full: string;
 }
 export function clipRef(text: string): ClipRef | null {
-  if (!text.startsWith('{')) return null;
+  return clipRefs(text)[0] ?? null;
+}
+/** Все указатели из буфера: несколько выделенных блоков — purpleflowRefs, один — purpleflowRef. */
+export function clipRefs(text: string): ClipRef[] {
+  if (!text.startsWith('{')) return [];
+  const ok = (r: unknown): r is ClipRef => !!r && typeof (r as ClipRef).label === 'string' && typeof (r as ClipRef).full === 'string';
   try {
-    const r = (JSON.parse(text) as { purpleflowRef?: ClipRef }).purpleflowRef;
-    return r && typeof r.label === 'string' && typeof r.full === 'string' ? r : null;
+    const v = JSON.parse(text) as { purpleflowRef?: unknown; purpleflowRefs?: unknown };
+    if (Array.isArray(v.purpleflowRefs)) return v.purpleflowRefs.filter(ok);
+    return ok(v.purpleflowRef) ? [v.purpleflowRef] : [];
   } catch {
-    return null;
+    return [];
   }
 }
 

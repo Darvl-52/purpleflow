@@ -936,3 +936,82 @@ test('боковая панель: группировка по дате или �
     box.cleanup();
   }
 });
+
+test('чат: очередь — тонкие полоски над полем: изменить, убрать, отправить сейчас', async () => {
+  const box = makeSandbox();
+  const l = await launch(box);
+  const { page } = l;
+  try {
+    await page.getByRole('button', { name: 'Создать', exact: true }).click();
+    await page.getByRole('menuitem', { name: /Чат/ }).click();
+    const input = page.locator('.chat-compose textarea');
+    await input.fill('Подумай ДОЛГИЙ_ОТВЕТ');
+    await input.press('Enter');
+    // Пока агент отвечает — ⌘↵ ставит в очередь.
+    await expect(page.getByRole('button', { name: 'Остановить ответ' })).toBeVisible();
+    for (const t of ['Первое в очереди', 'Второе в очереди']) {
+      await input.fill(t);
+      await input.press('ControlOrMeta+Enter');
+    }
+    const queue = page.getByRole('list', { name: 'Очередь сообщений' });
+    const rows = queue.getByRole('listitem');
+    await expect(rows).toHaveCount(2);
+    await expect(rows.first()).toContainText('2 сообщения в очереди');
+    await expect(rows.first()).toContainText('Первое в очереди');
+    // В ленте их нет — только полоски.
+    await expect(page.locator('.chat-msg.is-user')).not.toContainText(['Первое в очереди']);
+    // Изменить — текст обратно в поле, из очереди ушло.
+    await rows.nth(1).getByRole('button', { name: 'Изменить' }).click();
+    await expect(input).toHaveValue('Второе в очереди');
+    await expect(rows).toHaveCount(1);
+    await expect(rows.first()).toContainText('1 сообщение в очереди');
+    await input.press('ControlOrMeta+Enter');
+    await expect(rows).toHaveCount(2);
+    // Убрать.
+    await rows.nth(1).getByRole('button', { name: 'Убрать из очереди' }).click();
+    await expect(rows).toHaveCount(1);
+    // Отправить сейчас — ответ прерывается, сообщение уходит.
+    await rows.first().getByRole('button', { name: 'Отправить сейчас' }).click();
+    await expect(queue).toBeHidden({ timeout: 15_000 });
+    await expect(page.locator('.chat-msg.is-user').last()).toContainText('Первое в очереди');
+    await expect(page.locator('.chat-msg.is-user')).not.toContainText(['Второе в очереди']);
+    expect(l.errors).toEqual([]);
+  } finally {
+    await quit(l);
+  }
+});
+
+test('чат: агент поднимает приложение проекта инструментами (а не своим сервером), команда запоминается в проекте', async () => {
+  const box = makeSandbox();
+  const l = await launch(box);
+  const { page } = l;
+  try {
+    await page.getByRole('button', { name: 'Создать', exact: true }).click();
+    await page.getByRole('menuitem', { name: /Чат/ }).click();
+    await page.getByRole('button', { name: 'Проект', exact: true }).click();
+    await page.getByRole('option', { name: /Выбрать папку/ }).click();
+    const input = page.locator('.chat-compose textarea');
+    await input.fill('Проверь вёрстку ПОДНИМИ_ПРИЛОЖЕНИЕ');
+    await input.press('Enter');
+    const answer = page.locator('.chat-msg.is-assistant').last();
+    await expect(answer).toContainText('Стоп: Остановлено.', { timeout: 60_000 });
+    await expect(answer).toContainText('Инструменты: app_start,app_status,app_logs,app_stop');
+    await expect(answer).toContainText('До: Приложение не запущено');
+    await expect(answer).toContainText('Без команды: В настройках проекта нет команды запуска и адреса');
+    await expect(answer).toContainText(/Запуск: Приложение запущено: http:\/\/127\.0\.0\.1:\d+/);
+    await expect(answer).toContainText('Страница: привет от приложения');
+    await expect(answer).toContainText('Повтор: тот же адрес');
+    // Команда и адрес — в настройках проекта: кнопка «Запуск» у человека теперь тоже знает, что запускать.
+    const cfg = await page.evaluate(
+      (repo) =>
+        (window as unknown as { purpleflow: { core: { getProjectConfig(p: string): Promise<unknown> } } }).purpleflow.core.getProjectConfig(
+          repo,
+        ),
+      box.repo,
+    );
+    expect(cfg).toMatchObject({ appUrl: 'http://127.0.0.1:{port}' });
+    expect(l.errors).toEqual([]);
+  } finally {
+    await quit(l);
+  }
+});

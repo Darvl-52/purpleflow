@@ -399,6 +399,9 @@ function createWindow() {
   if (process.env.ELECTRON_RENDERER_URL) void win.loadURL(process.env.ELECTRON_RENDERER_URL);
   else void win.loadFile(path.join(__dirname, '../renderer/index.html'));
   win.on('closed', () => (win = null));
+  // Полный экран: кнопок окна нет — окну незачем держать под них подложку.
+  win.on('enter-full-screen', () => win?.webContents.send('win:fullscreen', true));
+  win.on('leave-full-screen', () => win?.webContents.send('win:fullscreen', false));
   // Захват скриншотов — инструмент разработки, в собранном приложении не подключается.
   if (process.env.PURPLEFLOW_CAPTURE && !app.isPackaged) void import('./dev-capture').then((m) => m.setupCapture(win!));
 }

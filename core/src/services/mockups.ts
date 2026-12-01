@@ -20,6 +20,7 @@ export const DESIGN_READ_TOOL_NAMES = [
   'design_tokens',
   'design_assets',
   'design_compare',
+  'design_check',
 ];
 
 /** Сколько макетов подключать к одному ходу (у каждого — свой MCP-сервер). */

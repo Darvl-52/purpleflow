@@ -201,6 +201,7 @@ export const CORE_METHODS: Record<CoreMethod, true> = {
   getAttachment: true,
   detectCommandsAI: true,
   getProjectConfig: true,
+  getLimits: true,
   suggestMode: true,
   getVisualShot: true,
   checkCommands: true,
@@ -453,6 +454,8 @@ export interface PurpleFlowBridge {
   /** Тема фона на момент открытия окна — чтобы первая отрисовка была уже в её цвете. */
   theme: WindowTheme;
   onMaterial(fn: (m: 'vibrancy' | 'acrylic' | 'none') => void): () => void;
+  /** Окно вошло в полный экран или вышло из него (на macOS тогда нет кнопок окна). */
+  onFullscreen?(fn: (on: boolean) => void): () => void;
 }
 
 // Сообщения main ↔ utilityProcess.

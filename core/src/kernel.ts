@@ -13,6 +13,7 @@ import { run as runProc, setPidTracker } from './proc.js';
 import { Prompts } from './prompts.js';
 import { type BasePrep, type CoreOptions, type Listener, StopSignal, type Tools } from './runtime.js';
 import { STAGE_TITLES, isGate } from './stage-info.js';
+import { noteClaudeLimit } from './services/limits.js';
 import { RunStore } from './store.js';
 import { setTraceFile } from './trace.js';
 import type {
@@ -289,7 +290,15 @@ export class Kernel {
 
   /** Запуск агентов — через них, чтобы тесты конвейера могли подменить claude и codex. */
   claude(o: Parameters<typeof runClaude>[0]) {
-    return (this.opts.runners?.claude ?? runClaude)(o);
+    // Лимиты Claude приходят только событиями хода — запоминаем их для подвала боковой панели, где бы ход ни шёл.
+    const onStep = o.onStep;
+    return (this.opts.runners?.claude ?? runClaude)({
+      ...o,
+      onStep: (st) => {
+        if (st.kind === 'limit') noteClaudeLimit(this, st);
+        else onStep?.(st);
+      },
+    });
   }
 
   codex(o: Parameters<typeof runCodex>[0]) {

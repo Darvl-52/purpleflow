@@ -128,7 +128,8 @@ test('«Сообщить о проблеме» рядом с настройка�
     g.opened = [];
     shell.openExternal = (async (url: string) => void g.opened.push(url)) as typeof shell.openExternal;
   });
-  await expect(l.page.locator('.side-tools .tool-chip.is-ok', { hasText: 'claude' })).toBeVisible();
+  // Подвал: строка Claude с полоской лимита — агент найден (иначе — «не найден»).
+  await expect(l.page.locator('.side-limits .side-limit', { hasText: 'Claude' })).not.toContainText('не найден');
   const bug = l.page.getByRole('button', { name: 'Сообщить о проблеме' });
   await bug.hover();
   await expect(bug.getByRole('tooltip')).toHaveCSS('opacity', '1');

@@ -43,6 +43,9 @@ export function App() {
             : v.name === 'new'
               ? `new:${v.project ?? ''}`
               : v.name;
+  const [fullscreen, setFullscreen] = useState(false);
+  // preload старше окна (горячая перезагрузка в разработке) — сигнала нет, подложка просто остаётся.
+  useEffect(() => bridge.onFullscreen?.(setFullscreen), []);
   const [collapsed, setCollapsed] = useState(() => {
     try {
       return localStorage.getItem(SIDEBAR_KEY) === '1';
@@ -97,7 +100,7 @@ export function App() {
   }
 
   return (
-    <div className={`app os-${bridge.platform} ${collapsed ? 'is-collapsed' : ''}`}>
+    <div className={`app os-${bridge.platform} ${collapsed ? 'is-collapsed' : ''} ${fullscreen ? 'is-fullscreen' : ''}`}>
       <Sidebar collapsed={collapsed} onToggle={toggle} />
       {/* Вкладки браузера чатов: живут здесь, панель «Браузер» только показывает их на своём месте. */}
       <ChatWebHost />

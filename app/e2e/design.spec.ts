@@ -249,6 +249,13 @@ test('дизайн: агент правит макет через MCP — фай
     // «Отменить правки макета» под ответом — весь ход агента назад.
     await panel(page, 'Чат');
     await page.getByRole('button', { name: 'Отменить правки макета' }).click();
+    // Сначала — вопрос: «Нет» оставляет правки, «Откатить» — откатывает.
+    const ask = page.getByRole('group', { name: 'Подтвердить откат' });
+    await ask.getByRole('button', { name: 'Нет' }).click();
+    await expect(ask).toBeHidden();
+    expect(await onDisk(page, file)).toContain('Агент был здесь');
+    await page.getByRole('button', { name: 'Отменить правки макета' }).click();
+    await ask.getByRole('button', { name: 'Откатить' }).click();
     await expect.poll(() => onDisk(page, file)).not.toContain('Агент был здесь');
     expect(fs.readFileSync(file, 'utf8')).not.toContain('Плашка агента');
     await panel(page, 'Слои');
@@ -782,11 +789,22 @@ test('вёрстка по макету: в новом чате с проекто
   const box = makeSandbox();
   fs.mkdirSync(path.join(box.repo, 'design'));
   fs.writeFileSync(path.join(box.repo, 'design', 'landing.pen'), JSON.stringify(PEN, null, 2));
+  // Макет из другого места (не из проекта) — уже открывали в «Дизайне»: попадёт в «Недавние макеты».
+  const far = path.join(path.dirname(box.repo), 'elsewhere', 'far.pen');
+  fs.mkdirSync(path.dirname(far), { recursive: true });
+  fs.writeFileSync(far, JSON.stringify(PEN, null, 2));
   const l = await launch(box);
   const { page } = l;
   try {
     await page.getByRole('button', { name: 'Проекты' }).click();
     await openRepoProject(page);
+    await l.app.evaluate(({ dialog }, f) => {
+      dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [f] })) as typeof dialog.showOpenDialog;
+    }, far);
+    await page.getByRole('button', { name: 'Создать', exact: true }).first().click();
+    await page.getByRole('menuitem', { name: /Дизайн/ }).click();
+    await page.getByRole('button', { name: 'Открыть файл…' }).click();
+    await expect(page.locator('.design-file-chip')).toContainText('far.pen');
     await page.getByRole('button', { name: 'Создать', exact: true }).first().click();
     await page.getByRole('menuitem', { name: /Чат/ }).click();
     // Черновик: проект выбран — полоса инструментов уже справа.
@@ -797,12 +815,33 @@ test('вёрстка по макету: в новом чате с проекто
     await rail.getByRole('button', { name: 'Макет' }).click();
     // Чат заведён и открыт на «Макете»: макеты проекта — на выбор.
     await expect(page.getByRole('list', { name: 'Макеты проекта' })).toBeVisible();
+    // И недавние из других мест — тоже на выбор.
+    await expect(page.getByRole('list', { name: 'Недавние макеты' })).toContainText('far.pen');
     await page
       .getByRole('list', { name: 'Макеты проекта' })
       .getByRole('button', { name: /landing\.pen/ })
       .click();
     await expect(page.locator('.chat-design canvas.design-canvas')).toBeVisible();
     await expect(page.locator('.chat-file.is-mockup')).toContainText('landing.pen');
+    // Несколько блоков и здесь: рамкой по фону фрейма — оба, «В чат» — по чипу на каждый.
+    const pane = page.locator('.chat-design');
+    const canvas = pane.locator('canvas.design-canvas');
+    await expect.poll(async () => (await canvas.getAttribute('data-cam')) ?? '').toContain('zoom');
+    await page.waitForTimeout(300);
+    const at = async (wx: number, wy: number) => {
+      const cam = JSON.parse((await canvas.getAttribute('data-cam'))!) as { x: number; y: number; zoom: number };
+      const b = (await canvas.boundingBox())!;
+      return { x: b.x + (wx - cam.x) * cam.zoom, y: b.y + (wy - cam.y) * cam.zoom };
+    };
+    const from = await at(20, 20);
+    const to = await at(400, 260);
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(to.x, to.y, { steps: 6 });
+    await page.mouse.up();
+    await expect(pane).toContainText('Выделено блоков: 2');
+    await pane.getByRole('button', { name: 'В чат' }).click();
+    await expect(page.locator('.chat-compose textarea')).toHaveValue(/^⌖Текст «Заголовок» ⌖Прямоугольник «Кнопка» $/);
     expect(l.errors).toEqual([]);
   } finally {
     await quit(l);
@@ -836,6 +875,11 @@ test('вёрстка по макету: @макет в обычном чате �
     await expect(answer).toContainText('Правка: Макет здесь только для чтения');
     await expect(answer).toContainText('Сверка: Отличается 0% пикселей');
     await expect(answer).toContainText('Элементы: По элементам: сопоставлено 0');
+    // design_check: страницу по адресу открыл, снял и сверил сам; страница — каркас этого же фрейма. Шрифт на ней
+    // системный, а в макете свой — ширина заголовка честно расходится, остальное совпадает.
+    await expect(answer).toContainText('Проверка: ## home1 · 800px — URL | По элементам: сопоставлено 3');
+    await expect(answer).toContainText('нет на странице 0');
+    await expect(answer).toContainText(/пиксели [0-1]\.\d \| картинка=true/);
     await expect(answer).toContainText('картинка=true');
     // Токены и ассеты — в проекте; макет не тронут.
     expect(fs.readFileSync(path.join(box.repo, 'src', 'tokens.css'), 'utf8')).toContain('--brand: #8A74EE;');
@@ -1163,6 +1207,156 @@ test('дизайн: сохранение только явно — «Не сох
     await page.getByRole('button', { name: 'Взять с диска' }).click();
     await expect(page.getByRole('status', { name: 'Сохранено' })).toBeVisible();
     expect(await live(page)).toBe('Снаружи');
+    expect(l.errors).toEqual([]);
+  } finally {
+    await quit(l);
+  }
+});
+
+test('дизайн: очередь сообщений — в ленте чата слева, «Изменить» возвращает текст в поле на холсте', async () => {
+  const box = makeSandbox();
+  const file = path.join(box.repo, 'q.pen');
+  fs.writeFileSync(file, JSON.stringify(PEN, null, 2));
+  const l = await launch(box);
+  const { page } = l;
+  try {
+    await page.getByRole('button', { name: 'Проекты' }).click();
+    await openRepoProject(page);
+    await page.getByRole('button', { name: 'Создать', exact: true }).first().click();
+    await page.getByRole('menuitem', { name: /Дизайн/ }).click();
+    await page
+      .getByRole('list', { name: 'Макеты в проекте' })
+      .getByRole('button', { name: /q\.pen/ })
+      .click();
+    await panel(page, 'Чат');
+    const input = composer(page);
+    // Длинный текст — таблетка в два этажа: текст на всю ширину, кнопки ниже; короткий — снова в строку.
+    const form = page.locator('.design-compose .chat-compose');
+    await input.fill(
+      'Сделай, пожалуйста, кнопку крупнее и добавь под ней подпись мелким шрифтом, чтобы было понятно, что произойдёт после нажатия, и поправь отступы',
+    );
+    await expect(form).toHaveClass(/is-tall/);
+    await input.fill('Коротко');
+    await expect(form).not.toHaveClass(/is-tall/);
+    await input.fill('Подумай ДОЛГИЙ_ОТВЕТ');
+    await input.press('Enter');
+    await expect(page.locator('.design-compose').getByRole('button', { name: 'Остановить ответ' })).toBeVisible();
+    await input.fill('Поправь кнопку');
+    await input.press('ControlOrMeta+Enter');
+    // Очередь — в ленте слева, не над полем на холсте.
+    const queue = page.locator('.design-side-chat').getByRole('list', { name: 'Очередь сообщений' });
+    await expect(queue.getByRole('listitem')).toHaveCount(1);
+    await expect(queue).toContainText('В очереди');
+    await expect(queue).toContainText('Поправь кнопку');
+    await expect(page.locator('.design-compose').getByRole('list', { name: 'Очередь сообщений' })).toHaveCount(0);
+    // «Изменить» — текст в поле на холсте, очередь пуста.
+    await queue.getByRole('button', { name: 'Изменить' }).click();
+    await expect(input).toHaveValue('Поправь кнопку');
+    await expect(queue).toBeHidden();
+    expect(l.errors).toEqual([]);
+  } finally {
+    await quit(l);
+  }
+});
+
+test('дизайн: несколько блоков — рамкой и Shift+кликом, тянуть все разом, Delete, пробел — рука', async () => {
+  const box = makeSandbox();
+  const file = path.join(box.repo, 'multi.pen');
+  fs.writeFileSync(file, JSON.stringify(PEN, null, 2));
+  const l = await launch(box);
+  const { page } = l;
+  const disk = async () => JSON.parse(await onDisk(page, file)) as typeof PEN;
+  const kid = async (id: string) => (await disk()).children[0].children.find((c) => c.id === id) as { x: number; y: number } | undefined;
+  try {
+    await page.getByRole('button', { name: 'Проекты' }).click();
+    await openRepoProject(page);
+    await page.getByRole('button', { name: 'Создать', exact: true }).first().click();
+    await page.getByRole('menuitem', { name: /Дизайн/ }).click();
+    await page
+      .getByRole('list', { name: 'Макеты в проекте' })
+      .getByRole('button', { name: /multi\.pen/ })
+      .click();
+    await page
+      .locator('.design-frames')
+      .getByRole('button', { name: /Главная/ })
+      .click();
+    const canvas = page.locator('canvas.design-canvas');
+    const at = async (wx: number, wy: number) => {
+      const cam = JSON.parse((await canvas.getAttribute('data-cam'))!) as { x: number; y: number; zoom: number };
+      const b = (await canvas.boundingBox())!;
+      return { x: b.x + (wx - cam.x) * cam.zoom, y: b.y + (wy - cam.y) * cam.zoom };
+    };
+    const drag = async (from: { x: number; y: number }, to: { x: number; y: number }) => {
+      await page.mouse.move(from.x, from.y);
+      await page.mouse.down();
+      await page.mouse.move(to.x, to.y, { steps: 6 });
+      await page.mouse.up();
+    };
+    const row = (p: string) => page.locator(`.design-tree .design-layer-row[data-path="${p}"]`);
+    const props = page.getByRole('complementary', { name: 'Свойства' });
+
+    // Фрейм выделен — его фон тянет сам фрейм; снимаем выделение (Esc), и протяжка по фону — уже рамка.
+    await page.locator('aside.design-layers').click({ position: { x: 60, y: 5 } });
+    await page.keyboard.press('Escape');
+    // Рамка по фону фрейма — его блоки (заголовок и кнопка), а не сам фрейм.
+    await drag(await at(20, 20), await at(400, 260));
+    await expect(props).toContainText('Выделено блоков: 2');
+    await expect(row('ttl01')).toHaveClass(/is-on/);
+    await expect(row('btn01')).toHaveClass(/is-on/);
+    // Тянем кнопку — сдвигаются оба.
+    await drag(await at(100, 140), await at(150, 170));
+    await expect.poll(async () => (await kid('btn01'))?.x).toBe(90);
+    expect(await kid('btn01')).toMatchObject({ x: 90, y: 150 });
+    expect(await kid('ttl01')).toMatchObject({ x: 90, y: 70 });
+    await expect(props).toContainText('Выделено блоков: 2');
+
+    // Shift+клик по заголовку — убрать из выделения, ещё раз — вернуть.
+    // Холст пересобирается после правки — даём ему кадр, чтобы клик пришёлся по новому месту заголовка.
+    await page.waitForTimeout(300);
+    const t = await at(100, 85);
+    await page.keyboard.down('Shift');
+    await page.mouse.click(t.x, t.y);
+    await page.keyboard.up('Shift');
+    await expect(props).not.toContainText('Выделено блоков');
+    await expect(row('ttl01')).not.toHaveClass(/is-on/);
+    await page.keyboard.down('Shift');
+    await page.mouse.click(t.x, t.y);
+    await page.keyboard.up('Shift');
+    await expect(props).toContainText('Выделено блоков: 2');
+
+    // ⌘C — оба: в поле чата ⌘V вставляет по чипу на блок.
+    const mod = process.platform === 'darwin' ? 'Meta' : 'Control';
+    await page.locator('aside.design-layers').click({ position: { x: 60, y: 5 } });
+    await page.keyboard.press(`${mod}+c`);
+    const input = composer(page);
+    await input.click();
+    await page.keyboard.press(`${mod}+v`);
+    await expect(input).toHaveValue(/^⌖Текст «Заголовок» ⌖Прямоугольник «Кнопка» $/);
+    await expect(page.locator('.design-compose .compose-chip.is-pick')).toHaveCount(2);
+    await input.fill('');
+    // ⌘D — копия каждого.
+    await page.locator('aside.design-layers').click({ position: { x: 60, y: 5 } });
+    await page.keyboard.press(`${mod}+d`);
+    await expect.poll(async () => (await disk()).children[0].children.length).toBe(4);
+    await expect(props).toContainText('Выделено блоков: 2');
+
+    // Пробел — рука: тянет холст, блоки не двигаются.
+    const cam0 = await canvas.getAttribute('data-cam');
+    await page.locator('aside.design-layers').click({ position: { x: 60, y: 5 } });
+    await page.keyboard.down('Space');
+    await drag(await at(150, 170), await at(250, 220));
+    await page.keyboard.up('Space');
+    await expect.poll(() => canvas.getAttribute('data-cam')).not.toBe(cam0);
+    expect(await kid('btn01')).toMatchObject({ x: 90, y: 150 });
+
+    // Delete — удалить оба.
+    await page.keyboard.press('Delete');
+    // Удалились выделенные — копии остались.
+    await expect.poll(async () => (await disk()).children[0].children.length).toBe(2);
+
+    // Рамка по пустому холсту — фреймы верхнего уровня.
+    await drag(await at(-60, -60), await at(100, 100));
+    await expect(row('home1')).toHaveClass(/is-on/);
     expect(l.errors).toEqual([]);
   } finally {
     await quit(l);

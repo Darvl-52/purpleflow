@@ -128,6 +128,7 @@ const WEIGHTS = [
 
 export function Inspector({
   node,
+  count = 0,
   onSet,
   onPickImage,
   onExport,
@@ -138,6 +139,8 @@ export function Inspector({
   styles,
 }: {
   node: PenNode | null;
+  /** Выделено несколько блоков — вместо свойств одного короткая сводка. */
+  count?: number;
   onSet?: (props: Props) => void;
   /** Токены дизайн-системы: привязка полей. */
   bindApi?: BindApi;
@@ -161,6 +164,19 @@ export function Inspector({
       )}
     </header>
   );
+  if (count > 1)
+    return (
+      <aside className="design-inspector" aria-label="Свойства">
+        {head(<span className="insp-title">Выделено блоков: {count}</span>)}
+        <div className="insp-empty">
+          <MousePointerClick size={22} />
+          <p>
+            Перетащите любой из них — сдвинутся все. Стрелки — сдвиг, Delete — удалить. Shift+клик — добавить или убрать блок, Esc — снять
+            выделение.
+          </p>
+        </div>
+      </aside>
+    );
   if (!node)
     return (
       <aside className="design-inspector" aria-label="Свойства">

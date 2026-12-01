@@ -1808,34 +1808,123 @@ body.is-side-resizing webview {
   margin-top: -4px;
 }
 
-/* Сообщение, отправленное во время ответа: ждёт своей очереди. */
-.chat-msg.is-user.is-queued > p,
-.chat-msg.is-user.is-queued .chat-msg-files {
-  opacity: 0.6;
+/* Очередь — тонкие полоски над полем ввода */
+/* В ленте: пузыри справа, как у человека, но пунктиром — ещё не ушли */
+.chat-queue.is-feed {
+  align-items: flex-end;
+  gap: 10px;
+  margin: 0;
 }
-.chat-queued {
+.chat-queue-bubble {
   display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  max-width: 78%;
+  animation: rise 0.25s var(--ease-soft) both;
+}
+.chat-queue-body {
+  display: -webkit-box;
+  margin: 0;
+  overflow: hidden;
+  padding: 10px 16px;
+  border: 1px dashed var(--line-3);
+  border-radius: 18px 18px 6px 18px;
+  color: var(--text-2);
+  font-size: 15px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+.chat-queue-meta {
+  display: flex;
+  gap: 8px;
   align-items: center;
-  justify-content: flex-end;
-  flex-wrap: wrap;
-  gap: 4px 10px;
-  margin-top: 6px;
-  color: var(--text-4);
-  font-size: 12px;
 }
-.chat-queued svg {
+.chat-queue-tag {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: var(--r-pill);
+  background: var(--accent-wash);
+  color: var(--accent-hi);
+  font-size: var(--fs-12);
+}
+.chat-queue {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+}
+.chat-queue-row {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-width: 0;
+  height: 34px;
+  padding: 0 6px 0 14px;
+  border-radius: 12px;
+  background: var(--bg-3);
+  box-shadow: 0 0 0 1px var(--line-3);
+  font-size: var(--fs-13);
+  animation: rise 0.25s var(--ease-soft) both;
+}
+.chat-queue-count {
   flex: none;
+  color: var(--accent-hi);
+  font-weight: 500;
 }
-.chat-queued button {
+.chat-queue-ico {
+  flex: none;
+  color: var(--text-4);
+}
+.chat-queue-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-queue-files {
+  display: inline-flex;
+  gap: 3px;
+  align-items: center;
+  margin-right: 6px;
+  color: var(--text-3);
+}
+.chat-queue-acts {
+  display: flex;
+  flex: none;
+  gap: 2px;
+}
+.chat-queue-acts button {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
   padding: 0;
   border: 0;
+  border-radius: 8px;
   background: none;
   color: var(--text-3);
-  font: inherit;
   cursor: pointer;
+  transition:
+    background 0.15s var(--ease),
+    color 0.15s var(--ease);
 }
-.chat-queued button:hover {
+.chat-queue-acts button:hover:not(:disabled) {
+  background: var(--bg-5);
   color: var(--text-1);
+}
+.chat-queue-acts button:disabled {
+  opacity: 0.35;
+  cursor: default;
 }
 .chat-compose-end .chat-send.is-stop + .chat-send {
   margin-left: -2px;
@@ -1943,7 +2032,7 @@ body.is-side-resizing webview {
   align-items: baseline;
   gap: var(--s-4);
   padding: 5px 0;
-  font-size: var(--fs-13, 13px);
+  font-size: var(--fs-13);
 }
 .ses-label {
   flex: none;
@@ -2005,7 +2094,7 @@ body.is-side-resizing webview {
   display: flex;
   gap: var(--s-4);
   padding: 5px 0;
-  font-size: var(--fs-13, 13px);
+  font-size: var(--fs-13);
 }
 .ses-mcp ul {
   flex: 1;
@@ -3153,4 +3242,31 @@ html {
     var(--highlight),
     0 0 0 1px var(--line-2),
     0 18px 40px -24px rgba(0, 0, 0, 0.8);
+}
+/* «Макет» в чате: подпись над списком недавних макетов из других проектов */
+.chat-design-pick-head {
+  align-self: stretch;
+  margin: var(--s-3) 0 0;
+  font-size: var(--fs-12);
+}
+/* Изменённые файлы хода: больше трёх — числом, список по клику */
+.chat-changed-toggle {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-3);
+  font: inherit;
+  cursor: pointer;
+}
+.chat-changed-toggle:hover {
+  color: var(--text-1);
+}
+.chat-changed-toggle svg {
+  transition: transform 0.15s var(--ease);
+}
+.chat-changed-toggle svg.is-open {
+  transform: rotate(90deg);
 }

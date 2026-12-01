@@ -173,6 +173,18 @@ export function claudeNotice(ev: Record<string, unknown>): AgentStep[] {
   if (ev.type === 'rate_limit_event') {
     const info = (ev.rate_limit_info ?? {}) as Record<string, unknown>;
     const kind = LIMIT_NAMES[String(info.rateLimitType)] ?? '';
+    const status = info.status === 'rejected' || info.status === 'allowed_warning' ? info.status : 'allowed';
+    const limit: AgentStep[] = info.rateLimitType
+      ? [
+          {
+            kind: 'limit',
+            window: String(info.rateLimitType),
+            status,
+            ...(typeof info.utilization === 'number' ? { pct: info.utilization } : {}),
+            ...(typeof info.resetsAt === 'number' ? { resetsAt: info.resetsAt } : {}),
+          },
+        ]
+      : [];
     if (info.status === 'rejected')
       return [
         {
@@ -181,6 +193,7 @@ export function claudeNotice(ev: Record<string, unknown>): AgentStep[] {
           key: 'rate',
           text: `Лимит ${kind ? kind + ' ' : ''}использования исчерпан${resetsAt(info.resetsAt)}`,
         },
+        ...limit,
       ];
     if (info.status === 'allowed_warning' && typeof info.utilization === 'number')
       return [
@@ -190,8 +203,9 @@ export function claudeNotice(ev: Record<string, unknown>): AgentStep[] {
           key: 'rate',
           text: `Израсходовано ${Math.round(info.utilization * 100)}% ${kind ? kind + ' ' : ''}лимита${resetsAt(info.resetsAt).replace(' до', ', сброс')}`,
         },
+        ...limit,
       ];
-    return [];
+    return limit;
   }
   if (ev.type !== 'system') return [];
   switch (ev.subtype) {

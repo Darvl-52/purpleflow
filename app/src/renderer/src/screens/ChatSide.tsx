@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import { useEffect, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { ChatDesignPane } from './ChatDesign';
 import { Activity, CircleAlert, FileCode2, FolderTree, GitBranch, Globe, PenTool, Play, RefreshCw, SquareTerminal } from 'lucide-react';
@@ -341,11 +342,14 @@ export function ChatSideRail({
           </button>
         ))}
       </nav>
-      {tip && (
-        <span className="chat-rail-tip" role="tooltip" style={{ top: tip.top, right: tip.right }}>
-          {tip.label}
-        </span>
-      )}
+      {/* В body, а не в полосе: у полосы свой слой, и открытый «Браузер» (слой страниц выше) накрывал подсказку. */}
+      {tip &&
+        createPortal(
+          <span className="chat-rail-tip" role="tooltip" style={{ top: tip.top, right: tip.right }}>
+            {tip.label}
+          </span>,
+          document.body,
+        )}
     </aside>
   );
 }
