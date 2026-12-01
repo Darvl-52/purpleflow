@@ -369,6 +369,13 @@ export interface PurpleFlowBridge {
     >;
     /** Ходы агента сессии, в которых он правил макет. */
     turns(file: string, session: string): Promise<string[]>;
+    /** Записать макет на диск («Сохранить», ⌘S) — автосохранения нет; ответ — состояние записи. */
+    save(file: string): Promise<DesignSaveState>;
+    /** Выбросить несохранённое: документ — как на диске. */
+    revert(file: string): Promise<DesignSaveState>;
+    saveState(file: string): Promise<DesignSaveState>;
+    /** Состояние записи файла изменилось: есть несохранённое, записано, запись не удалась, конфликт с файлом снаружи. */
+    onSaveState(fn: (e: DesignSaveState & { file: string }) => void): () => void;
     onEvent(fn: (e: DesignEventWire) => void): () => void;
     /** Main просит отрисовать узел (скриншот или экспорт для агента); ответ — reply. */
     onRender(
@@ -475,6 +482,7 @@ export type DesignRaw = { children: unknown[]; [k: string]: unknown };
 /** Узел .pen как в файле (без вычисленных данных). */
 export type DesignRawNode = { id?: string; type?: string; children?: DesignRawNode[]; [k: string]: unknown };
 export type DesignOpWire = { op: 'set' | 'insert' | 'remove' | 'move' | 'var' | 'themes' | 'imports'; [k: string]: unknown };
+export type DesignSaveState = { state: 'saved' | 'dirty' | 'error' | 'conflict'; error: string | null };
 export type DesignEventWire =
   | {
       type: 'ops';

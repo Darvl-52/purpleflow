@@ -17,6 +17,8 @@ import {
   PenTool,
   Plus,
   RefreshCw,
+  Save,
+  Check,
   Search,
   Trash2,
   TriangleAlert,
@@ -31,6 +33,7 @@ import { bridge, cleanErr } from '../lib/api';
 import { shortPath, when } from '../lib/format';
 import { DesignResources } from '../lib/designResources';
 import { buildDoc, nodeAt, pathOf } from '../lib/designDoc';
+import { saveAll, useSaveState, type SaveSummary } from '../lib/designSave';
 import { exportSvg } from '../lib/designSvg';
 import { DesignThumb } from '../components/DesignThumb';
 import { Button } from '../components/ui';
@@ -758,6 +761,25 @@ function DesignEditor({ chatId }: { chatId: string }) {
   // Дизайн-система: токены и стили текста для свойств; пересчёт — с каждой правкой (loaded меняется).
   // Общая система макета (если подключена): её токены — «ds:имя», новые токены из значений — туда.
   const lib = libState.libs.find((l) => l.alias === LIB_ALIAS) ?? libState.libs[0] ?? null;
+  // Запись на диск — только по «Сохранить» (⌘S): макет и его общие системы разом.
+  const saveFiles = useMemo(() => (file ? [file, ...libState.libs.map((l) => l.file)] : []), [file, libState]);
+  const saving = useSaveState(saveFiles);
+  const saveNow = () => void saveAll(saving.files.length ? saving.files : saveFiles);
+  const saveRef = useRef(saveNow);
+  saveRef.current = saveNow;
+  useEffect(() => {
+    // ⌘S — и из полей инспектора: браузерное «сохранить страницу» здесь не нужно.
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        (document.activeElement as HTMLElement | null)?.blur?.();
+        saveRef.current();
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, []);
+
   // Признак правки макета или системы и библиотеки по псевдониму — одни и те же объекты, пока ничего не менялось.
   // eslint-disable-next-line react-hooks/exhaustive-deps -- новый объект — ровно когда сменился макет или система
   const sysVersion = useMemo(() => ({}), [loaded, libState]);
@@ -1049,6 +1071,15 @@ function DesignEditor({ chatId }: { chatId: string }) {
               >
                 <PenTool size={12} /> <span>{baseName(file)}</span>
               </button>
+            )}
+            {file && (
+              <SaveStatus
+                summary={saving}
+                onSave={saveNow}
+                onRevert={() => {
+                  for (const f of saving.files) void bridge.design.revert(f).catch(() => {});
+                }}
+              />
             )}
             <span className="design-dock-sep" aria-hidden />
             <button type="button" aria-label="Уменьшить" title="Уменьшить" onClick={() => canvasApi.current?.zoomBy(0.8)}>
@@ -1419,4 +1450,55 @@ function parseClip(text: string): RawNode[] | null {
     /* не JSON — не наше */
   }
   return null;
+}
+
+/** Записано ли на диск, и «Сохранить» (⌘S). Конфликт с файлом снаружи — выбрать: перезаписать или взять с диска. */
+function SaveStatus({ summary, onSave, onRevert }: { summary: SaveSummary; onSave: () => void; onRevert: () => void }) {
+  const [confirm, setConfirm] = useState(false);
+  useEffect(() => {
+    if (summary.state === 'saved') setConfirm(false);
+  }, [summary.state]);
+  if (summary.state === 'saved')
+    return (
+      <span className="design-save is-saved" role="status" aria-label="Сохранено" title="Все правки записаны в файл">
+        <Check size={12} /> Сохранено
+      </span>
+    );
+  const label = summary.state === 'conflict' ? 'Файл изменён снаружи' : summary.state === 'error' ? 'Не сохранилось' : 'Не сохранено';
+  const hint =
+    summary.state === 'conflict'
+      ? 'Файл изменили снаружи, а здесь есть несохранённые правки. «Сохранить» перезапишет файл, «Взять с диска» — выбросит правки.'
+      : summary.state === 'error'
+        ? `Запись не удалась: ${summary.error ?? ''}`
+        : 'Правки пока только здесь — в файл они попадут по «Сохранить» (⌘S).';
+  return (
+    <span className={`design-save is-${summary.state}`}>
+      <span role="status" aria-label={label} title={hint} className="design-save-label">
+        <span className="design-save-dot" aria-hidden /> {label}
+      </span>
+      <button
+        type="button"
+        className="design-save-btn"
+        title={`${summary.state === 'conflict' ? 'Перезаписать файл' : 'Сохранить'} (⌘S)`}
+        onClick={onSave}
+      >
+        <Save size={13} /> Сохранить
+      </button>
+      {confirm ? (
+        <button type="button" className="design-save-btn is-danger" title="Несохранённые правки пропадут" onClick={onRevert}>
+          {summary.state === 'conflict' ? 'Взять с диска' : 'Да, выбросить'}
+        </button>
+      ) : (
+        <button
+          type="button"
+          className="design-save-btn is-quiet"
+          aria-label={summary.state === 'conflict' ? 'Взять с диска' : 'Не сохранять'}
+          title={summary.state === 'conflict' ? 'Взять файл с диска, правки здесь выбросить' : 'Выбросить несохранённые правки'}
+          onClick={() => (summary.state === 'conflict' ? onRevert() : setConfirm(true))}
+        >
+          <Undo2 size={13} />
+        </button>
+      )}
+    </span>
+  );
 }

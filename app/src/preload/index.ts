@@ -105,6 +105,14 @@ const bridge: PurpleFlowBridge = {
     createLibrary: (file, raw) => ipcRenderer.invoke('design:create-library', file, raw),
     thumb: (file) => ipcRenderer.invoke('design:thumb', file),
     turns: (file, session) => ipcRenderer.invoke('design:turns', file, session),
+    save: (file) => ipcRenderer.invoke('design:save', file),
+    revert: (file) => ipcRenderer.invoke('design:revert', file),
+    saveState: (file) => ipcRenderer.invoke('design:save-state', file),
+    onSaveState(fn) {
+      const h = (_: unknown, e: Parameters<typeof fn>[0]) => fn(e);
+      ipcRenderer.on('design:save-state', h);
+      return () => ipcRenderer.removeListener('design:save-state', h);
+    },
     onEvent(fn) {
       const h = (_: unknown, e: Parameters<typeof fn>[0]) => fn(e);
       ipcRenderer.on('design:event', h);

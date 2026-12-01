@@ -11,6 +11,14 @@ async function panel(page: Page, name: 'Слои' | 'Чат' | 'Система')
 }
 /** Поле ввода чата — одной строкой внизу холста. */
 const composer = (page: Page) => page.locator('.design-compose .chat-compose textarea');
+/** Сохранить макет (как «Сохранить» в шапке: автосохранения нет) и прочитать файл с диска. */
+async function onDisk(page: Page, file: string): Promise<string> {
+  await page.evaluate(
+    (f) => (window as unknown as { purpleflow: { design: { save(f: string): Promise<unknown> } } }).purpleflow.design.save(f),
+    file,
+  );
+  return fs.readFileSync(file, 'utf8');
+}
 
 // Сессия «Дизайн»: макет .pen из проекта, холст и слои, чат с агентом справа, вкладка «Макеты» и фильтр истории.
 const PEN = {
@@ -228,7 +236,7 @@ test('дизайн: агент правит макет через MCP — фай
     await expect(answer).toContainText('Дерево: text ttl01 «Заголовок» @40,40 "Привет"');
     await expect(answer).toContainText('Ошибка: Нет узла');
     // На диске — правка агента в формате исходного файла (отступ 2).
-    await expect.poll(() => fs.readFileSync(file, 'utf8')).toContain('"content": "Агент был здесь"');
+    await expect.poll(() => onDisk(page, file)).toContain('"content": "Агент был здесь"');
     expect(fs.readFileSync(file, 'utf8')).toContain('Плашка агента');
     // В окне — тоже: слои фрейма с новой плашкой.
     await panel(page, 'Слои');
@@ -241,7 +249,7 @@ test('дизайн: агент правит макет через MCP — фай
     // «Отменить правки макета» под ответом — весь ход агента назад.
     await panel(page, 'Чат');
     await page.getByRole('button', { name: 'Отменить правки макета' }).click();
-    await expect.poll(() => fs.readFileSync(file, 'utf8')).not.toContain('Агент был здесь');
+    await expect.poll(() => onDisk(page, file)).not.toContain('Агент был здесь');
     expect(fs.readFileSync(file, 'utf8')).not.toContain('Плашка агента');
     await panel(page, 'Слои');
     await expect(page.getByRole('list', { name: 'Слои' })).not.toContainText('Плашка агента');
@@ -305,9 +313,9 @@ test('дизайн: «Система» — токены, тёмная тема, 
   const l = await launch(box);
   const { page } = l;
   type Disk = { variables: Record<string, { type: string; value: unknown }>; themes?: unknown; children: Record<string, unknown>[] };
-  const disk = () => JSON.parse(fs.readFileSync(file, 'utf8')) as Disk;
-  const card = () => disk().children[0];
-  const title = () => (card().children as Record<string, unknown>[])[0];
+  const disk = async () => JSON.parse(await onDisk(page, file)) as Disk;
+  const card = async () => (await disk()).children[0];
+  const title = async () => ((await card()).children as Record<string, unknown>[])[0];
   try {
     await page.getByRole('button', { name: 'Проекты' }).click();
     await openRepoProject(page);
@@ -326,15 +334,15 @@ test('дизайн: «Система» — токены, тёмная тема, 
     await expect(colors.locator('.ds-uses')).toHaveText('1');
     await colors.getByLabel('$brand', { exact: true }).fill('#112233');
     await colors.getByLabel('$brand', { exact: true }).press('Enter');
-    await expect.poll(() => disk().variables.brand.value).toBe('#112233');
+    await expect.poll(async () => (await disk()).variables.brand.value).toBe('#112233');
 
     // Тёмная тема: у цвета — второе значение; разошлись — в файле варианты по темам.
     await page.getByRole('button', { name: 'Добавить тёмную тему' }).click();
-    await expect.poll(() => disk().themes).toEqual({ mode: ['light', 'dark'] });
+    await expect.poll(async () => (await disk()).themes).toEqual({ mode: ['light', 'dark'] });
     await colors.getByLabel('$brand (Тёмная)', { exact: true }).fill('#000000');
     await colors.getByLabel('$brand (Тёмная)', { exact: true }).press('Enter');
     await expect
-      .poll(() => disk().variables.brand.value)
+      .poll(async () => (await disk()).variables.brand.value)
       .toEqual([
         { value: '#112233', theme: { mode: 'light' } },
         { value: '#000000', theme: { mode: 'dark' } },
@@ -350,27 +358,27 @@ test('дизайн: «Система» — токены, тёмная тема, 
     await expect(inspector.locator('.insp-token-chip')).toHaveText('brand');
     await inspector.getByRole('button', { name: 'Тема' }).click();
     await page.getByRole('option', { name: 'Тема: тёмная' }).click();
-    await expect.poll(() => card().theme).toEqual({ mode: 'dark' });
+    await expect.poll(async () => (await card()).theme).toEqual({ mode: 'dark' });
 
     // Отступ — в новый токен из его значения; переименовать токен — ссылки следом.
     await inspector.getByRole('button', { name: 'Токен: gap' }).click();
     await page.getByRole('button', { name: 'Токен из этого значения' }).click();
     await page.getByLabel('Имя нового токена').fill('space-m');
     await page.getByLabel('Имя нового токена').press('Enter');
-    await expect.poll(() => card().gap).toBe('$space-m');
-    expect(disk().variables['space-m']).toEqual({ type: 'number', value: 12 });
+    await expect.poll(async () => (await card()).gap).toBe('$space-m');
+    expect((await disk()).variables['space-m']).toEqual({ type: 'number', value: 12 });
     await panel(page, 'Система');
     await page.getByRole('list', { name: 'Числа' }).getByRole('button', { name: '$space-m', exact: true }).click();
     await page.getByLabel('Имя токена').fill('gap-m');
     await page.getByLabel('Имя токена').press('Enter');
-    await expect.poll(() => card().gap).toBe('$gap-m');
-    expect(disk().variables['space-m']).toBeUndefined();
+    await expect.poll(async () => (await card()).gap).toBe('$gap-m');
+    expect((await disk()).variables['space-m']).toBeUndefined();
 
     // Отвязать заливку — в файле снова цвет (тёмной темы фрейма).
     await panel(page, 'Слои');
     await inspector.locator('.insp-token').first().hover();
     await inspector.getByRole('button', { name: 'Отвязать от $brand' }).click();
-    await expect.poll(() => card().fill).toBe('#000000');
+    await expect.poll(async () => (await card()).fill).toBe('#000000');
 
     // Стиль текста из выделенного текста: токены «text-h1-…» и привязка.
     await page
@@ -381,8 +389,8 @@ test('дизайн: «Система» — токены, тёмная тема, 
     await page.getByRole('button', { name: 'Стиль из выделенного текста' }).click();
     await page.getByLabel('Имя стиля').fill('h1');
     await page.getByLabel('Имя стиля').press('Enter');
-    await expect.poll(() => title().fontSize).toBe('$text-h1-size');
-    expect(disk().variables['text-h1-weight']).toEqual({ type: 'string', value: '700' });
+    await expect.poll(async () => (await title()).fontSize).toBe('$text-h1-size');
+    expect((await disk()).variables['text-h1-weight']).toEqual({ type: 'string', value: '700' });
     await expect(page.getByRole('list', { name: 'Стили текста' })).toContainText('h1');
     expect(l.errors).toEqual([]);
   } finally {
@@ -414,7 +422,7 @@ test('дизайн: общая система — создать из токен
     }),
   );
   type Doc = { variables?: Record<string, { value: unknown }>; imports?: Record<string, string>; children: { fill?: unknown }[] };
-  const read = (f: string) => JSON.parse(fs.readFileSync(f, 'utf8')) as Doc;
+  const read = async (f: string) => JSON.parse(await onDisk(page, f)) as Doc;
   const l = await launch(box);
   const { page } = l;
   const open = async (name: RegExp) => {
@@ -432,28 +440,28 @@ test('дизайн: общая система — создать из токен
     await panel(page, 'Система');
     await page.getByRole('button', { name: 'Создать из токенов этого макета' }).click();
     await expect.poll(() => fs.existsSync(libFile)).toBe(true);
-    await expect.poll(() => read(one).imports).toEqual({ ds: 'design-system.lib.pen' });
-    expect(read(libFile).variables!.brand).toEqual({ type: 'color', value: '#8A74EE' });
-    expect(read(one).children[0].fill).toBe('$ds:brand');
-    expect(read(one).variables ?? {}).toEqual({});
+    await expect.poll(async () => (await read(one)).imports).toEqual({ ds: 'design-system.lib.pen' });
+    expect((await read(libFile)).variables!.brand).toEqual({ type: 'color', value: '#8A74EE' });
+    expect((await read(one)).children[0].fill).toBe('$ds:brand');
+    expect((await read(one)).variables ?? {}).toEqual({});
     await expect(page.locator('.ds-lib')).toContainText('design-system.lib.pen');
 
     // Правка токена системы — в её файле; ⌘Z отменяет её там же.
     const colors = page.getByRole('list', { name: 'Цвета' });
     await colors.getByLabel('$brand', { exact: true }).fill('#112233');
     await colors.getByLabel('$brand', { exact: true }).press('Enter');
-    await expect.poll(() => read(libFile).variables!.brand.value).toBe('#112233');
+    await expect.poll(async () => (await read(libFile)).variables!.brand.value).toBe('#112233');
     await page.locator('.ds-group-head h4').first().click();
     const mod = process.platform === 'darwin' ? 'Meta' : 'Control';
     await page.keyboard.press(`${mod}+z`);
-    await expect.poll(() => read(libFile).variables!.brand.value).toBe('#8A74EE');
+    await expect.poll(async () => (await read(libFile)).variables!.brand.value).toBe('#8A74EE');
 
     // Второй макет: система в папке есть — подключить; её токены — в выборе токена у свойства.
     await open(/two\.pen/);
     await expect(page.getByLabel('Название сессии')).toHaveValue('two');
     await panel(page, 'Система');
     await page.getByRole('button', { name: 'Подключить design-system.lib.pen' }).click();
-    await expect.poll(() => read(two).imports).toEqual({ ds: 'design-system.lib.pen' });
+    await expect.poll(async () => (await read(two)).imports).toEqual({ ds: 'design-system.lib.pen' });
     await panel(page, 'Слои');
     await page
       .locator('.design-frames')
@@ -462,7 +470,7 @@ test('дизайн: общая система — создать из токен
     const inspector = page.getByRole('complementary', { name: 'Свойства' });
     await inspector.getByRole('button', { name: 'Токен: fill' }).click();
     await page.getByRole('option', { name: /ds:brand/ }).click();
-    await expect.poll(() => read(two).children[0].fill).toBe('$ds:brand');
+    await expect.poll(async () => (await read(two)).children[0].fill).toBe('$ds:brand');
     await expect(inspector.locator('.insp-token-chip')).toHaveText('ds:brand');
 
     // Агент видит общую систему в обзоре; токен «ds:…» он заводит в её файле, а не в макете.
@@ -470,12 +478,12 @@ test('дизайн: общая система — создать из токен
     await input.fill('ДИЗАЙН_СИСТЕМА');
     await input.press('Enter');
     await expect
-      .poll(() => (read(libFile).variables as Record<string, unknown>).accent, { timeout: 30_000 })
+      .poll(async () => ((await read(libFile)).variables as Record<string, unknown>).accent, { timeout: 30_000 })
       .toEqual({
         type: 'color',
         value: '#FF8800',
       });
-    expect(read(two).variables ?? {}).toEqual({});
+    expect((await read(two)).variables ?? {}).toEqual({});
     await panel(page, 'Чат');
     const answer = page.locator('.design-side-chat .chat-msg.is-assistant').last();
     await expect(answer).toContainText('Общая система «ds» — design-system.lib.pen');
@@ -518,8 +526,8 @@ test('дизайн: проверка согласованности — прив
   fs.writeFileSync(file, JSON.stringify(pen()));
   type N = Record<string, unknown> & { children?: N[] };
   type Doc = { variables: Record<string, unknown>; children: N[] };
-  const read = () => JSON.parse(fs.readFileSync(file, 'utf8')) as Doc;
-  const node = (id: string) => {
+  const read = async () => JSON.parse(await onDisk(page, file)) as Doc;
+  const node = async (id: string) => {
     const walk = (l: N[]): N | undefined => {
       for (const n of l) {
         if (n.id === id) return n;
@@ -527,7 +535,7 @@ test('дизайн: проверка согласованности — прив
         if (r) return r;
       }
     };
-    return walk(read().children);
+    return walk((await read()).children);
   };
   const l = await launch(box);
   const { page } = l;
@@ -550,19 +558,19 @@ test('дизайн: проверка согласованности — прив
     await panel(page, 'Система');
     await page.getByRole('button', { name: 'Проверить согласованность' }).click();
     await page.getByLabel('Фрейм свободный — не проверять').click();
-    await expect.poll(() => node('cover')?.metadata).toEqual({ type: 'purpleflow', lint: 'free' });
+    await expect.poll(async () => (await node('cover'))?.metadata).toEqual({ type: 'purpleflow', lint: 'free' });
 
     // Совпавшие с токеном — привязать все: заливка и отступ страницы; обложка — нет.
     const check = page.getByRole('region', { name: 'Проверка' });
     await expect(check.getByRole('list', { name: 'Совпадают с токеном' })).toContainText('brand');
     await check.getByRole('button', { name: 'Привязать все' }).click();
-    await expect.poll(() => node('page')?.fill).toBe('$brand');
-    expect(node('page')?.gap).toBe('$space-m');
-    expect(node('cover')?.fill).toBe('#8A74EE');
+    await expect.poll(async () => (await node('page'))?.fill).toBe('$brand');
+    expect((await node('page'))?.gap).toBe('$space-m');
+    expect((await node('cover'))?.fill).toBe('#8A74EE');
 
     // Почти совпавший цвет — к ближайшему токену.
     await check.getByRole('button', { name: 'Привязать к ближайшим' }).click();
-    await expect.poll(() => node('card')?.fill).toBe('$brand');
+    await expect.poll(async () => (await node('card'))?.fill).toBe('$brand');
 
     // Частое значение без токена — в новый токен, оба места привязаны.
     const raws = check.getByRole('list', { name: 'Без токена' });
@@ -570,9 +578,9 @@ test('дизайн: проверка согласованности — прив
     await raws.getByRole('button', { name: 'В токен' }).click();
     await check.getByLabel('Имя нового токена').fill('accent');
     await check.getByLabel('Имя нового токена').press('Enter');
-    await expect.poll(() => node('tag')?.fill).toBe('$accent');
-    expect(node('tag2')?.fill).toBe('$accent');
-    expect(read().variables.accent).toEqual({ type: 'color', value: '#123456' });
+    await expect.poll(async () => (await node('tag'))?.fill).toBe('$accent');
+    expect((await node('tag2'))?.fill).toBe('$accent');
+    expect((await read()).variables.accent).toEqual({ type: 'color', value: '#123456' });
     await expect(check).toContainText('Всё по системе');
 
     // Агент: design_lint видит и привязывает сам.
@@ -582,8 +590,8 @@ test('дизайн: проверка согласованности — прив
     const input = composer(page);
     await input.fill('ДИЗАЙН_ПРОВЕРКА');
     await input.press('Enter');
-    await expect.poll(() => node('page')?.fill, { timeout: 30_000 }).toBe('$brand');
-    expect(node('card')?.fill).toBe('$brand');
+    await expect.poll(async () => (await node('page'))?.fill, { timeout: 30_000 }).toBe('$brand');
+    expect((await node('card'))?.fill).toBe('$brand');
     await panel(page, 'Чат');
     await expect(page.locator('.design-side-chat .chat-msg.is-assistant').last()).toContainText('Привязано к токенам: 4 мест');
     expect(l.errors).toEqual([]);
@@ -629,7 +637,7 @@ test('дизайн: свойства — растянуть и по содерж
     }),
   );
   type N = Record<string, unknown> & { children?: N[] };
-  const node = (id: string) => {
+  const node = async (id: string) => {
     const walk = (l: N[]): N | undefined => {
       for (const n of l) {
         if (n.id === id) return n;
@@ -637,7 +645,7 @@ test('дизайн: свойства — растянуть и по содерж
         if (r) return r;
       }
     };
-    return walk((JSON.parse(fs.readFileSync(file, 'utf8')) as { children: N[] }).children);
+    return walk((JSON.parse(await onDisk(page, file)) as { children: N[] }).children);
   };
   const l = await launch(box);
   const { page } = l;
@@ -661,69 +669,69 @@ test('дизайн: свойства — растянуть и по содерж
     // Растянуть по ширине — в раскладке родителя; фрейм — по содержимому по высоте.
     await pick(/Колонка/, /Полоса/);
     await inspector.getByRole('radio', { name: 'Растянуть по ширине' }).click();
-    await expect.poll(() => node('bar')?.width).toBe('fill_container');
+    await expect.poll(async () => (await node('bar'))?.width).toBe('fill_container');
     await pick(/Колонка/);
     await inspector.getByRole('radio', { name: 'Высота по содержимому' }).click();
-    await expect.poll(() => node('col')?.height).toBe('fit_content');
+    await expect.poll(async () => (await node('col'))?.height).toBe('fit_content');
 
     // Свободная раскладка: выровнять по правому краю и по низу родителя.
     await pick(/Свободный/, /Точка/);
     await inspector.getByRole('button', { name: 'По правому краю' }).click();
-    await expect.poll(() => node('dot')?.x).toBe(250);
+    await expect.poll(async () => (await node('dot'))?.x).toBe(250);
     await inspector.getByRole('button', { name: 'По низу' }).click();
-    await expect.poll(() => node('dot')?.y).toBe(150);
+    await expect.poll(async () => (await node('dot'))?.y).toBe(150);
 
     // Скругление по углам: четыре поля, правим один угол.
     await inspector.getByRole('button', { name: 'Скругление по углам' }).click();
-    await expect.poll(() => node('dot')?.cornerRadius).toEqual([0, 0, 0, 0]);
+    await expect.poll(async () => (await node('dot'))?.cornerRadius).toEqual([0, 0, 0, 0]);
     await inspector.getByLabel('Скругление: правый нижний').fill('12');
     await inspector.getByLabel('Скругление: правый нижний').press('Enter');
-    await expect.poll(() => node('dot')?.cornerRadius).toEqual([0, 0, 12, 0]);
+    await expect.poll(async () => (await node('dot'))?.cornerRadius).toEqual([0, 0, 12, 0]);
 
     // Слои заливки: второй поверх, его можно скрыть.
     await inspector.getByRole('button', { name: 'Ещё заливка' }).click();
     await page.getByRole('menuitem', { name: 'Цвет', exact: true }).click();
     await expect
-      .poll(() => node('dot')?.fill)
+      .poll(async () => (await node('dot'))?.fill)
       .toEqual([
         { type: 'color', color: '#000000' },
         { type: 'color', color: '#FFFFFF80' },
       ]);
     await inspector.getByRole('button', { name: 'Скрыть заливку 2' }).click();
-    await expect.poll(() => (node('dot')?.fill as { enabled?: boolean }[] | undefined)?.[1]?.enabled).toBe(false);
+    await expect.poll(async () => ((await node('dot'))?.fill as { enabled?: boolean }[] | undefined)?.[1]?.enabled).toBe(false);
 
     // Эффекты: тень и размытие фона.
     await inspector.getByRole('button', { name: 'Добавить эффект' }).click();
     await page.getByRole('menuitem', { name: 'Тень', exact: true }).click();
-    await expect.poll(() => (node('dot')?.effect as { type?: string } | undefined)?.type).toBe('shadow');
+    await expect.poll(async () => ((await node('dot'))?.effect as { type?: string } | undefined)?.type).toBe('shadow');
     await inspector.getByRole('button', { name: 'Добавить эффект' }).click();
     await page.getByRole('menuitem', { name: 'Размытие фона' }).click();
     await expect
-      .poll(() => ((node('dot')?.effect ?? []) as { type: string }[]).map?.((e) => e.type))
+      .poll(async () => (((await node('dot'))?.effect ?? []) as { type: string }[]).map?.((e) => e.type))
       .toEqual(['shadow', 'background_blur']);
     await inspector.getByLabel('Размытие фона: радиус').fill('24');
     await inspector.getByLabel('Размытие фона: радиус').press('Enter');
-    await expect.poll(() => (node('dot')?.effect as { radius?: number }[] | undefined)?.[1]?.radius).toBe(24);
+    await expect.poll(async () => ((await node('dot'))?.effect as { radius?: number }[] | undefined)?.[1]?.radius).toBe(24);
 
     // Отразить и повернуть на 90° по часовой (в .pen поворот — против часовой).
     await inspector.getByRole('button', { name: 'Отразить по горизонтали' }).click();
-    await expect.poll(() => node('dot')?.flipX).toBe(true);
+    await expect.poll(async () => (await node('dot'))?.flipX).toBe(true);
     await inspector.getByRole('button', { name: 'Повернуть на 90° по часовой' }).click();
-    await expect.poll(() => node('dot')?.rotation).toBe(270);
+    await expect.poll(async () => (await node('dot'))?.rotation).toBe(270);
 
     // Внутренняя тень и слой градиента с углом.
     await inspector.getByRole('button', { name: 'Добавить эффект' }).click();
     await page.getByRole('menuitem', { name: 'Внутренняя тень' }).click();
     await expect
-      .poll(() => ((node('dot')?.effect ?? []) as { shadowType?: string }[]).map?.((e) => e.shadowType))
+      .poll(async () => (((await node('dot'))?.effect ?? []) as { shadowType?: string }[]).map?.((e) => e.shadowType))
       .toEqual(['outer', undefined, 'inner']);
     await inspector.getByRole('button', { name: 'Ещё заливка' }).click();
     await page.getByRole('menuitem', { name: 'Линейный градиент' }).click();
-    await expect.poll(() => (node('dot')?.fill as { type?: string }[] | undefined)?.[2]?.type).toBe('gradient');
+    await expect.poll(async () => ((await node('dot'))?.fill as { type?: string }[] | undefined)?.[2]?.type).toBe('gradient');
     await inspector.getByRole('button', { name: 'Градиент: заливку 3' }).click();
     await inspector.getByLabel('Угол градиента: заливку 3').fill('90');
     await inspector.getByLabel('Угол градиента: заливку 3').press('Enter');
-    await expect.poll(() => (node('dot')?.fill as { rotation?: number }[] | undefined)?.[2]?.rotation).toBe(90);
+    await expect.poll(async () => ((await node('dot'))?.fill as { rotation?: number }[] | undefined)?.[2]?.rotation).toBe(90);
 
     // Обводка — слоями: добавить и ещё один.
     await inspector
@@ -732,27 +740,27 @@ test('дизайн: свойства — растянуть и по содерж
       .getByRole('button', { name: 'Добавить' })
       .first()
       .click();
-    await expect.poll(() => node('dot')?.stroke).toBe('#000000');
+    await expect.poll(async () => (await node('dot'))?.stroke).toBe('#000000');
     await inspector.getByRole('button', { name: 'Ещё обводка' }).click();
     await page.getByRole('menuitem', { name: 'Цвет', exact: true }).click();
-    await expect.poll(() => (node('dot')?.stroke as unknown[] | undefined)?.length).toBe(2);
+    await expect.poll(async () => ((await node('dot'))?.stroke as unknown[] | undefined)?.length).toBe(2);
 
     // В раскладке: блок вне раскладки — своё место; поля фрейма — по сторонам.
     await pick(/Колонка/, /Полоса/);
     await inspector.getByLabel('Вне раскладки (своё место)').click();
-    await expect.poll(() => node('bar')?.layoutPosition).toBe('absolute');
-    expect(typeof node('bar')?.x).toBe('number');
+    await expect.poll(async () => (await node('bar'))?.layoutPosition).toBe('absolute');
+    expect(typeof (await node('bar'))?.x).toBe('number');
     await pick(/Колонка/);
     await inspector.getByRole('button', { name: 'Поля по сторонам' }).click();
-    await expect.poll(() => node('col')?.padding).toEqual([0, 0, 0, 0]);
+    await expect.poll(async () => (await node('col'))?.padding).toEqual([0, 0, 0, 0]);
     await inspector.getByLabel('Поля слева').fill('24');
     await inspector.getByLabel('Поля слева').press('Enter');
-    await expect.poll(() => node('col')?.padding).toEqual([0, 0, 0, 24]);
+    await expect.poll(async () => (await node('col'))?.padding).toEqual([0, 0, 0, 24]);
 
     // Обрезка содержимого — у фрейма.
     await pick(/Свободный/);
     await inspector.getByLabel('Обрезать содержимое по рамке').click();
-    await expect.poll(() => node('free')?.clip).toBe(true);
+    await expect.poll(async () => (await node('free'))?.clip).toBe(true);
 
     // Экспорт PNG в 3×: имя файла с масштабом.
     const out = path.join(box.root, 'free@3x.png');
@@ -864,9 +872,9 @@ test('дизайн: правка мышью — перетаскивание, р
   fs.writeFileSync(file, JSON.stringify(PEN, null, 2));
   const l = await launch(box);
   const { page } = l;
-  const disk = () => JSON.parse(fs.readFileSync(file, 'utf8')) as typeof PEN;
-  const btn = () =>
-    disk().children[0].children.find((c) => c.id === 'btn01') as
+  const disk = async () => JSON.parse(await onDisk(page, file)) as typeof PEN;
+  const btn = async () =>
+    (await disk()).children[0].children.find((c) => c.id === 'btn01') as
       { x: number; y: number; width: number; height: number; fill: string } | undefined;
   try {
     await page.getByRole('button', { name: 'Проекты' }).click();
@@ -896,7 +904,7 @@ test('дизайн: правка мышью — перетаскивание, р
     await page.mouse.move(p.x + 50 * p.zoom, p.y, { steps: 4 });
     await page.mouse.move(p.x + 100 * p.zoom, p.y, { steps: 4 });
     await page.mouse.up();
-    await expect.poll(() => btn()?.x).toBe(140);
+    await expect.poll(async () => (await btn())?.x).toBe(140);
     const inspector = page.getByRole('complementary', { name: 'Свойства' });
     await expect(inspector.getByLabel('Имя')).toHaveValue('Кнопка');
 
@@ -906,7 +914,7 @@ test('дизайн: правка мышью — перетаскивание, р
     await page.mouse.down();
     await page.mouse.move(se.x + 40 * se.zoom, se.y + 12 * se.zoom, { steps: 4 });
     await page.mouse.up();
-    await expect.poll(() => [btn()?.width, btn()?.height]).toEqual([240, 60]);
+    await expect.poll(async () => [(await btn())?.width, (await btn())?.height]).toEqual([240, 60]);
 
     // Стрелки: Shift — по 10.
     await page
@@ -914,23 +922,23 @@ test('дизайн: правка мышью — перетаскивание, р
       .getByRole('button', { name: /Кнопка/ })
       .click();
     await page.keyboard.press('Shift+ArrowDown');
-    await expect.poll(() => btn()?.y).toBe(130);
+    await expect.poll(async () => (await btn())?.y).toBe(130);
 
     // Инспектор: заливка и ширина — по Enter.
     await inspector.getByLabel('Цвет заливки', { exact: true }).fill('#FF0000');
     await inspector.getByLabel('Цвет заливки', { exact: true }).press('Enter');
-    await expect.poll(() => btn()?.fill).toBe('#FF0000');
+    await expect.poll(async () => (await btn())?.fill).toBe('#FF0000');
     await inspector.getByLabel('Ширина', { exact: true }).fill('300');
     await inspector.getByLabel('Ширина', { exact: true }).press('Enter');
-    await expect.poll(() => btn()?.width).toBe(300);
+    await expect.poll(async () => (await btn())?.width).toBe(300);
 
     // ⌘Z — назад ширину, ⇧⌘Z — снова.
     const mod = process.platform === 'darwin' ? 'Meta' : 'Control';
     await page.locator('aside.design-layers').click({ position: { x: 60, y: 5 } });
     await page.keyboard.press(`${mod}+z`);
-    await expect.poll(() => btn()?.width).toBe(240);
+    await expect.poll(async () => (await btn())?.width).toBe(240);
     await page.keyboard.press(`${mod}+Shift+z`);
-    await expect.poll(() => btn()?.width).toBe(300);
+    await expect.poll(async () => (await btn())?.width).toBe(300);
 
     // Текст — двойным кликом по нему на холсте.
     const t = await at(40 + 20, 40 + 16);
@@ -938,7 +946,7 @@ test('дизайн: правка мышью — перетаскивание, р
     const edit = page.getByRole('textbox', { name: 'Текст блока' });
     await edit.fill('Здравствуйте');
     await edit.press(`${mod}+Enter`);
-    await expect.poll(() => disk().children[0].children.find((c) => c.id === 'ttl01')?.content).toBe('Здравствуйте');
+    await expect.poll(async () => (await disk()).children[0].children.find((c) => c.id === 'ttl01')?.content).toBe('Здравствуйте');
 
     // ⌘D — копия кнопки со сдвигом; Delete — удалить копию; скрыть — в инспекторе.
     await page
@@ -948,18 +956,17 @@ test('дизайн: правка мышью — перетаскивание, р
       .click();
     await page.locator('aside.design-layers').click({ position: { x: 60, y: 5 } });
     await page.keyboard.press(`${mod}+d`);
-    await expect.poll(() => disk().children[0].children.length).toBe(3);
-    const copy = disk().children[0].children[2] as { id: string; x: number; name: string };
+    await expect.poll(async () => (await disk()).children[0].children.length).toBe(3);
+    const copy = (await disk()).children[0].children[2] as { id: string; x: number; name: string };
     expect(copy.name).toBe('Кнопка');
     expect(copy.x).toBe(160);
-    await page
-      .locator('.design-tree')
-      .getByRole('button', { name: /Кнопка/ })
-      .last()
-      .click();
+    // Выделить именно копию (по её id) и дождаться выделения — потом Delete.
+    const copyRow = page.locator(`.design-tree .design-layer-row[data-path$="${copy.id}"]`);
+    await copyRow.getByRole('button', { name: /Кнопка/ }).click();
+    await expect(copyRow).toHaveClass(/is-on/);
     await page.locator('aside.design-layers').click({ position: { x: 60, y: 5 } });
     await page.keyboard.press('Delete');
-    await expect.poll(() => disk().children[0].children.length).toBe(2);
+    await expect.poll(async () => (await disk()).children[0].children.length).toBe(2);
     // Удалили — выделение снято: снова фрейм, потом кнопка в слоях.
     await page
       .locator('.design-frames')
@@ -970,7 +977,7 @@ test('дизайн: правка мышью — перетаскивание, р
       .getByRole('button', { name: /Кнопка/ })
       .click();
     await inspector.getByRole('button', { name: 'Скрыть' }).click();
-    await expect.poll(() => (btn() as unknown as { enabled?: boolean })?.enabled).toBe(false);
+    await expect.poll(async () => ((await btn()) as unknown as { enabled?: boolean })?.enabled).toBe(false);
 
     // Блок, скопированный в Pen (HTML с узлами .pen и переменными), — ⌘V на холст, вместе с переменной.
     const penClip = {
@@ -988,8 +995,11 @@ test('дизайн: правка мышью — перетаскивание, р
     await page.keyboard.press('Escape');
     await page.keyboard.press(`${mod}+v`);
     await expect(page.getByRole('status').filter({ hasText: 'Вставлено из Pen' })).toBeVisible();
-    await expect.poll(() => disk().children.some((n) => n.name === 'Из Pen')).toBe(true);
-    expect((disk() as unknown as { variables: Record<string, unknown> }).variables.penBrand).toEqual({ type: 'color', value: '#22AA66' });
+    await expect.poll(async () => (await disk()).children.some((n) => n.name === 'Из Pen')).toBe(true);
+    expect(((await disk()) as unknown as { variables: Record<string, unknown> }).variables.penBrand).toEqual({
+      type: 'color',
+      value: '#22AA66',
+    });
     expect(l.errors).toEqual([]);
   } finally {
     await quit(l);
@@ -1008,8 +1018,8 @@ test('дизайн: картинки — «Выбрать…» в инспект
   );
   const l = await launch(box);
   const { page } = l;
-  const fillOf = (id: string) =>
-    (JSON.parse(fs.readFileSync(file, 'utf8')) as typeof PEN).children[0].children.find((c) => c.id === id)?.fill as unknown;
+  const fillOf = async (id: string) =>
+    (JSON.parse(await onDisk(page, file)) as typeof PEN).children[0].children.find((c) => c.id === id)?.fill as unknown;
   try {
     await page.getByRole('button', { name: 'Проекты' }).click();
     await openRepoProject(page);
@@ -1033,7 +1043,7 @@ test('дизайн: картинки — «Выбрать…» в инспект
     }, png);
     const inspector = page.getByRole('complementary', { name: 'Свойства' });
     await inspector.getByRole('button', { name: /Картинка вместо цвета/ }).click();
-    await expect.poll(() => fillOf('btn01')).toEqual({ type: 'image', url: 'm.assets/photo.png', mode: 'fill' });
+    await expect.poll(async () => await fillOf('btn01')).toEqual({ type: 'image', url: 'm.assets/photo.png', mode: 'fill' });
     expect(fs.existsSync(path.join(box.repo, 'm.assets', 'photo.png'))).toBe(true);
     await expect(inspector).toContainText('photo.png');
 
@@ -1045,10 +1055,100 @@ test('дизайн: картинки — «Выбрать…» в инспект
     await expect(page.locator('.design-side-chat .chat-msg.is-assistant').last()).toContainText('Картинка: m.assets/photo-2.png', {
       timeout: 30_000,
     });
-    await expect.poll(() => (fillOf('btn01') as { url: string }).url).toBe('m.assets/photo-2.png');
+    await expect.poll(async () => ((await fillOf('btn01')) as { url: string }).url).toBe('m.assets/photo-2.png');
     expect(l.errors).toEqual([]);
   } finally {
     await quit(l);
     box.cleanup();
+  }
+});
+
+test('дизайн: сохранение только явно — «Не сохранено», черновик переживает перезапуск, ⌘S, выбросить, конфликт с файлом', async () => {
+  const box = makeSandbox();
+  const file = path.join(box.repo, 's.pen');
+  const original = JSON.stringify(PEN, null, 2);
+  fs.writeFileSync(file, original);
+  type Api = {
+    purpleflow: {
+      design: {
+        apply(f: string, s: string, ops: unknown[]): Promise<unknown>;
+        open(f: string): Promise<{ raw: { children: { children: { content?: string }[] }[] } }>;
+        close(f: string): Promise<void>;
+      };
+    };
+  };
+  const edit = (page: Page, content: string) =>
+    page.evaluate(
+      ([f, c]) => (window as unknown as Api).purpleflow.design.apply(f, 'e2e', [{ op: 'set', path: 'ttl01', props: { content: c } }]),
+      [file, content],
+    );
+  const live = (page: Page) =>
+    page.evaluate(async (f) => {
+      const api = (window as unknown as Api).purpleflow.design;
+      const r = await api.open(f);
+      await api.close(f);
+      return r.raw.children[0].children[0].content;
+    }, file);
+  const openSession = async (page: Page) => {
+    await page.getByRole('button', { name: 'Проекты' }).click();
+    await openRepoProject(page);
+    await page.getByRole('button', { name: 'Создать', exact: true }).first().click();
+    await page.getByRole('menuitem', { name: /Дизайн/ }).click();
+    await page
+      .getByRole('list', { name: 'Макеты в проекте' })
+      .getByRole('button', { name: /s\.pen/ })
+      .click();
+    await expect(page.locator('canvas.design-canvas')).toBeVisible();
+  };
+  let l = await launch(box);
+  try {
+    await openSession(l.page);
+    await expect(l.page.getByRole('status', { name: 'Сохранено' })).toBeVisible();
+    // Правка — только в сессии: файл не тронут, в шапке «Не сохранено».
+    await edit(l.page, 'Черновик');
+    await expect(l.page.getByRole('status', { name: 'Не сохранено' })).toBeVisible();
+    await l.page.waitForTimeout(2000);
+    expect(fs.readFileSync(file, 'utf8')).toBe(original);
+  } finally {
+    await quit(l);
+  }
+  // Перезапуск: несохранённое на месте (черновик), файл всё ещё прежний.
+  expect(fs.readFileSync(file, 'utf8')).toBe(original);
+  l = await launch(box);
+  const { page } = l;
+  try {
+    await openSession(page);
+    await expect(page.getByRole('status', { name: 'Не сохранено' })).toBeVisible();
+    expect(await live(page)).toBe('Черновик');
+    // «Сохранить» — в файл.
+    await page.getByRole('button', { name: 'Сохранить', exact: true }).click();
+    await expect(page.getByRole('status', { name: 'Сохранено' })).toBeVisible();
+    expect(fs.readFileSync(file, 'utf8')).toContain('"content": "Черновик"');
+    // ⌘S — то же.
+    await edit(page, 'Через клавиши');
+    await expect(page.getByRole('status', { name: 'Не сохранено' })).toBeVisible();
+    await page.keyboard.press('ControlOrMeta+s');
+    await expect(page.getByRole('status', { name: 'Сохранено' })).toBeVisible();
+    expect(fs.readFileSync(file, 'utf8')).toContain('"content": "Через клавиши"');
+    const saved = fs.readFileSync(file, 'utf8');
+    // Выбросить несохранённое — как на диске.
+    await edit(page, 'Лишнее');
+    await page.getByRole('button', { name: 'Не сохранять' }).click();
+    await page.getByRole('button', { name: 'Да, выбросить' }).click();
+    await expect(page.getByRole('status', { name: 'Сохранено' })).toBeVisible();
+    expect(await live(page)).toBe('Через клавиши');
+    expect(fs.readFileSync(file, 'utf8')).toBe(saved);
+    // Файл изменили снаружи поверх несохранённого — не затираем, а спрашиваем.
+    await edit(page, 'Моё');
+    await expect(page.getByRole('status', { name: 'Не сохранено' })).toBeVisible();
+    fs.writeFileSync(file, saved.replace('Через клавиши', 'Снаружи'));
+    await expect(page.getByRole('status', { name: 'Файл изменён снаружи' })).toBeVisible();
+    expect(await live(page)).toBe('Моё');
+    await page.getByRole('button', { name: 'Взять с диска' }).click();
+    await expect(page.getByRole('status', { name: 'Сохранено' })).toBeVisible();
+    expect(await live(page)).toBe('Снаружи');
+    expect(l.errors).toEqual([]);
+  } finally {
+    await quit(l);
   }
 });

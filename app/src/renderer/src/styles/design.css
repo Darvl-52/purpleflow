@@ -2519,3 +2519,74 @@ body.is-scrubbing {
   display: flex;
   gap: 6px;
 }
+
+/* ——— Запись на диск: «Сохранено» / «Не сохранено» и «Сохранить» в шапке сессии ——— */
+.design-save {
+  display: inline-flex;
+  gap: 2px;
+  align-items: center;
+  flex: none;
+  height: 24px;
+  font-size: var(--fs-12);
+  white-space: nowrap;
+}
+.design-save.is-saved {
+  gap: 4px;
+  padding: 0 8px;
+  color: var(--text-4);
+}
+.design-save-label {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  padding: 0 6px 0 8px;
+  color: var(--text-2);
+}
+.design-save-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.design-save.is-error .design-save-label,
+.design-save.is-conflict .design-save-label {
+  color: var(--err);
+}
+.design-save.is-error .design-save-dot,
+.design-save.is-conflict .design-save-dot {
+  background: var(--err);
+}
+.design-dock .design-save-btn {
+  display: inline-flex;
+  gap: 5px;
+  width: auto;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: var(--r-pill);
+  color: var(--text-1);
+  background: var(--accent-wash);
+  font-size: var(--fs-12);
+}
+.design-dock .design-save-btn:hover {
+  background: var(--accent);
+  color: #fff;
+}
+.design-dock .design-save-btn.is-quiet {
+  width: 24px;
+  padding: 0;
+  justify-content: center;
+  color: var(--text-3);
+  background: none;
+}
+.design-dock .design-save-btn.is-quiet:hover {
+  background: var(--bg-5);
+  color: var(--text-1);
+}
+.design-dock .design-save-btn.is-danger {
+  color: var(--err);
+  background: var(--err-wash);
+}
+.design-dock .design-save-btn.is-danger:hover {
+  color: #fff;
+  background: var(--err);
+}

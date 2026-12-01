@@ -41,15 +41,24 @@ interface Live {
   history: Batch[];
   /** Отменённые правки человека по сессиям — для повтора (⇧⌘Z); новая правка сессии его очищает. */
   redo: Map<string, Batch[]>;
-  saveTimer: NodeJS.Timeout | null;
+  /** Сколько пачек журнала уже на диске: «Не сохранять» выкидывает остальные (иначе отмена потом откатывала бы несуществующее). */
+  savedHistory: number;
+  draftTimer: NodeJS.Timeout | null;
   /** Текст, который записали мы сами: событие fs.watch от своей записи не считается правкой снаружи. */
   lastText: string;
   watcher: fs.FSWatcher | null;
   refs: number;
+  /**
+   * Записан ли документ на диск. Автосохранения нет — только «Сохранить» (⌘S): saved — как на диске, dirty — есть
+   * несохранённые правки, error — запись не удалась, conflict — файл изменили снаружи поверх несохранённого.
+   */
+  saveState: SaveState;
+  saveError: string | null;
   /** Номер загрузки: файл закрыли и открыли снова — версии начинаются заново, а номер другой. */
   gen: number;
 }
 let loads = 0;
+export type SaveState = 'saved' | 'dirty' | 'error' | 'conflict';
 
 export type DesignEvent =
   | { type: 'ops'; file: string; version: number; batch: Omit<Batch, 'inverse'> }
@@ -64,6 +73,17 @@ const emit = (e: DesignEvent) => getWin()?.send('design:event', e);
 const historyFile = (file: string) =>
   path.join(app.getPath('userData'), 'data', 'designs', `${crypto.createHash('sha1').update(file).digest('hex').slice(0, 16)}.jsonl`);
 
+/** Черновик несохранённого: правки переживают перезапуск, а сам файл меняется только по «Сохранить». */
+const draftFile = (file: string) => historyFile(file).replace(/\.jsonl$/, '.draft.json');
+const sha = (text: string) => crypto.createHash('sha1').update(text).digest('hex');
+interface Draft {
+  /** хэш файла на диске, поверх которого правки: файл с тех пор менялся — конфликт */
+  base: string;
+  /** несохранённые пачки журнала (по id) — «Выбросить» уберёт их из журнала */
+  unsaved: string[];
+  raw: RawPen;
+}
+
 function load(file: string): Live {
   const cur = docs.get(file);
   if (cur) return cur;
@@ -77,14 +97,20 @@ function load(file: string): Live {
     format: penFormat(text),
     version: 0,
     nodeVersion: new Map(),
-    history: readHistory(file),
+    history: [],
     redo: new Map(),
-    saveTimer: null,
+    savedHistory: 0,
+    draftTimer: null,
     lastText: text,
     watcher: null,
     refs: 0,
+    saveState: 'saved',
+    saveError: null,
     gen: ++loads,
   };
+  live.history = readHistory(file);
+  live.savedHistory = live.history.length;
+  restoreDraft(live);
   watch(live);
   docs.set(file, live);
   return live;
@@ -113,19 +139,118 @@ function appendHistory(file: string, b: Batch) {
   }
 }
 
-function scheduleSave(live: Live) {
-  if (live.saveTimer) clearTimeout(live.saveTimer);
-  live.saveTimer = setTimeout(() => save(live), 500);
+/** Черновик прошлого запуска — поверх файла: несохранённые правки на месте, файл не тронут. */
+function restoreDraft(live: Live) {
+  let d: Draft;
+  try {
+    d = JSON.parse(fs.readFileSync(draftFile(live.file), 'utf8')) as Draft;
+  } catch {
+    return;
+  }
+  if (!d?.raw || !Array.isArray(d.raw.children)) return;
+  live.raw = d.raw;
+  const unsaved = new Set(d.unsaved ?? []);
+  const first = live.history.findIndex((b) => unsaved.has(b.id));
+  live.savedHistory = first < 0 ? live.history.length : first;
+  live.saveState = d.base === sha(live.lastText) ? 'dirty' : 'conflict';
+  live.saveError = live.saveState === 'conflict' ? 'Файл изменили снаружи, а здесь есть несохранённые правки' : null;
 }
-function save(live: Live) {
-  if (live.saveTimer) clearTimeout(live.saveTimer);
-  live.saveTimer = null;
+/** Записать черновик сейчас (выход, отложенная запись после правок). */
+function writeDraft(live: Live) {
+  if (live.draftTimer) clearTimeout(live.draftTimer);
+  live.draftTimer = null;
+  if (live.saveState === 'saved') return;
+  const d: Draft = { base: sha(live.lastText), unsaved: live.history.slice(live.savedHistory).map((b) => b.id), raw: live.raw };
+  try {
+    fs.mkdirSync(path.dirname(draftFile(live.file)), { recursive: true });
+    const tmp = `${draftFile(live.file)}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(d));
+    fs.renameSync(tmp, draftFile(live.file));
+  } catch {
+    /* черновик — страховка, не обязанность */
+  }
+}
+function scheduleDraft(live: Live) {
+  if (live.draftTimer) clearTimeout(live.draftTimer);
+  live.draftTimer = setTimeout(() => writeDraft(live), 1500);
+}
+function removeDraft(live: Live) {
+  if (live.draftTimer) clearTimeout(live.draftTimer);
+  live.draftTimer = null;
+  try {
+    fs.rmSync(draftFile(live.file), { force: true });
+  } catch {
+    /* нет — и хорошо */
+  }
+}
+
+/** Состояние записи — окну: в шапке сессии «Сохранено / Не сохранено» и кнопка «Сохранить». */
+function setSaveState(live: Live, state: SaveState, error: string | null = null) {
+  if (live.saveState === state && live.saveError === error) return;
+  live.saveState = state;
+  live.saveError = error;
+  getWin()?.send('design:save-state', { file: live.file, state, error });
+}
+/** Правка в памяти — на диск только по «Сохранить». Конфликт с файлом снаружи остаётся конфликтом до решения. */
+function markDirty(live: Live) {
+  if (live.saveState === 'saved') setSaveState(live, 'dirty');
+  scheduleDraft(live);
+}
+/** Записать на диск (атомарно). Не бросает: ошибка записи — в состоянии, правки остаются в памяти. */
+function save(live: Live): boolean {
   const text = stringifyPen(live.raw, live.format);
-  if (text === live.lastText) return;
-  const tmp = `${live.file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, text);
-  fs.renameSync(tmp, live.file);
+  if (text !== live.lastText) {
+    const tmp = `${live.file}.${process.pid}.tmp`;
+    try {
+      fs.writeFileSync(tmp, text);
+      fs.renameSync(tmp, live.file);
+    } catch (e) {
+      try {
+        fs.rmSync(tmp, { force: true });
+      } catch {
+        /* временного файла могло и не быть */
+      }
+      setSaveState(live, 'error', e instanceof Error ? e.message : String(e));
+      return false;
+    }
+    live.lastText = text;
+  }
+  live.savedHistory = live.history.length;
+  removeDraft(live);
+  setSaveState(live, 'saved');
+  return true;
+}
+/** Выбросить несохранённое: документ — снова как на диске, пачки после сохранения — из журнала. */
+function revert(live: Live): void {
+  let text: string;
+  try {
+    text = fs.readFileSync(live.file, 'utf8');
+  } catch (e) {
+    setSaveState(live, 'error', e instanceof Error ? e.message : String(e));
+    return;
+  }
+  const raw = JSON.parse(text) as RawPen;
+  if (!Array.isArray(raw.children)) throw new Error('Это не макет .pen: нет children');
+  dropUnsaved(live);
+  removeDraft(live);
+  live.raw = raw;
+  live.format = penFormat(text);
   live.lastText = text;
+  live.version++;
+  for (const n of raw.children) if (n.id) live.nodeVersion.set(n.id, live.version);
+  setSaveState(live, 'saved');
+  emit({ type: 'reset', file: live.file, version: live.version, raw, reason: 'external' });
+}
+/** Пачки журнала, которых нет на диске, — прочь (из памяти и из файла журнала). */
+function dropUnsaved(live: Live) {
+  if (live.history.length === live.savedHistory) return;
+  live.history = live.history.slice(0, live.savedHistory);
+  live.redo.clear();
+  try {
+    fs.writeFileSync(historyFile(live.file), live.history.map((b) => `${JSON.stringify(b)}\n`).join(''));
+  } catch {
+    /* журнал — удобство, не обязанность */
+  }
 }
 
 function watch(live: Live) {
@@ -141,9 +266,12 @@ function watch(live: Live) {
     try {
       const raw = JSON.parse(text) as RawPen;
       if (!Array.isArray(raw.children)) return;
-      // Правка снаружи побеждает несохранённое: файл на диске — то, что человек видит в git.
-      if (live.saveTimer) clearTimeout(live.saveTimer);
-      live.saveTimer = null;
+      // Несохранённое не затираем: пусть человек решит — «Сохранить» перезапишет файл, «Взять с диска» возьмёт его.
+      if (live.saveState !== 'saved') {
+        setSaveState(live, 'conflict', 'Файл изменили снаружи, а здесь есть несохранённые правки');
+        writeDraft(live);
+        return;
+      }
       live.raw = raw;
       live.format = penFormat(text);
       live.lastText = text;
@@ -189,7 +317,7 @@ export function applyBatch(file: string, o: { session: string; by: 'human' | 'ag
   live.history.push(batch);
   if (o.by === 'human') live.redo.delete(o.session);
   appendHistory(file, batch);
-  scheduleSave(live);
+  markDirty(live);
   const { inverse: _drop, ...pub } = batch;
   void _drop;
   emit({ type: 'ops', file, version: live.version, batch: pub });
@@ -226,7 +354,7 @@ export function undo(
   }
   if (!o.turn) live.redo.set(o.session, [...(live.redo.get(o.session) ?? []), ...mine]);
   live.version++;
-  scheduleSave(live);
+  markDirty(live);
   emit({ type: 'reset', file, version: live.version, raw: live.raw, reason: 'undo' });
   return { ok: true, version: live.version };
 }
@@ -258,12 +386,31 @@ export function registerDesignIpc(win: () => WebContents | null) {
     live.refs++;
     return { raw: live.raw, version: live.version };
   });
+  ipcMain.handle('design:save-state', (_e, file: string) => {
+    const live = docs.get(file);
+    return live ? { state: live.saveState, error: live.saveError } : { state: 'saved', error: null };
+  });
+  // «Сохранить» и ⌘S — единственный путь на диск.
+  ipcMain.handle('design:save', (_e, file: string) => {
+    const live = docs.get(file);
+    if (!live) return { state: 'saved', error: null };
+    save(live);
+    return { state: live.saveState, error: live.saveError };
+  });
+  // «Не сохранять» / «Взять с диска»: несохранённое — прочь, документ — как на диске.
+  ipcMain.handle('design:revert', (_e, file: string) => {
+    const live = docs.get(file);
+    if (!live) return { state: 'saved', error: null };
+    revert(live);
+    return { state: live.saveState, error: live.saveError };
+  });
   ipcMain.handle('design:close', (_e, file: string) => {
     const live = docs.get(file);
     if (!live) return;
     live.refs = Math.max(0, live.refs - 1);
-    if (!live.refs) {
-      save(live);
+    // С несохранённым документ остаётся в памяти: вернётесь в сессию — правки на месте, при выходе спросим.
+    if (!live.refs && live.saveState !== 'saved') writeDraft(live);
+    if (!live.refs && live.saveState === 'saved') {
       live.watcher?.close();
       docs.delete(file);
     }
@@ -344,15 +491,9 @@ export function registerDesignIpc(win: () => WebContents | null) {
   });
 }
 
-/** Перед выходом — несохранённое на диск. */
-export function flushDesigns() {
-  for (const live of docs.values()) {
-    try {
-      save(live);
-    } catch {
-      /* файл недоступен — ничего не поделать */
-    }
-  }
+/** Перед выходом: несохранённое — в черновики (без вопросов): при следующем запуске правки на месте, файл не тронут. */
+export function persistDrafts() {
+  for (const live of docs.values()) writeDraft(live);
 }
 
 // ——— Отрисовка через окно (скриншоты и экспорт для агента) ———

@@ -31,7 +31,7 @@ import { isSamePage, isWebUrl } from '../shared/urls';
 import type { UpdateState } from '../shared/update';
 import { errorReportingActive, initErrorReporting } from './error-reporting';
 import { chatWebBridge, registerChatTab, startChatWeb } from './chatweb';
-import { designBridge, flushDesigns, registerDesignIpc, startDesignMcp } from './design';
+import { designBridge, persistDrafts, registerDesignIpc, startDesignMcp } from './design';
 import { fetchMedia, mediaModels } from './media';
 import { killAllTerminals, killTerminal, openTerminal, resizeTerminal, writeTerminal } from './terminal';
 import { ignoreClosedOutput } from './stdio';
@@ -727,7 +727,8 @@ app.on('before-quit', (e) => {
   if (quitting) return;
   e.preventDefault();
   quitting = true;
-  flushDesigns();
+  // Несохранённые макеты — в черновики: переживут перезапуск, файл меняется только по «Сохранить».
+  persistDrafts();
   void Promise.allSettled([stopHost(), flushUsageEvents()]).then(() => app.quit());
 });
 
