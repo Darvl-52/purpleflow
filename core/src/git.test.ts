@@ -345,3 +345,32 @@ test('stash: push упал, а дерево не сброшено — ошибк
   assert.equal(g('stash', 'list').trim(), '', 'осиротевшей записи в списке нет');
   assert.deepEqual(g('status', '--porcelain', '--untracked-files=all').trimEnd().split('\n').sort(), [' M a.txt', '?? new.txt']);
 });
+
+test('stash после диффа для ревью: новый файл прячется и возвращается (без «not uptodate»)', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'purpleflow-stash-ita-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const g = (...a: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd: dir }).toString();
+  g('init', '-q', '-b', 'main');
+  g('config', 'core.autocrlf', 'false');
+  fs.writeFileSync(path.join(dir, 'a.txt'), 'a\n');
+  g('add', '-A');
+  g('commit', '-qm', 'init');
+  const base = g('rev-parse', 'HEAD').trim();
+  fs.mkdirSync(path.join(dir, 'openspec/changes/x'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'openspec/changes/x/proposal.md'), 'план\n');
+  fs.writeFileSync(path.join(dir, 'openspec/changes/x/run.json'), '{}\n');
+  const git = new Git('git', process.env);
+
+  // Дифф для ревьюера видит новый файл, но индекс рабочей копии не трогает.
+  assert.match(await git.diffText(dir, base), /proposal\.md/);
+  assert.doesNotMatch(g('status', '--porcelain'), /^ A /m, 'в индексе нет пометок add -N');
+
+  // Пометку мог оставить и агент — stash всё равно проходит.
+  g('add', '-N', 'openspec/changes/x/proposal.md');
+  const sha = await git.stashExcept(dir, 'проба', ['openspec/changes/**/run.json']);
+  assert.ok(sha);
+  assert.ok(!fs.existsSync(path.join(dir, 'openspec/changes/x/proposal.md')), 'новый файл спрятан');
+  assert.ok(fs.existsSync(path.join(dir, 'openspec/changes/x/run.json')), 'run.json на месте');
+  await git.restoreStash(dir, sha);
+  assert.equal(fs.readFileSync(path.join(dir, 'openspec/changes/x/proposal.md'), 'utf8'), 'план\n', 'файл вернулся');
+});

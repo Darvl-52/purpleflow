@@ -336,7 +336,15 @@ export class Git {
         ]);
       const before = (await this.git(dir, ['stash', 'list', '--format=%H'])).trim().split('\n')[0] ?? '';
       // Было ли что-то в индексе до push: если нет, после сбоя индекс можно смело вернуть к HEAD.
-      const stagedBefore = (await status()).split('\0').some((e) => e.length > 3 && e[0] !== ' ' && e[0] !== '?');
+      const entries = (await status()).split('\0');
+      const stagedBefore = entries.some((e) => e.length > 3 && e[0] !== ' ' && e[0] !== '?');
+      // Файлы, помеченные «git add -N» (статус « A»), stash не берёт: «not uptodate. Cannot merge». Снимаем пометку —
+      // файл снова просто новый, и --include-untracked прячет его, а apply возвращает.
+      const intentToAdd = entries.filter((e) => e.startsWith(' A ')).map((e) => e.slice(3));
+      for (let i = 0; i < intentToAdd.length; i += 500) {
+        const chunk = intentToAdd.slice(i, i + 500).map((f) => `:(literal)${f}`);
+        await this.git(dir, ['reset', '-q', '--', ...chunk], 60_000);
+      }
       const excludes = (await this.stashKeeps(dir, keep)).map((k) => `:(glob,exclude)${k}`);
       const spec = ['.', ...excludes];
       try {
@@ -579,12 +587,23 @@ export class Git {
   /** Унифицированный дифф текстом — для промпта ревьюера. */
   diffText(worktree: string, base: string, excludeGlobs: string[] = [], prefix?: string): Promise<string> {
     return serialized(worktree, async () => {
-      await this.git(worktree, ['add', '-A', '-N']);
-      // prefix — папка репозитория в проекте из нескольких: пути в диффе от общей рабочей папки.
-      const pre = prefix ? [`--src-prefix=a/${prefix}/`, `--dst-prefix=b/${prefix}/`] : [];
-      // quotepath: иначе кириллица в путях приходит восьмеричными кодами в кавычках, и splitDiff не узнаёт файл.
-      const args = ['-c', 'core.quotepath=off', 'diff', '-M', ...pre, base, '--', '.', ...excludeGlobs.map((p) => `:(exclude,glob)${p}`)];
-      return this.git(worktree, args, 60_000);
+      // Новые файлы попадают в дифф только из индекса — помечаем их (add -N) в копии индекса. В настоящем такие
+      // пометки ломали бы git stash («not uptodate. Cannot merge») — проверку тестов на исходном коде.
+      const real = path.resolve(worktree, (await this.git(worktree, ['rev-parse', '--git-path', 'index'])).trim());
+      const index = path.join(os.tmpdir(), `purpleflow-index-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+      const env = { ...this.env, GIT_INDEX_FILE: index };
+      try {
+        if (fs.existsSync(real)) fs.copyFileSync(real, index);
+        else await exec(this.bin, ['read-tree', 'HEAD'], worktree, env);
+        await exec(this.bin, ['add', '-A', '-N'], worktree, env, 60_000);
+        // prefix — папка репозитория в проекте из нескольких: пути в диффе от общей рабочей папки.
+        const pre = prefix ? [`--src-prefix=a/${prefix}/`, `--dst-prefix=b/${prefix}/`] : [];
+        // quotepath: иначе кириллица в путях приходит восьмеричными кодами в кавычках, и splitDiff не узнаёт файл.
+        const args = ['-c', 'core.quotepath=off', 'diff', '-M', ...pre, base, '--', '.', ...excludeGlobs.map((p) => `:(exclude,glob)${p}`)];
+        return await exec(this.bin, args, worktree, env, 60_000);
+      } finally {
+        fs.rmSync(index, { force: true });
+      }
     });
   }
 
