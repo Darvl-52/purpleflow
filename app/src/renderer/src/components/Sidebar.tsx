@@ -288,6 +288,16 @@ export function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle:
     go(path ? { name: 'project', path } : { name: 'projects' });
   };
   const waiting = state.runs.filter((r) => r.status === 'waiting').length;
+  const active = useMemo(() => {
+    const runs = state.runs.filter((r) => r.status === 'running' || r.status === 'queued' || r.status === 'waiting');
+    const chats = state.chats.filter((c) => c.busy);
+    const parts = [
+      runs.length && `задачи: ${runs.length}`,
+      waiting && `ждут вас: ${waiting}`,
+      chats.length && `чаты, где отвечает агент: ${chats.length}`,
+    ].filter(Boolean);
+    return { total: runs.length + chats.length, waiting, title: `В работе — ${parts.join(', ')}. Нажмите, чтобы раскрыть список` };
+  }, [state.runs, state.chats, waiting]);
   const toggleTitle = `${collapsed ? 'Показать' : 'Скрыть'} панель (${bridge.platform === 'darwin' ? '⌘' : 'Ctrl+'}B)`;
   const [menu, setMenu] = useState(false);
   const create = (kind: 'task' | 'chat' | 'design') => {
@@ -319,6 +329,19 @@ export function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle:
         {rail('Новый дизайн', <PenTool size={18} />, () => go({ name: 'design' }), v.name === 'design' && !v.chatId)}
         {rail('Проекты', <FolderGit2 size={18} />, () => go({ name: 'projects' }), v.name === 'projects' || v.name === 'project')}
         <span className="grow" />
+        {/* Что сейчас в работе: задачи (идут, в очереди, ждут вас) и чаты, где агент отвечает. Клик — раскрыть панель со списком. */}
+        {active.total > 0 && (
+          <button
+            type="button"
+            className={`side-rail-active ${active.waiting ? 'is-waiting' : ''}`}
+            aria-label={`В работе: ${active.total}`}
+            title={active.title}
+            onClick={onToggle}
+          >
+            <span className="side-rail-active-ring" aria-hidden />
+            <span className="side-rail-active-num">{active.total}</span>
+          </button>
+        )}
         {noProjects && rail('Как начать?', <Rocket size={18} />, () => go({ name: 'start' }))}
         {rail(
           'Что нового',

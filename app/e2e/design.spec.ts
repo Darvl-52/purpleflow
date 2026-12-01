@@ -1269,6 +1269,8 @@ test('дизайн: очередь сообщений — в ленте чата
     // Очередь — в ленте слева, не над полем на холсте.
     const queue = page.locator('.design-side-chat').getByRole('list', { name: 'Очередь сообщений' });
     await expect(queue.getByRole('listitem')).toHaveCount(1);
+    // Сообщение встало в очередь — агент по-прежнему работает: поле на холсте светится.
+    await expect(page.locator('.design-compose')).toHaveClass(/is-working/);
     await expect(queue).toContainText('В очереди');
     await expect(queue).toContainText('Поправь кнопку');
     await expect(page.locator('.design-compose').getByRole('list', { name: 'Очередь сообщений' })).toHaveCount(0);

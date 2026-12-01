@@ -1029,14 +1029,17 @@ function QueueBar({
           const files = m.attachments?.length ?? 0;
           return (
             <li key={m.id} className="chat-queue-bubble">
-              <p className="chat-queue-body" title={m.text}>
-                {files > 0 && (
-                  <span className="chat-queue-files">
-                    <Paperclip size={11} /> {files}
-                  </span>
-                )}
-                {shown || (files ? 'Вложения' : '')}
-              </p>
+              <div className="chat-queue-body" title={m.text}>
+                {/* Обрезка — на тексте внутри: на самом пузыре с полями четвёртая строка вылезала в нижнее поле. */}
+                <p className="chat-queue-clamp">
+                  {files > 0 && (
+                    <span className="chat-queue-files">
+                      <Paperclip size={11} /> {files}
+                    </span>
+                  )}
+                  {shown || (files ? 'Вложения' : '')}
+                </p>
+              </div>
               <div className="chat-queue-meta">
                 <span className="chat-queue-tag">
                   <Clock size={12} /> В очереди

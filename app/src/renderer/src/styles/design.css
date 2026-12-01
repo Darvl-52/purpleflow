@@ -2676,3 +2676,11 @@ body.is-scrubbing {
 .ds-link.is-danger {
   color: var(--err);
 }
+
+/* Открыт макет и боковая панель свёрнута — фон окна вокруг (угол с кнопками окна, поля у колонки значков) того же
+   цвета, что холст: серая рамка вокруг холста выглядела чужой. Раскрытая панель — как везде, своим фоном окна.
+   Цвет — как UI.canvas в DesignCanvas; сильнее тонировки прозрачного окна (html[data-material] .app). */
+.app.is-design.is-collapsed,
+html[data-material] .app.is-design.is-collapsed {
+  background: #141416;
+}

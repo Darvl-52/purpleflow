@@ -1824,15 +1824,18 @@ body.is-side-resizing webview {
   animation: rise 0.25s var(--ease-soft) both;
 }
 .chat-queue-body {
-  display: -webkit-box;
-  margin: 0;
-  overflow: hidden;
   padding: 10px 16px;
   border: 1px dashed var(--line-3);
   border-radius: 18px 18px 6px 18px;
   color: var(--text-2);
   font-size: 15px;
   line-height: 1.6;
+}
+/* Не больше трёх строк, с многоточием; поля — у пузыря, а не у обрезаемого текста. */
+.chat-queue-clamp {
+  display: -webkit-box;
+  margin: 0;
+  overflow: hidden;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   -webkit-box-orient: vertical;

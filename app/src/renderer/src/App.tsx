@@ -100,7 +100,9 @@ export function App() {
   }
 
   return (
-    <div className={`app os-${bridge.platform} ${collapsed ? 'is-collapsed' : ''} ${fullscreen ? 'is-fullscreen' : ''}`}>
+    <div
+      className={`app os-${bridge.platform} ${collapsed ? 'is-collapsed' : ''} ${fullscreen ? 'is-fullscreen' : ''} ${v.name === 'design' && v.chatId ? 'is-design' : ''}`}
+    >
       <Sidebar collapsed={collapsed} onToggle={toggle} />
       {/* Вкладки браузера чатов: живут здесь, панель «Браузер» только показывает их на своём месте. */}
       <ChatWebHost />

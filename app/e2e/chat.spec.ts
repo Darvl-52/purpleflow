@@ -1015,3 +1015,30 @@ test('чат: агент поднимает приложение проекта 
     await quit(l);
   }
 });
+
+test('свёрнутая панель: внизу — сколько в работе; клик раскрывает панель', async () => {
+  const box = makeSandbox();
+  const l = await launch(box);
+  const { page } = l;
+  try {
+    await page.getByRole('button', { name: 'Создать', exact: true }).click();
+    await page.getByRole('menuitem', { name: /Чат/ }).click();
+    const input = page.locator('.chat-compose textarea');
+    await input.fill('Подумай ДОЛГИЙ_ОТВЕТ');
+    await input.press('Enter');
+    await expect(page.getByRole('button', { name: 'Остановить ответ' })).toBeVisible();
+    await page.getByRole('button', { name: /^Скрыть панель/ }).click();
+    const counter = page.getByRole('button', { name: 'В работе: 1' });
+    await expect(counter).toBeVisible();
+    await expect(counter).toHaveAttribute('title', /чаты, где отвечает агент: 1/);
+    await counter.click();
+    await expect(page.getByRole('button', { name: /^Скрыть панель/ })).toBeVisible();
+    // Ответ пришёл — в свёрнутой панели счётчика больше нет.
+    await page.getByRole('button', { name: 'Остановить ответ' }).click();
+    await page.getByRole('button', { name: /^Скрыть панель/ }).click();
+    await expect(page.getByRole('button', { name: /^В работе/ })).toHaveCount(0);
+    expect(l.errors).toEqual([]);
+  } finally {
+    await quit(l);
+  }
+});

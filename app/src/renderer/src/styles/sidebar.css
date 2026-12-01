@@ -835,3 +835,42 @@ body.is-nav-resizing iframe {
   padding: 0 6px;
   font-size: 10.5px;
 }
+
+/* Свёрнутая панель: сколько сейчас в работе — число в кольце; кто-то ждёт вас — кольцо янтарное. */
+.side-rail-active {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  margin-bottom: 4px;
+  border-radius: 12px;
+  color: var(--text-1);
+}
+.side-rail-active:hover {
+  background: var(--bg-4);
+}
+.side-rail-active-ring {
+  position: absolute;
+  inset: 7px;
+  border: 2px solid color-mix(in srgb, var(--accent) 30%, transparent);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin 1.4s linear infinite;
+}
+.side-rail-active.is-waiting .side-rail-active-ring {
+  border-color: color-mix(in srgb, var(--wait) 35%, transparent);
+  border-top-color: var(--wait);
+}
+.side-rail-active-num {
+  position: relative;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+@media (prefers-reduced-motion: reduce) {
+  .side-rail-active-ring {
+    animation: none;
+  }
+}

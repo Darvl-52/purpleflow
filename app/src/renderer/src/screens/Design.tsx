@@ -492,7 +492,9 @@ function DesignEditor({ chatId }: { chatId: string }) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [hiddenFor, setHiddenFor] = useState<string | null>(null);
   const [hover, setHover] = useState(false);
-  const last = messages.at(-1);
+  // Сообщения в очереди — ещё не ход: последним остаётся ответ агента (иначе, пока он пишет, поле переставало
+  // светиться и пропадал его курсор на холсте — как будто агент закончил).
+  const last = [...messages].reverse().find((m) => !m.queued);
   const reply = last?.role === 'assistant' ? last : null;
   // Открыли сессию — старый ответ всплывашкой не показываем.
   const seeded = useRef(false);
