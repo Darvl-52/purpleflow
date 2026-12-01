@@ -48,12 +48,14 @@ jobs:
       - run: npm run build
 
   e2e:
-    name: Window end-to-end (${{ matrix.os }})
+    name: Window end-to-end (${{ matrix.os }}, ${{ matrix.shard }}/3)
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: ${{ startsWith(github.ref, 'refs/tags/') && fromJSON('["ubuntu-latest", "macos-latest"]') || fromJSON('["ubuntu-latest"]') }}
+        # Тесты окна идут по одному (каждый — своё окно Electron), на раннере это ~40 минут. Три части — параллельно.
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -64,13 +66,13 @@ jobs:
       # Окно настоящее, поэтому на Linux нужен виртуальный дисплей. Экран шире окна тестов (1440×920): на экране xvfb-run
       # по умолчанию (1280×1024) окно сжимается, и вёрстка уходит в узкий режим.
       - if: runner.os == 'Linux'
-        run: xvfb-run -a -s "-screen 0 1920x1080x24" npm run test:e2e
+        run: xvfb-run -a -s "-screen 0 1920x1080x24" npm run test:e2e -w @purpleflow/app -- --shard=${{ matrix.shard }}/3
       - if: runner.os != 'Linux'
-        run: npm run test:e2e
+        run: npm run test:e2e -w @purpleflow/app -- --shard=${{ matrix.shard }}/3
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: e2e-${{ matrix.os }}
+          name: e2e-${{ matrix.os }}-${{ matrix.shard }}
           path: |
             app/e2e-report
             app/e2e-results

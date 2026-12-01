@@ -630,9 +630,34 @@ app.on('web-contents-created', (_e, contents) => {
     const keepWeb = (ev: { preventDefault: () => void }, url: string) => {
       if (!browsable(url)) ev.preventDefault();
     };
-    // Окно прозрачное (vibrancy), и webview его наследует: страница без своего фона просвечивала бы серым.
-    // Белый — на уровне стилей пользователя: свой фон сайта всегда важнее.
-    contents.on('dom-ready', () => void contents.insertCSS('html { background-color: #fff; }', { cssOrigin: 'user' }).catch(() => {}));
+    // Окно прозрачное (vibrancy), и страница без своего фона просвечивала бы серым — подкладываем фон. Не белый
+    // вслепую: у многих сайтов тёмный только body, и белый корень вылезал бы полосой справа под прокруткой. Берём
+    // фон body, нет его — белый. Полоса прокрутки — в стиле PurpleFlow (тонкая, фиолетовая, на прозрачной дорожке),
+    // поверх стилей сайта: в узком «мобильном» размере широкая системная особенно мешала.
+    const style = () => {
+      void contents
+        .insertCSS(
+          `::-webkit-scrollbar { width: 8px !important; height: 8px !important; background: transparent !important; }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent !important; }
+::-webkit-scrollbar-thumb { border: 2px solid transparent !important; border-radius: 8px !important; background: rgba(138, 116, 238, 0.55) !important; background-clip: padding-box !important; }
+::-webkit-scrollbar-thumb:hover { background-color: rgba(138, 116, 238, 0.85) !important; }`,
+        )
+        .catch(() => {});
+      void contents
+        .executeJavaScript(
+          `(() => {
+  const h = document.documentElement, b = document.body;
+  const clear = (c) => !c || c === 'transparent' || /rgba\\([^)]*,\\s*0\\)$/.test(c);
+  if (!clear(getComputedStyle(h).backgroundColor)) return;
+  const bb = b ? getComputedStyle(b).backgroundColor : '';
+  h.style.setProperty('background-color', clear(bb) ? '#fff' : bb);
+})()`,
+        )
+        .catch(() => {});
+    };
+    contents.on('dom-ready', style);
+    // Стили сайта могли догрузиться после dom-ready — фон перепроверяем, когда страница загрузилась.
+    contents.on('did-finish-load', style);
     contents.on('will-navigate', keepWeb);
     contents.on('will-redirect', keepWeb);
     // loadURL из адресной строки вкладки — ни will-navigate, ни will-redirect не срабатывают.

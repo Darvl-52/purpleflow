@@ -68,7 +68,13 @@ export function LimitBars() {
   return (
     <div className="side-limits" aria-label="Лимиты">
       {agents.map((a) => (
-        <AgentRow key={a} name={NAMES[a]} data={limits?.[a] ?? null} absent={missing.includes(a)} />
+        <AgentRow
+          key={a}
+          name={NAMES[a]}
+          data={limits?.[a] ?? null}
+          absent={missing.includes(a)}
+          tool={state.tools?.[a]?.path ? `${state.tools[a]!.path} ${state.tools[a]!.version ?? ''}`.trim() : ''}
+        />
       ))}
       {signedIn && (
         <Row
@@ -95,10 +101,12 @@ export function LimitBars() {
   );
 }
 
-function AgentRow({ name, data, absent }: { name: string; data: AgentLimits | null; absent: boolean }) {
+/** Строка агента; tool — путь и версия CLI (последней строкой подсказки). */
+function AgentRow({ name, data, absent, tool }: { name: string; data: AgentLimits | null; absent: boolean; tool: string }) {
+  const tail = tool ? `\n${tool}` : '';
   if (absent) return <Row name={name} pct={null} status="out" value="не найден" title={`${name} не найден — проверьте в настройках`} />;
   if (!data || !data.windows.length)
-    return <Row name={name} pct={null} status="none" value="—" title={`${name}: лимиты появятся после первого хода`} />;
+    return <Row name={name} pct={null} status="none" value="—" title={`${name}: лимиты появятся после первого хода${tail}`} />;
   // Полоска — по самому загруженному окну; окна без процента (Claude ниже порога) — «в норме».
   const top = [...data.windows].sort((a, b) => (b.pct ?? -1) - (a.pct ?? -1))[0];
   const worst = data.windows.some((w) => w.status === 'out') ? 'out' : data.windows.some((w) => w.status === 'warn') ? 'warn' : 'ok';
@@ -109,6 +117,7 @@ function AgentRow({ name, data, absent }: { name: string; data: AgentLimits | nu
         `${w.name}: ${w.status === 'out' ? 'исчерпан' : w.pct !== null ? `${w.pct}%` : 'в норме'}${w.resetsAt ? `, сброс ${when(w.resetsAt)}` : ''}`,
     ),
     `обновлено ${when(Date.parse(data.at))}`,
+    ...(tool ? [tool] : []),
   ].join('\n');
   return (
     <Row
