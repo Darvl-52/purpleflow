@@ -374,3 +374,80 @@ test('stash после диффа для ревью: новый файл пря�
   await git.restoreStash(dir, sha);
   assert.equal(fs.readFileSync(path.join(dir, 'openspec/changes/x/proposal.md'), 'utf8'), 'план\n', 'файл вернулся');
 });
+
+test('изменения чата: в индекс, из индекса и отмена — правка, новый файл, переименование; путь наружу — ошибка', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'purpleflow-stage-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const g = (...a: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd: dir }).toString();
+  g('init', '-q', '-b', 'main');
+  g('config', 'core.autocrlf', 'false');
+  fs.writeFileSync(path.join(dir, 'a.txt'), 'a\n');
+  fs.writeFileSync(path.join(dir, 'old name.txt'), 'старое\n');
+  g('add', '-A');
+  g('commit', '-qm', 'init');
+  const git = new Git('git', process.env);
+
+  fs.writeFileSync(path.join(dir, 'a.txt'), 'правка\n');
+  fs.writeFileSync(path.join(dir, 'new [1].txt'), 'новый\n');
+  await git.stagePaths(dir, ['a.txt', 'new [1].txt']);
+  assert.deepEqual((await git.stagedPaths(dir)).sort(), ['a.txt', 'new [1].txt']);
+  await git.unstagePaths(dir, ['a.txt']);
+  assert.deepEqual(await git.stagedPaths(dir), ['new [1].txt']);
+  assert.equal(fs.readFileSync(path.join(dir, 'a.txt'), 'utf8'), 'правка\n', 'из индекса — правка на месте');
+
+  // Переименование: в диффе — один файл с прежним путём, отмена возвращает старое имя.
+  g('mv', 'old name.txt', 'renamed.txt');
+  const r = (await git.diff(dir, 'HEAD')).find((f) => f.path === 'renamed.txt');
+  assert.equal(r?.status, 'R');
+  assert.equal(r?.from, 'old name.txt');
+  await git.discardPaths(dir, ['a.txt', 'new [1].txt', 'renamed.txt', 'old name.txt']);
+  assert.equal(fs.readFileSync(path.join(dir, 'a.txt'), 'utf8'), 'a\n');
+  assert.ok(!fs.existsSync(path.join(dir, 'new [1].txt')), 'новый файл удалён');
+  assert.ok(!fs.existsSync(path.join(dir, 'renamed.txt')));
+  assert.equal(fs.readFileSync(path.join(dir, 'old name.txt'), 'utf8'), 'старое\n');
+  assert.equal(g('status', '--porcelain'), '', 'рабочая копия чистая');
+
+  await assert.rejects(git.discardPaths(dir, ['../outside.txt']), /вне проекта/);
+  await assert.rejects(git.stagePaths(dir, [path.join(dir, 'a.txt')]), /вне проекта/);
+});
+
+test('ветки: переключение, origin/x — на локальную x с отслеживанием, новая ветка; мешающие правки и плохое имя — ошибка', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'purpleflow-switch-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const remote = path.join(root, 'remote');
+  const dir = path.join(root, 'work');
+  const g = (cwd: string, ...a: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd }).toString().trim();
+  fs.mkdirSync(remote);
+  g(remote, 'init', '-q', '-b', 'main');
+  fs.writeFileSync(path.join(remote, 'a.txt'), 'a\n');
+  g(remote, 'add', '-A');
+  g(remote, 'commit', '-qm', 'init');
+  g(remote, 'checkout', '-qb', 'shared');
+  fs.writeFileSync(path.join(remote, 'a.txt'), 'shared\n');
+  g(remote, 'commit', '-qam', 'shared');
+  g(remote, 'checkout', '-q', 'main');
+  g(root, 'clone', '-q', remote, dir);
+  const git = new Git('git', process.env);
+
+  // Удалённая ветка без локальной — создаётся локальная и отслеживает origin.
+  assert.equal(await git.switchBranch(dir, 'origin/shared'), 'shared');
+  assert.equal(g(dir, 'branch', '--show-current'), 'shared');
+  assert.equal(g(dir, 'rev-parse', '--abbrev-ref', 'shared@{upstream}'), 'origin/shared');
+  // origin/main при локальной main — просто на main.
+  assert.equal(await git.switchBranch(dir, 'origin/main'), 'main');
+  assert.equal(g(dir, 'branch', '--show-current'), 'main');
+
+  // Новая ветка от текущего коммита; второй раз с тем же именем — ошибка.
+  assert.equal(await git.switchBranch(dir, 'feature/new', true), 'feature/new');
+  assert.equal(g(dir, 'branch', '--show-current'), 'feature/new');
+  await assert.rejects(git.switchBranch(dir, 'feature/new', true), /уже есть/);
+  await assert.rejects(git.switchBranch(dir, 'плохое имя..', true), /Недопустимое имя/);
+  await assert.rejects(git.switchBranch(dir, '--orphan'), /Недопустимое имя/);
+  await assert.rejects(git.switchBranch(dir, 'nope'), /не найдена/);
+
+  // Правка, которую переключение затёрло бы, — понятная ошибка, ветка и правка на месте.
+  fs.writeFileSync(path.join(dir, 'a.txt'), 'моя правка\n');
+  await assert.rejects(git.switchBranch(dir, 'shared'), /Незакоммиченные правки/);
+  assert.equal(g(dir, 'branch', '--show-current'), 'feature/new');
+  assert.equal(fs.readFileSync(path.join(dir, 'a.txt'), 'utf8'), 'моя правка\n');
+});

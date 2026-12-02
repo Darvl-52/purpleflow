@@ -3,7 +3,7 @@ import { DiffEditor, type DiffOnMount } from '@monaco-editor/react';
 import type { DiffFile, LineComment, PlanCoverage, ReviewItem, ReviewResult } from '@purpleflow/core';
 import { Check, MessageSquarePlus, Sparkles, Trash2 } from 'lucide-react';
 import * as monaco from 'monaco-editor';
-import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { isShortcutInput } from '../../lib/keyboard';
 import { Markdown } from '../Markdown';
 import { PillTabs } from '../PillTabs';
@@ -11,6 +11,7 @@ import { Button, TextArea } from '../ui';
 import { FileList, type FilesView } from './FileList';
 import { NoteList, PassedList, PlanCoverageList, planScore } from './ReviewNotes';
 import { DiffMediaView } from './DiffMediaView';
+import { FileMenu, type FileMenuItem } from './FileMenu';
 import { langOf } from './monaco';
 import { buildTree, treeOrder } from './tree';
 import { fingerprint, useViewed } from './viewed';
@@ -41,6 +42,10 @@ interface Props {
   viewedKey?: string;
   /** Прошлые раунды ревью — свёрнуто под текущими замечаниями, только чтение. */
   history?: ReviewResult[];
+  /** Действия с файлом по правой кнопке в списке (git: в индекс, отменить изменения…); нет — меню нет. */
+  fileMenu?: (f: DiffFile) => FileMenuItem[];
+  /** Значок у файла в списке. */
+  fileBadge?: (path: string) => ReactNode;
 }
 type Marker = { line: number; kind: 'blocking' | 'note' | 'mine'; text: string; idx?: number };
 const TREE_KEY = 'purpleflow.diffTree';
@@ -64,7 +69,10 @@ export function DiffReview({
   groups,
   viewedKey,
   history = [],
+  fileMenu,
+  fileBadge,
 }: Props) {
+  const [menu, setMenu] = useState<{ file: DiffFile; at: { x: number; y: number } } | null>(null);
   const [ownTab, setOwnTab] = useState<'code' | 'notes'>('code');
   const tab = outerTab ?? ownTab;
   const setTab = onTab ?? setOwnTab;
@@ -370,8 +378,11 @@ export function DiffReview({
           }}
           countFor={countFor}
           isViewed={isViewed}
+          onMenu={fileMenu ? (file, at) => setMenu({ file, at }) : undefined}
+          badge={fileBadge}
           viewedCount={viewed.enabled ? viewedCount : null}
         />
+        {menu && fileMenu && <FileMenu at={menu.at} title={menu.file.path} items={fileMenu(menu.file)} onClose={() => setMenu(null)} />}
 
         <div className={`diff-main ${viewed.enabled && file ? 'has-head' : ''}`}>
           {viewed.enabled && file && (

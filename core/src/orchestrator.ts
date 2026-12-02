@@ -28,7 +28,7 @@ import { detectNode, installNode } from './services/node.js';
 import { installTool } from './services/setup.js';
 import { answer } from './stages/plan.js';
 import { getVisualShot } from './stages/visual.js';
-import { gitCommitDiff, gitGraph } from './services/gitview.js';
+import { gitCommitDiff, gitGraph, gitSwitchBranch } from './services/gitview.js';
 import type {
   AgentKind,
   ChangeDocs,
@@ -389,6 +389,9 @@ export class Orchestrator implements CoreApi {
   getGitGraph(projectPath: string, limit?: number) {
     return gitGraph(this.kernel, projectPath, limit);
   }
+  switchGitBranch(projectPath: string, name: string, create?: boolean) {
+    return gitSwitchBranch(this.kernel, projectPath, name, create);
+  }
   getGitCommitDiff(projectPath: string, hash: string) {
     return gitCommitDiff(this.kernel, projectPath, hash);
   }
@@ -467,8 +470,8 @@ export class Orchestrator implements CoreApi {
   async answerChatPermission(id: string, requestId: string, answer: 'once' | 'always' | 'deny') {
     chat.answerChatPermission(id, requestId, answer);
   }
-  stopChat(id: string) {
-    return chat.stopChat(this.kernel, id);
+  stopChat(id: string, first?: string) {
+    return chat.stopChat(this.kernel, id, first);
   }
   async unqueueChat(id: string, messageId: string) {
     return chat.unqueueChat(this.kernel, id, messageId);
@@ -481,5 +484,11 @@ export class Orchestrator implements CoreApi {
   }
   getChatChangedFiles(id: string) {
     return chat.chatChangedFiles(this.kernel, id);
+  }
+  getChatStaged(id: string) {
+    return chat.chatStaged(this.kernel, id);
+  }
+  chatGitAction(id: string, action: 'stage' | 'unstage' | 'discard', paths: string[]) {
+    return chat.chatGitAction(this.kernel, id, action, paths);
   }
 }

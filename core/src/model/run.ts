@@ -392,6 +392,8 @@ export interface RunSummary {
 export interface DiffFile {
   path: string;
   status: 'A' | 'M' | 'D' | 'R';
+  /** Переименование (R): прежний путь. */
+  from?: string;
   original: string;
   modified: string;
   binary?: boolean;

@@ -4,37 +4,68 @@
 
 # PurpleFlow
 
-**Mission control for your AI coding agents**
+**Chat, tasks and design in one app for AI agents**
 
-A free desktop app that walks Claude Code and Codex through fixed stages: one agent writes code from a plan you approved, another reviews it, tests and a browser check the result — and you accept what's finished.
+A free desktop app. Your Claude Code, Codex, Antigravity and OpenCode answer in chat, take a task from plan to pull request and edit mockups right on the canvas — and you see every step.
 
 [![CI](https://github.com/PurpleSchool/purpleflow/actions/workflows/ci.yml/badge.svg)](https://github.com/PurpleSchool/purpleflow/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/PurpleSchool/purpleflow?include_prereleases&color=7c5cff)](https://github.com/PurpleSchool/purpleflow/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-7c5cff)](LICENSE)
 ![Status: beta](https://img.shields.io/badge/status-beta-e0a458)
-![macOS · Linux · Windows](https://img.shields.io/badge/macOS_·_Linux_·_Windows_(experimental)-3b3d45)
+![macOS · Linux · Windows](https://img.shields.io/badge/macOS_·_Linux_·_Windows-3b3d45)
 
-[**Download**](https://github.com/PurpleSchool/purpleflow/releases/latest) · [Getting started](#getting-started) · [Architecture](ARCHITECTURE.md) · [Contributing](CONTRIBUTING.md) · [Русский](README.md)
+[**Download**](https://github.com/PurpleSchool/purpleflow/releases/latest) · [Website](https://purpleschool.ru/flow) · [Getting started](#getting-started) · [Architecture](ARCHITECTURE.md) · [Contributing](CONTRIBUTING.md) · [Русский](README.md)
 
-<img src="docs/screenshots/run-timeline.png" alt="Run screen: task stages on a timeline" width="900">
+<img src="docs/screenshots/home.png" alt="PurpleFlow home screen: new chat, task or design" width="900">
 
 </div>
 
 > The interface, prompts and code comments are in Russian. Issues and pull requests in English are welcome.
 
-## Why
+## Three modes
 
-An agent in a terminal plans on its own, writes on its own and decides on its own that everything works. PurpleFlow separates those roles: **whoever writes the code doesn't accept it**. It has no agent of its own — each stage runs the [Claude Code](https://docs.anthropic.com/en/docs/claude-code) or [Codex](https://github.com/openai/codex) CLI you already have.
+A quick question goes to chat. A feature that should end in a pull request becomes a task. A screen that isn't built yet goes on the canvas. Agents, projects and history are shared across all three.
 
-| | Agent in a terminal | PurpleFlow |
+| Mode | What it does | Good for |
 | --- | --- | --- |
-| Models | One for everything | Planner, executor and reviewer, each with its own model |
-| Tests and linter | When the agent feels like it | Required; red tests go back to the executor |
-| Review | None | A different model checks the diff against the plan |
-| Browser check | None | A separate agent looks at the running app |
-| Your part | Reread the whole diff | Approve the plan, accept the result |
+| **Chat** | Ask, dig in and fix things as you go. The agent reads the project, runs commands and answers with tables — no pipeline. | Questions about code, small edits |
+| **Task** | Agents take the task from plan to pull request: plan, approval, code, checks, review and acceptance. Every step is visible. | Features, bugs, refactoring |
+| **Design** | A `.pen` mockup on a canvas. Edit it with the mouse or ask the agent — it changes blocks and tokens, and you see its cursor right on the mockup. | Screens, design systems, building from a mockup |
+
+PurpleFlow has no agent of its own: it runs the `claude` ([Claude Code](https://docs.anthropic.com/en/docs/claude-code)), `codex` ([Codex](https://github.com/openai/codex)), `opencode` or `agy` (Antigravity CLI) you already have, and any of them can be turned off in settings. `opencode` connects any provider — OpenRouter, DeepSeek, local models; `agy` works through the PurpleSchool AI proxy or your Google account.
+
+### Chat
+
+A regular conversation with Claude Code or Codex, but with the project at hand: the agent runs the build, reads configs and edits files, and the answer comes with a table of checks. When the conversation grows into a feature, turn it into a task in one click.
+
+<img src="docs/screenshots/chat.png" alt="Chat: the agent fixed the build and answers with a table of checks" width="900">
+
+### Task
+
+Describe the task, and the agents go through the pipeline on a separate branch and worktree. You're called twice: to approve the plan and to accept the result.
+
+<img src="docs/screenshots/run-timeline.png" alt="Run screen: task stages on a timeline" width="900">
+
+### Design
+
+Open a `.pen` file from the project: layers, properties and the design system are at hand. Ask the agent and watch its cursor and the highlight on the block it's editing. Edits stay in the session until you press Save; if you don't like a turn, undo all of it with one button.
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/design-agent.png" alt="The agent edits a mockup on the canvas"></td>
+    <td width="50%"><img src="docs/screenshots/design-system.png" alt="Design system: tokens, themes and a consistency check"></td>
+  </tr>
+  <tr>
+    <td><b>The agent on the canvas.</b> Its cursor and highlight show which block it's changing right now. The selected block's properties are on the right.</td>
+    <td><b>Design system.</b> Tokens, themes and text styles shared by every mockup in a folder or pulled from a shared repository. The consistency check binds hand-typed values to tokens.</td>
+  </tr>
+</table>
+
+From mockup to code: mention a mockup in a chat or task, and the agent builds it in your code, then starts the app itself and compares the page with the mockup at several screen sizes.
 
 ## How a task runs
+
+A team of agents instead of one model: a strong model plans, a cheaper one writes, a different one checks. The eight stages can't be skipped — red tests or a reviewer finding send the task back to the executor, and two decisions stay with you. **Whoever writes the code doesn't accept it.**
 
 ```mermaid
 flowchart LR
@@ -55,18 +86,37 @@ flowchart LR
   </tr>
 </table>
 
+| | Agent in a terminal | PurpleFlow |
+| --- | --- | --- |
+| Models | One for everything | Planner, executor and reviewer, each with its own model |
+| Tests and linter | When the agent feels like it | Required; red tests go back to the executor |
+| Review | None | A different model checks the diff against the plan |
+| Browser check | None | A separate agent looks at the running app |
+| Your part | Reread the whole diff | Approve the plan, accept the result |
+
 ## Features
 
-- **Modes:** quick fix, bug (a failing test reproduces the bug first), task, large task (design plus phased implementation), refactoring (checks must be green before and after).
-- **Roles:** for planner, executor and reviewer you choose `claude` or `codex` and a model. By default the reviewer is a different model from the executor.
-- **Gates:** you approve the plan, answer clarifying questions, and accept the result in a Monaco diff with line comments. From acceptance you can request a quick fix.
-- **Checks:** lint and tests run against the run's worktree. They are compared with the base commit, so pre-existing failures are not blamed on the task. Flaky tests are detected and retried.
-- **Visual check:** the app from the run's branch starts on a free port. The agent drives a browser and takes screenshots for acceptance.
-- **Project knowledge:** a project profile and lessons from past runs are added to every agent's prompt.
-- **Run manager and on-the-fly control:** add a note for the executor, pause, restart implementation or go back to the plan.
-- **Parallel runs:** a queue with a configurable limit.
-- **PRs on GitHub** via `gh`, with CI status and a follow-up round on review comments.
-- **Chat:** talk to an agent outside the pipeline and turn the conversation into a task.
+- **Quick setup:** pick a main agent and a preset — Economy, Balanced or Maximum quality — and roles and models are assigned for you. The reviewer always runs on a different model from the executor.
+- **Different models per role:** planner, executor and reviewer can each get their own `claude`, `codex`, `opencode` or `agy` and model. Most of the work is implementation, so put a cheaper model there and keep a strong one on plan and review.
+- **Modes:** quick fix, bug (a failing test reproduces the bug first), task, large task (phased implementation), refactoring (checks must be green before and after). Not sure — press Auto.
+- **Checks:** lint and tests run against the run's worktree and are compared with the base code, so pre-existing failures are not blamed on the task. Flaky tests are detected and retried.
+- **Visual check:** a separate agent opens the app in a browser and looks at the result; the agent can start the dev server itself and compare the page with a mockup.
+- **Isolation:** each task gets its own worktree and `purpleflow/…` branch. Your working copy doesn't change; merging or opening a PR is up to you.
+- **Multiple repositories:** pick a folder with several repositories (say, `api` and `web`) — the agent edits them in one task, and commit, merge and PR happen in each.
+- **Pull requests on GitHub,** with CI status and a follow-up round on review comments and failed checks.
+- **Run manager:** a chat next to the run — ask how it's going or steer it.
+- **Everything in one window:** a built-in browser (tabs, screen size, Pick element), terminal, file tree, git and branches, and the mockup next to the chat — in the right panel beside the agent.
+- **Composer:** files via `@`, skills via `/`, images and video, voice input. MCP servers and skills are set up in settings.
+- **Limits at a glance:** Claude and Codex limits and the PurpleSchool credit balance at the bottom of the sidebar.
+- **Recovery:** close the app mid-run and continue the run after restart.
+
+## What to run it on
+
+The app is free either way.
+
+| Your own subscriptions | PurpleSchool credits |
+| --- | --- |
+| Claude Pro / Max or ChatGPT Plus / Pro: PurpleFlow runs Claude Code and Codex under your sign-in. Press Skip on first launch — no registration, usage comes out of your subscription limits. | All models through one subscription, paid in rubles, with requests going through the PurpleSchool AI proxy. Credit usage is shown in every run. After signing up and confirming your email you get **500,000 credits** to try it. |
 
 ## Getting started
 

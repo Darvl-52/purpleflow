@@ -1,7 +1,7 @@
 // Сессия «Дизайн»: макет .pen и чат с агентом. Без chatId — первый шаг новой сессии: выбрать файл макета
 // (из проекта, недавний, открыть с диска или создать новый). С chatId — редактор: слои, холст, инспектор, чат.
 // Этап 1 — просмотр: холст показывает и выделяет, агент читает макет как JSON.
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   Layers,
   PanelLeftClose,
@@ -334,7 +334,8 @@ function DesignEditor({ chatId }: { chatId: string }) {
   useEffect(() => {
     if (!fitOnLoad.current || !loaded || !('doc' in loaded) || !canvasApi.current) return;
     fitOnLoad.current = false;
-    canvasApi.current.fitAll();
+    // Уже открывали этот макет — тот же экран и масштаб, на которых ушли (в чат, на другую страницу).
+    if (!canvasApi.current.restoreView()) canvasApi.current.fitAll();
   }, [loaded]);
   // Общая дизайн-система: библиотеки из imports макета — открыты рядом с ним; меняются — перерисовывается всё.
   const libs = useRef<Lib[]>([]);
@@ -1106,6 +1107,7 @@ function DesignEditor({ chatId }: { chatId: string }) {
           ) : (
             <DesignCanvas
               ref={canvasApi}
+              viewKey={file}
               doc={doc}
               resources={resources!}
               selected={selected}
@@ -1373,7 +1375,13 @@ function SideTabs({
       id: 'layers',
       label: 'Слои',
       icon: <Layers size={14} />,
-      extra: active && count ? <span className="design-tab-count">{count}</span> : null,
+      // Тысячи слоёв — коротко («1,2k»), иначе три вкладки не помещаются в ширину панели.
+      extra:
+        active && count ? (
+          <span className="design-tab-count" title={`${count} слоёв`}>
+            {count < 1000 ? count : `${(count / 1000).toFixed(1).replace('.', ',').replace(',0', '')}k`}
+          </span>
+        ) : null,
     },
     {
       id: 'chat',
@@ -1384,10 +1392,30 @@ function SideTabs({
     { id: 'system', label: 'Система', icon: <Palette size={14} /> },
   ];
   const at = items.findIndex((it) => it.id === active);
+  // Вкладки шириной по содержимому («Слои 394» не прижимается к краю), поэтому подложка выбранной — по её кнопке.
+  const seg = useRef<HTMLDivElement>(null);
+  const [thumb, setThumb] = useState({ x: 0, w: 0 });
+  const label = count && active ? String(count) : '';
+  useLayoutEffect(() => {
+    const el = seg.current;
+    if (!el) return;
+    const place = () => {
+      const b = el.querySelectorAll<HTMLElement>('button[role="tab"]')[Math.max(0, at)];
+      if (b) setThumb((t) => (t.x === b.offsetLeft && t.w === b.offsetWidth ? t : { x: b.offsetLeft, w: b.offsetWidth }));
+    };
+    place();
+    const ro = new ResizeObserver(place);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [at, label, working]);
   return (
     <div className="design-tabs">
-      <div className="design-tabs-seg" role="tablist" aria-label="Панели макета">
-        <span className="design-tabs-thumb" style={{ ['--i' as string]: Math.max(0, at) }} data-off={at < 0 || undefined} />
+      <div className="design-tabs-seg" ref={seg} role="tablist" aria-label="Панели макета">
+        <span
+          className="design-tabs-thumb"
+          style={{ transform: `translateX(${thumb.x}px)`, width: thumb.w || undefined }}
+          data-off={at < 0 || undefined}
+        />
         {items.map((it) => (
           <button
             key={it.id}

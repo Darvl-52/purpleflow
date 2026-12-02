@@ -420,6 +420,7 @@ export class Git {
         original: binary ? '' : original,
         modified: binary ? '' : modified,
         binary,
+        ...(st === 'R' && oldPath !== newPath ? { from: oldPath } : {}),
         ...(media ? { media } : {}),
       });
     }
@@ -507,10 +508,110 @@ export class Git {
         original: binary ? '' : original,
         modified: binary ? '' : modified,
         binary,
+        ...(st === 'R' && oldPath !== newPath ? { from: oldPath } : {}),
         ...(media ? { media } : {}),
       });
     }
     return files;
+  }
+
+  /** Пути, изменения которых уже в индексе (git add) — отличаются от HEAD. Без коммитов — всё, что в индексе. */
+  stagedPaths(repo: string): Promise<string[]> {
+    return serialized(repo, async () => {
+      const out = (await this.hasHead(repo))
+        ? await this.git(repo, ['--no-optional-locks', 'diff', '--cached', '--name-only', '-z', 'HEAD'])
+        : await this.git(repo, ['--no-optional-locks', 'ls-files', '--cached', '-z']);
+      return out.split('\0').filter(Boolean);
+    });
+  }
+
+  /** Добавить файлы в индекс (git add), включая удаления. */
+  stagePaths(repo: string, paths: string[]): Promise<void> {
+    return serialized(repo, async () => {
+      const spec = this.safeSpec(repo, paths);
+      if (spec.length) await this.git(repo, ['add', '-A', '--', ...spec], 60_000);
+    });
+  }
+
+  /**
+   * Переключить рабочую копию на ветку. origin/x — на локальную x (нет её — создаётся и отслеживает origin/x).
+   * create — новая ветка от текущего коммита. Незакоммиченные правки git переносит сам; если они мешают — ошибка, ничего не меняется.
+   */
+  switchBranch(repo: string, name: string, create = false): Promise<string> {
+    return serialized(repo, async () => {
+      name = name.trim();
+      const bad = !name || name.startsWith('-') || (await run(this.bin, ['check-ref-format', '--branch', name], { cwd: repo, env: this.env, timeoutMs: 10_000 })).code !== 0;
+      if (bad) throw new Error(`Недопустимое имя ветки: ${name || '(пусто)'}`);
+      const has = async (ref: string) =>
+        (await run(this.bin, ['rev-parse', '--verify', '--quiet', ref], { cwd: repo, env: this.env, timeoutMs: 10_000 })).code === 0;
+      let args: string[];
+      let target = name;
+      if (create) {
+        if (await has(`refs/heads/${name}`)) throw new Error(`Ветка ${name} уже есть`);
+        args = ['switch', '-c', name];
+      } else if (await has(`refs/heads/${name}`)) {
+        args = ['switch', name];
+      } else if (name.startsWith('origin/') && (await has(`refs/remotes/${name}`))) {
+        target = name.slice(7);
+        args = (await has(`refs/heads/${target}`)) ? ['switch', target] : ['switch', '--track', name];
+      } else throw new Error(`Ветка ${name} не найдена`);
+      try {
+        await this.git(repo, args, 60_000);
+      } catch (e) {
+        const msg = String((e as Error).message);
+        if (/would be overwritten|overwritten by checkout/.test(msg))
+          throw new Error('Незакоммиченные правки помешают переключению: закоммитьте их или отмените, потом переключайтесь.');
+        if (/already (checked out|used by worktree)/.test(msg)) throw new Error(`Ветка ${target} уже открыта в другой рабочей копии (прогон PurpleFlow или git worktree).`);
+        throw e;
+      }
+      return target;
+    });
+  }
+
+  /** Убрать файлы из индекса — правки в рабочей копии остаются. */
+  unstagePaths(repo: string, paths: string[]): Promise<void> {
+    return serialized(repo, async () => {
+      const spec = this.safeSpec(repo, paths);
+      if (!spec.length) return;
+      if (await this.hasHead(repo)) await this.git(repo, ['reset', '-q', 'HEAD', '--', ...spec], 60_000);
+      else await this.git(repo, ['rm', '-q', '--cached', '-r', '--ignore-unmatch', '--', ...spec], 60_000);
+    });
+  }
+
+  /**
+   * Отменить изменения файлов: вернуть их к HEAD (в индексе и на диске); файлов, которых в HEAD нет (новые), — удалить.
+   * Необратимо: правки не сохраняются.
+   */
+  discardPaths(repo: string, paths: string[]): Promise<void> {
+    return serialized(repo, async () => {
+      this.safeSpec(repo, paths);
+      for (const p of paths) {
+        const inHead = (await run(this.bin, ['cat-file', '-e', `HEAD:${p}`], { cwd: repo, env: this.env })).code === 0;
+        if (inHead) {
+          await this.git(repo, ['checkout', '-q', 'HEAD', '--', `:(literal)${p}`], 60_000);
+          continue;
+        }
+        await run(this.bin, ['rm', '-q', '--cached', '--ignore-unmatch', '--', `:(literal)${p}`], { cwd: repo, env: this.env });
+        const full = path.join(repo, p);
+        // Новый файл — удаляем; папку (вложенный репозиторий, ссылка на папку) целиком не трогаем.
+        const st = fs.lstatSync(full, { throwIfNoEntry: false });
+        if (st && !st.isDirectory()) fs.rmSync(full, { force: true });
+      }
+    });
+  }
+
+  private async hasHead(repo: string): Promise<boolean> {
+    return (await run(this.bin, ['rev-parse', '--verify', '-q', 'HEAD'], { cwd: repo, env: this.env })).code === 0;
+  }
+
+  /** Только пути внутри репозитория — pathspec как есть (:(literal)), без глобов и выхода наружу. */
+  private safeSpec(repo: string, paths: string[]): string[] {
+    const root = path.resolve(repo);
+    for (const p of paths) {
+      const full = path.resolve(root, p);
+      if (!p || path.isAbsolute(p) || !full.startsWith(root + path.sep)) throw new Error(`Путь вне проекта: ${p}`);
+    }
+    return paths.map((p) => `:(literal)${p}`);
   }
 
   /** Пути изменённых файлов против базового коммита, включая новые неотслеживаемые. Только читает, index не трогает. */

@@ -1037,6 +1037,17 @@ input.chat-title:focus {
   color: transparent;
   caret-color: var(--text-1);
 }
+/* Подложка и textarea обязаны набирать текст одинаково: у textarea браузер сбрасывает межбуквенный интервал
+   к normal, а подложка наследует его от body — на длинном тексте строки переносились в разных местах,
+   и курсор оказывался не там, где видимый текст. */
+.compose-field textarea,
+.compose-mirror {
+  letter-spacing: var(--compose-tracking, -0.003em);
+  word-spacing: normal;
+  text-rendering: optimizeLegibility;
+  font-kerning: normal;
+  tab-size: 8;
+}
 .compose-field textarea::selection {
   background: rgba(138, 116, 238, 0.35);
   color: transparent;
@@ -2548,6 +2559,70 @@ body.is-side-resizing webview {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* Переключение ветки: кнопка в строке видна при наведении, у текущей — пустое место той же ширины. */
+.git-branch-switch {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  width: 104px;
+  height: 22px;
+  border-radius: 6px;
+  color: var(--text-2);
+  font-size: 11px;
+  opacity: 0;
+  transition: opacity 0.12s, background 0.12s, color 0.12s;
+}
+.git-branch:hover .git-branch-switch,
+.git-branch-switch:focus-visible,
+.git-branch-switch:disabled:has(.spinner) {
+  opacity: 1;
+}
+.git-branch-switch:not(.is-placeholder):hover {
+  background: var(--accent-wash);
+  color: var(--accent-hi);
+}
+.git-branch-switch.is-placeholder {
+  visibility: hidden;
+}
+.git-branch-new {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  min-height: 34px;
+  margin-bottom: 4px;
+  padding: 0 4px 0 8px;
+  border-bottom: 1px solid var(--line-2);
+  color: var(--text-3);
+}
+.git-branch-new input {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--text-1);
+  font-family: var(--font-code);
+  font-size: var(--fs-12);
+}
+.git-branch-new input::placeholder {
+  color: var(--text-3);
+  font-family: var(--font-ui, inherit);
+}
+.git-branch-error {
+  margin: 0 4px 4px;
+}
+.git-switch-hint {
+  margin-left: 4px;
+  padding: 0 6px;
+  border-radius: 6px;
+  background: var(--bg-3);
+  color: var(--text-2);
+  font-size: 11px;
+  line-height: 18px;
+}
 .git-ab,
 .git-branch-at {
   flex: none;
@@ -3272,4 +3347,58 @@ html {
 }
 .chat-changed-toggle svg.is-open {
   transform: rotate(90deg);
+}
+
+/* Меню файла по правой кнопке в «Изменениях» — у курсора, поверх всего (портал в body). */
+.side-create-scrim.file-menu-scrim {
+  z-index: 69;
+}
+.side-create-menu.file-menu {
+  position: fixed;
+  right: auto;
+  width: 260px;
+  z-index: 70;
+}
+.file-menu-title {
+  padding: 6px 10px 8px;
+  overflow: hidden;
+  color: var(--text-4);
+  font-family: var(--font-code);
+  font-size: var(--fs-12);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  direction: rtl;
+  text-align: left;
+}
+.side-create-menu.file-menu button > svg {
+  flex: none;
+  color: var(--text-3);
+}
+.side-create-menu.file-menu button.is-danger strong,
+.side-create-menu.file-menu button.is-danger > svg {
+  color: var(--err);
+}
+.side-create-menu.file-menu button.is-asking {
+  background: rgba(240, 96, 96, 0.14);
+}
+/* «В индексе» у файла в списке изменений. */
+.file-staged {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: rgba(116, 196, 160, 0.14);
+  color: var(--ok);
+  font-size: var(--fs-11);
+}
+.chat-code-error {
+  flex: none;
+  display: flex;
+  gap: var(--s-2);
+  align-items: center;
+  margin-bottom: var(--s-2);
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: rgba(223, 126, 141, 0.1);
+  color: var(--err);
+  font-size: var(--fs-12);
 }

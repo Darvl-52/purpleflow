@@ -209,6 +209,24 @@ test('браузер чата: агент через pw видит и ведёт
     await expect(side.getByRole('button', { name: 'Размер страницы' })).not.toContainText('×');
     const slotBox = (await side.locator('.chatweb-slot').boundingBox())!;
     expect(await pw('eval', 'innerWidth')).toContain(String(Math.round(slotBox.width)));
+    // Закрыли браузер, ушли в другой чат и вернулись — панель так и закрыта: вкладки агента открывались раньше,
+    // новыми они не стали.
+    await page.getByRole('button', { name: 'Браузер', exact: true }).first().click();
+    await expect(page.locator('.chatweb-layer.is-shown')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Создать', exact: true }).first().click();
+    await page.getByRole('menuitem', { name: /Чат/ }).click();
+    await page.locator('.chat-compose textarea').fill('второй чат');
+    await page.keyboard.press('Enter');
+    await page.locator('.chat-msg.is-assistant').waitFor({ timeout: 180_000 });
+    await page
+      .getByRole('navigation', { name: 'История' })
+      .getByText(/открой сайт/i)
+      .first()
+      .click();
+    await expect(page.locator('.chat-msg.is-user').first()).toContainText('открой сайт');
+    await page.waitForTimeout(500);
+    await expect(page.locator('.chatweb-layer.is-shown')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Браузер', exact: true }).first().click();
     // Новое подключение к мосту (pw переподключился) вытесняет прежнее и видит те же вкладки.
     const daemons = (await promisify(execFile)('ps', ['-axo', 'command'])).stdout;
     const ep = /--cdp=(ws:\/\/127\.0\.0\.1:\d+\/cdp\/\S+)/.exec(daemons)![1];

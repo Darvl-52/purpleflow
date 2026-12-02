@@ -197,7 +197,9 @@ function MockupView({
   useEffect(() => {
     if (!doc || fitted.current) return;
     fitted.current = true;
-    requestAnimationFrame(() => api.current?.fitAll());
+    requestAnimationFrame(() => {
+      if (!api.current?.restoreView()) api.current?.fitAll();
+    });
   }, [doc]);
 
   const selection = useMemo(
@@ -290,6 +292,7 @@ function MockupView({
         {doc && (
           <DesignCanvas
             ref={api}
+            viewKey={`chat:${file}`}
             doc={doc}
             resources={resources}
             selected={selected}

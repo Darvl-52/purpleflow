@@ -19,6 +19,8 @@ export function FileList({
   countFor,
   isViewed,
   viewedCount,
+  onMenu,
+  badge,
 }: {
   files: DiffFile[];
   sorted: DiffFile[];
@@ -32,6 +34,10 @@ export function FileList({
   isViewed: (path: string) => boolean;
   /** Сколько отмечено просмотренными; null — отметки выключены. */
   viewedCount: number | null;
+  /** Правая кнопка по файлу — меню действий (git и прочее); нет — меню нет. */
+  onMenu?: (f: DiffFile, at: { x: number; y: number }) => void;
+  /** Значок справа у файла — например, «в индексе». */
+  badge?: (path: string) => ReactNode;
 }) {
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const asTree = view === 'tree';
@@ -46,6 +52,15 @@ export function FileList({
           className={`file ${f.path === current ? 'is-on' : ''} ${isViewed(f.path) ? 'is-viewed' : ''}`}
           style={{ paddingLeft: 12 + depth * 14 }}
           onClick={() => onPick(f.path)}
+          onContextMenu={
+            onMenu
+              ? (e) => {
+                  e.preventDefault();
+                  onPick(f.path);
+                  onMenu(f, { x: e.clientX, y: e.clientY });
+                }
+              : undefined
+          }
           title={f.path}
         >
           <span className={`file-st st-${f.status}`}>
@@ -55,6 +70,7 @@ export function FileList({
             <span>{name}</span>
             {withDir && dir && <small>{dir}</small>}
           </span>
+          {badge?.(f.path)}
           {n > 0 && <span className="file-n">{n}</span>}
           {isViewed(f.path) && <Check size={13} className="file-viewed" aria-label="Просмотрено" />}
         </button>

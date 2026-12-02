@@ -142,7 +142,8 @@ export interface CoreApi {
   grantChatFullAccess(id: string): Promise<void>;
   /** Ответ на запрос разрешения agy в «Правках»: once — один раз, always — до конца чата, deny — отказ. */
   answerChatPermission(id: string, requestId: string, answer: 'once' | 'always' | 'deny'): Promise<void>;
-  stopChat(id: string): Promise<void>;
+  /** first — сообщение из очереди, которое уйти следующим («Отправить сейчас»). */
+  stopChat(id: string, first?: string): Promise<void>;
   /** Убрать сообщение из очереди, пока агент его не получил. */
   unqueueChat(id: string, messageId: string): Promise<ChatFile>;
   chatToTask(id: string): Promise<NextPartDraft>;
@@ -167,6 +168,8 @@ export interface CoreApi {
   readChatFile(projectPath: string, rel: string): Promise<ChatFileContent>;
   /** Вкладка «Git»: ветки и история с графом (только просмотр). */
   getGitGraph(projectPath: string, limit?: number): Promise<GitGraph>;
+  /** Переключить рабочую копию на ветку (origin/x — на локальную x) или создать новую; вернуть открытую ветку. */
+  switchGitBranch(projectPath: string, name: string, create?: boolean): Promise<string>;
   /** Дифф коммита относительно первого родителя. */
   getGitCommitDiff(projectPath: string, hash: string): Promise<DiffFile[]>;
   /** Скиллы и команды для «/»: из проекта и, если агенты видят настройки пользователя, из ~/.claude и ~/.codex. */
@@ -215,4 +218,8 @@ export interface CoreApi {
   /** Модели agy (слаги `agy models`, зависят от тарифа Google-аккаунта); agy выключен или не найден — пусто. */
   listAgyModels(): Promise<string[]>;
   getChatChangedFiles(id: string): Promise<string[]>;
+  /** Файлы проекта чата, изменения которых уже в индексе (git add). */
+  getChatStaged(id: string): Promise<string[]>;
+  /** «Изменения» чата: добавить в индекс, убрать из индекса или отменить изменения файлов (пути от корня проекта). */
+  chatGitAction(id: string, action: 'stage' | 'unstage' | 'discard', paths: string[]): Promise<void>;
 }

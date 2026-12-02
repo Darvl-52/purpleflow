@@ -1350,7 +1350,8 @@ body.is-scrubbing {
   position: relative;
   display: grid;
   flex: 1;
-  grid-template-columns: repeat(3, 1fr);
+  /* Поровну, но не уже содержимого: вкладка с большим числом слоёв шире, соседние уступают ей место. */
+  grid-template-columns: repeat(3, minmax(max-content, 1fr));
   height: 100%;
 }
 .design-tabs-thumb {
@@ -1360,9 +1361,10 @@ body.is-scrubbing {
   border-radius: var(--r-pill);
   background: var(--bg-5);
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
-  transform: translateX(calc(100% * var(--i)));
+  /* Место и ширину ставит SideTabs по кнопке выбранной вкладки. */
   transition:
     transform 0.35s var(--ease-soft),
+    width 0.35s var(--ease-soft),
     opacity 0.2s var(--ease);
 }
 .design-tabs-thumb[data-off] {
@@ -1375,6 +1377,7 @@ body.is-scrubbing {
   align-items: center;
   justify-content: center;
   min-width: 0;
+  padding: 0 10px;
   border-radius: var(--r-pill);
   color: var(--text-3);
   font-size: var(--fs-13);

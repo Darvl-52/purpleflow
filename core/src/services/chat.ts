@@ -69,6 +69,12 @@ const liveOf = (k: Kernel) => {
   return m;
 };
 
+/** Агент сейчас отвечает в чате, который работает в этой папке. */
+export function chatBusyIn(k: Kernel, dir: string): boolean {
+  const want = path.resolve(dir);
+  return [...liveOf(k).values()].some((c) => k.chatBusy.has(c.id) && !!c.projectPath && path.resolve(c.projectPath) === want);
+}
+
 /** Чаты, которым сейчас придумывается название. */
 const titlingNow = new Set<string>();
 
@@ -265,7 +271,11 @@ export async function deleteChat(k: Kernel, id: string): Promise<void> {
   k.emit({ type: 'chat.deleted', chatId: id });
 }
 
-export async function stopChat(k: Kernel, id: string): Promise<void> {
+export async function stopChat(k: Kernel, id: string, first?: string): Promise<void> {
+  // «Отправить сейчас» у сообщения из очереди: оно уходит следующим, остальные ждут своей очереди за ним.
+  const chat = first ? liveOf(k).get(id) : undefined;
+  const m = chat?.messages.find((x) => x.id === first && x.queued);
+  if (chat && m) chat.messages = [...chat.messages.filter((x) => x !== m && !x.queued), m, ...chat.messages.filter((x) => x !== m && x.queued)];
   await killGroup(group(id));
 }
 
@@ -349,8 +359,9 @@ const saveAttachments = (k: Kernel, id: string, files: { name: string; data: Uin
   writeFiles(path.join(chatFilesDir(k, id), 'files'), files, (i) => `${Date.now().toString(36)}-${i}`);
 
 /**
- * Сообщение человека. Если агент свободен — сразу ход; если отвечает — сообщение встаёт в очередь
- * и уходит следующим ходом (все накопленные — одним). «Прервать и отправить» — это stopChat: ход обрывается, очередь уходит.
+ * Сообщение человека. Если агент свободен — сразу ход; если отвечает — сообщение встаёт в очередь и уходит своим ходом,
+ * когда агент ответит на предыдущее: по одному, по порядку. «Прервать и отправить» — это stopChat: ход обрывается,
+ * следующее из очереди уходит.
  */
 export async function sendChat(k: Kernel, id: string, text: string, files: { name: string; data: Uint8Array }[] = []): Promise<void> {
   if (!text.trim() && !files.length) throw new Error('Пустое сообщение');
@@ -435,11 +446,12 @@ async function drive(k: Kernel, chat: ChatFile, compact = false): Promise<void> 
   liveOf(k).set(id, chat);
   try {
     if (compact) await turn(k, chat, [], true);
-    // Пока есть очередь — ход за ходом: сообщения, присланные во время ответа, уходят следующим ходом.
+    // Пока есть очередь — ход за ходом, по одному сообщению: каждое — отдельная просьба, и агент отвечает на каждую,
+    // а не на всё разом (раньше накопленные уходили одним ходом, и агент путал, что к чему).
     for (;;) {
-      const batch = chat.messages.filter((m) => m.queued);
-      if (!batch.length || !liveOf(k).has(id)) break;
-      await turn(k, chat, batch);
+      const next = chat.messages.find((m) => m.queued);
+      if (!next || !liveOf(k).has(id)) break;
+      await turn(k, chat, [next]);
     }
   } finally {
     k.chatBusy.delete(id);
@@ -469,8 +481,9 @@ async function turn(k: Kernel, chat: ChatFile, batch: ChatMessage[], compact = f
   const first = compact ? chat.messages.length : chat.messages.indexOf(batch[0]);
   const prevMessages = chat.messages.slice(0, first).filter((m) => !m.queued);
   for (const m of batch) m.queued = undefined;
-  // Сообщения из очереди встают перед ответом, даже если пришли, пока писался прошлый.
-  chat.messages = [...chat.messages.filter((m) => !batch.includes(m)), ...batch];
+  // Отправленное встаёт перед ответом, а ещё ждущие в очереди — после него: они уйдут следующими ходами.
+  const waiting = chat.messages.filter((m) => m.queued);
+  chat.messages = [...chat.messages.filter((m) => !batch.includes(m) && !m.queued), ...batch];
   const attachments = batch.flatMap((m) => m.attachments ?? []);
   const lastAnswer = [...prevMessages].reverse().find((m) => m.role === 'assistant');
   const said = batch
@@ -480,7 +493,7 @@ async function turn(k: Kernel, chat: ChatFile, batch: ChatMessage[], compact = f
   const text = (lastAnswer?.stopped ? 'Я прервал твой предыдущий ответ.\n\n' : '') + said;
   const at = () => new Date().toISOString();
   const answer: ChatMessage = { id: crypto.randomUUID(), role: 'assistant', at: at(), text: '', parts: [], pending: true };
-  chat.messages.push(answer);
+  chat.messages.push(answer, ...waiting);
   save(k, chat);
 
   // Шаги ответа копятся здесь и уходят в окно не чаще FLUSH_MS.
@@ -835,6 +848,26 @@ async function chatRepo(k: Kernel, id: string): Promise<{ git: Git; repo: string
 export async function chatDiff(k: Kernel, id: string): Promise<DiffFile[]> {
   const r = await chatRepo(k, id);
   return r ? r.git.diff(r.repo, 'HEAD') : [];
+}
+
+/** Файлы проекта чата, изменения которых уже в индексе (git add) — значок в «Изменениях». */
+export async function chatStaged(k: Kernel, id: string): Promise<string[]> {
+  const r = await chatRepo(k, id);
+  return r ? r.git.stagedPaths(r.repo) : [];
+}
+
+/**
+ * Действие git с файлами из «Изменений» чата: в индекс, из индекса или отменить изменения. Пока агент отвечает —
+ * нельзя: он сам правит эти файлы, и отмена стёрла бы его работу на полпути.
+ */
+export async function chatGitAction(k: Kernel, id: string, action: 'stage' | 'unstage' | 'discard', paths: string[]): Promise<void> {
+  if (k.chatBusy.has(id)) throw new Error('Агент сейчас отвечает — дождитесь конца ответа.');
+  const r = await chatRepo(k, id);
+  if (!r) throw new Error('У чата нет git-репозитория.');
+  if (!paths.length) return;
+  if (action === 'stage') await r.git.stagePaths(r.repo, paths);
+  else if (action === 'unstage') await r.git.unstagePaths(r.repo, paths);
+  else await r.git.discardPaths(r.repo, paths);
 }
 
 export async function chatChangedFiles(k: Kernel, id: string): Promise<string[]> {

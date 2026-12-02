@@ -212,7 +212,7 @@ test('claude в правках чата: песочница bash с закрыт
   assert.equal(both[0].sandbox.enabled, true);
 });
 
-test('чат: сообщение во время ответа встаёт в очередь и уходит следующим ходом; прерванный ответ, удаление из очереди', async () => {
+test('чат: сообщения во время ответа встают в очередь и уходят по одному, каждое своим ходом; прерванный ответ, удаление из очереди', async () => {
   const calls: AgentRunOptions[] = [];
   const gates: ((r: { stopped?: boolean }) => void)[] = [];
   const claude = async (o: AgentRunOptions) => {
@@ -246,23 +246,37 @@ test('чат: сообщение во время ответа встаёт в о
   await core.unqueueChat(chat.id, c.chat.messages.at(-1)!.id);
   await assert.rejects(core.unqueueChat(chat.id, c.chat.messages[0].id), /уже ушло/);
 
-  // Ответ прерван — очередь уходит одним ходом, агент знает, что его прервали.
+  // «Отправить сейчас» у второго: ответ прерван, уходит именно оно (агент знает, что его прервали); первое ждёт своего хода.
+  c = (await core.getChat(chat.id))!;
+  await core.stopChat(chat.id, c.chat.messages.find((m) => m.text === 'math.test.js')!.id);
   gates[0]({ stopped: true });
   await until(() => gates.length === 2);
   assert.equal(calls[1].resume, calls[0].sessionId);
-  assert.equal(calls[1].prompt, 'Я прервал твой предыдущий ответ.\n\nТолько один тест\n\nmath.test.js');
+  assert.equal(calls[1].prompt, 'Я прервал твой предыдущий ответ.\n\nmath.test.js');
+  const line = (m: { role: string; text: string; pending?: boolean; queued?: boolean; stopped?: boolean }) =>
+    m.pending ? `${m.role}:…` : `${m.role}:${m.text}${m.queued ? ':q' : ''}${m.stopped ? ':stopped' : ''}`;
   c = (await core.getChat(chat.id))!;
-  assert.deepEqual(
-    c.chat.messages.map((m) => (m.pending ? `${m.role}:…` : `${m.role}:${m.text}${m.queued ? ':q' : ''}${m.stopped ? ':stopped' : ''}`)),
-    ['user:Прогони тесты', 'assistant:ответ 1:stopped', 'user:Только один тест', 'user:math.test.js', 'assistant:…'],
-  );
+  assert.deepEqual(c.chat.messages.map(line), [
+    'user:Прогони тесты',
+    'assistant:ответ 1:stopped',
+    'user:math.test.js',
+    'assistant:…',
+    'user:Только один тест:q',
+  ]);
 
+  // Ответил на него — следующее уходит отдельным ходом.
   gates[1]({});
+  await until(() => gates.length === 3);
+  assert.equal(calls[2].prompt, 'Только один тест');
+  c = (await core.getChat(chat.id))!;
+  assert.deepEqual(c.chat.messages.map(line).slice(2), ['user:math.test.js', 'assistant:ответ 2', 'user:Только один тест', 'assistant:…']);
+
+  gates[2]({});
   await untilIdle(core, chat.id);
-  assert.equal(calls.length, 2);
+  assert.equal(calls.length, 3);
   c = (await core.getChat(chat.id))!;
   assert.equal(c.busy, false);
-  assert.equal(c.chat.messages.at(-1)!.text, 'ответ 2');
+  assert.equal(c.chat.messages.at(-1)!.text, 'ответ 3');
 });
 
 test('чат: смена правок и упавшее продолжение начинают новую сессию', async () => {

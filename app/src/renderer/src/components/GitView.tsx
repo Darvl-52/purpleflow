@@ -1,12 +1,14 @@
-// Вкладка «Git» (только просмотр): ветки, история всех веток с графом и дифф коммита. В репозитории ничего не меняет.
+// Вкладка «Git»: ветки, история всех веток с графом и дифф коммита. Из изменений — только переключение и создание ветки.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  ArrowRightLeft,
   ChevronDown,
   ChevronRight,
   CircleAlert,
   GitBranch,
   GitCommitHorizontal,
+  Plus,
   RefreshCw,
   ScanSearch,
   Workflow,
@@ -80,6 +82,7 @@ export function GitView({ projectPath, refresh, focus }: { projectPath: string; 
             <GitBranch size={14} />
             <span className="mono">{graph.current ?? `HEAD ${graph.head.slice(0, 7)}`}</span>
             <span className="muted">· веток: {graph.branches.length}</span>
+            {!branchesOpen && <span className="git-switch-hint">Сменить</span>}
           </button>
         )}
         <span className="grow" />
@@ -97,7 +100,7 @@ export function GitView({ projectPath, refresh, focus }: { projectPath: string; 
         </div>
       ) : (
         <>
-          {branchesOpen && <BranchList graph={graph} onPick={showBranch} projectPath={projectPath} />}
+          {branchesOpen && <BranchList graph={graph} onPick={showBranch} projectPath={projectPath} onSwitched={() => void load()} />}
           {!graph.commits.length ? (
             <Empty icon={<GitCommitHorizontal />} title="Коммитов пока нет">
               История появится после первого коммита.
@@ -169,10 +172,64 @@ function GraphCell({ row, lanes }: { row: GraphRow; lanes: number }) {
   );
 }
 
-function BranchList({ graph, onPick, projectPath }: { graph: GitGraph; onPick: (b: GitBranchInfo) => void; projectPath: string }) {
+function BranchList({
+  graph,
+  onPick,
+  projectPath,
+  onSwitched,
+}: {
+  graph: GitGraph;
+  onPick: (b: GitBranchInfo) => void;
+  projectPath: string;
+  onSwitched: () => void;
+}) {
   const { go } = useStore();
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [name, setName] = useState('');
+  const local = new Set(graph.branches.filter((b) => !b.remote).map((b) => b.name));
+  // origin/x, у которой есть локальная x, — переключаться на саму x; на неё кнопки нет.
+  const canSwitch = (b: GitBranchInfo) => b.name !== graph.current && !(b.remote && local.has(b.name.replace(/^origin\//, '')));
+  const switchTo = async (branch: string, create = false) => {
+    setBusy(create ? '+' : branch);
+    setError(null);
+    try {
+      await bridge.core.switchGitBranch(projectPath, branch, create);
+      if (create) setName('');
+      onSwitched();
+    } catch (e) {
+      setError(cleanErr(e));
+    } finally {
+      setBusy(null);
+    }
+  };
   return (
     <div className="git-branches" role="list" aria-label="Ветки">
+      <form
+        className="git-branch-new"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (name.trim() && !busy) void switchTo(name.trim(), true);
+        }}
+      >
+        <Plus size={13} />
+        <input
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          placeholder={`Новая ветка от ${graph.current ?? graph.head.slice(0, 7)}`}
+          aria-label="Имя новой ветки"
+          spellCheck={false}
+        />
+        <Button tone="quiet" type="submit" busy={busy === '+'} disabled={!name.trim() || !!busy}>
+          Создать
+        </Button>
+      </form>
+      {error && (
+        <div className="chat-code-error git-branch-error" role="alert">
+          <CircleAlert size={14} />
+          <span>{error}</span>
+        </div>
+      )}
       {graph.branches.map((b) => (
         <div key={b.name} role="listitem" className={`git-branch ${b.name === graph.current ? 'is-current' : ''}`}>
           <button className="git-branch-main" onClick={() => onPick(b)} title="Показать в истории">
@@ -205,6 +262,20 @@ function BranchList({ graph, onPick, projectPath }: { graph: GitGraph; onPick: (
             </button>
           )}
           <span className="muted git-branch-at">{b.at ? when(b.at) : ''}</span>
+          {canSwitch(b) ? (
+            <button
+              className="git-branch-switch"
+              title={b.remote ? `Создать локальную ${b.name.replace(/^origin\//, '')} от ${b.name} и переключиться` : `Переключить рабочую копию на ${b.name}`}
+              aria-label={`Переключиться на ${b.name}`}
+              disabled={!!busy}
+              onClick={() => void switchTo(b.name)}
+            >
+              {busy === b.name ? <span className="spinner" /> : <ArrowRightLeft size={12} />}
+              <span>Переключить</span>
+            </button>
+          ) : (
+            <span className="git-branch-switch is-placeholder" aria-hidden />
+          )}
         </div>
       ))}
     </div>

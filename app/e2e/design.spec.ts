@@ -1387,3 +1387,47 @@ test('дизайн: несколько блоков — рамкой и Shift+к
     await quit(l);
   }
 });
+
+test('дизайн: ушли в чат и вернулись — холст на том же месте и в том же масштабе', async () => {
+  const box = makeSandbox();
+  fs.mkdirSync(path.join(box.repo, 'design'));
+  fs.writeFileSync(path.join(box.repo, 'design', 'landing.pen'), JSON.stringify(PEN, null, 2));
+  const l = await launch(box);
+  const { page } = l;
+  try {
+    await page.getByRole('button', { name: 'Проекты' }).click();
+    await openRepoProject(page);
+    await page.getByRole('button', { name: 'Создать', exact: true }).first().click();
+    await page.getByRole('menuitem', { name: /Дизайн/ }).click();
+    await page
+      .getByRole('list', { name: 'Макеты в проекте' })
+      .getByRole('button', { name: /landing\.pen/ })
+      .click();
+    const canvas = page.locator('canvas.design-canvas');
+    await expect.poll(async () => (await canvas.getAttribute('data-cam')) ?? '').toContain('zoom');
+    await page.waitForTimeout(300);
+    const fit = JSON.parse((await canvas.getAttribute('data-cam'))!) as { x: number; y: number; zoom: number };
+
+    // Приблизили и сдвинули — вид уже не «показать всё».
+    await page.getByRole('button', { name: 'Увеличить' }).click();
+    await page.getByRole('button', { name: 'Увеличить' }).click();
+    const b = (await canvas.boundingBox())!;
+    await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+    await page.mouse.wheel(120, 80);
+    await page.waitForTimeout(300);
+    const cam = (await canvas.getAttribute('data-cam'))!;
+    expect(JSON.parse(cam).zoom).toBeGreaterThan(fit.zoom * 1.5);
+
+    // В чат и обратно по строке в истории.
+    await page.getByRole('button', { name: 'Создать', exact: true }).first().click();
+    await page.getByRole('menuitem', { name: /Чат/ }).click();
+    await expect(page.locator('.chat-compose textarea')).toBeVisible();
+    await expect(canvas).toHaveCount(0);
+    await page.getByRole('navigation', { name: 'История' }).getByText('landing').first().click();
+    await expect.poll(async () => (await canvas.getAttribute('data-cam')) ?? '').toContain('zoom');
+    await page.waitForTimeout(300);
+    expect(await canvas.getAttribute('data-cam')).toBe(cam);
+  } finally {
+    await quit(l);
+  }
+});

@@ -271,6 +271,15 @@ export function ChatScreen({
     el.style.height = prev;
     void el.offsetHeight;
     el.style.height = next;
+    // Длинный текст прокручивается, и у textarea появляется полоса — строки становятся уже. Подложке тот же отступ
+    // справа, иначе переносы расходятся и курсор уезжает от текста. Меряем, когда высота уже доросла.
+    const gutter = () => {
+      const m = mirror.current;
+      if (m) m.style.paddingRight = `${Math.max(0, el.offsetWidth - el.clientWidth)}px`;
+    };
+    gutter();
+    el.addEventListener('transitionend', gutter, { once: true });
+    return () => el.removeEventListener('transitionend', gutter);
   }, [text, tall]);
 
   useEffect(() => input.current?.focus(), [chatId]);
@@ -536,13 +545,17 @@ export function ChatScreen({
   // Без проекта вкладок «Код» и «Запуск» нет — остаётся браузер.
   const sidePane: ChatPane | null = (pane === 'code' || pane === 'git' || pane === 'run') && !chat?.projectPath ? 'browser' : pane;
   // Агент открыл вкладку в браузере чата (webview) — показываем её.
-  const agentOpened = useChatWeb(chat?.id ?? '').agentOpened;
-  const seenOpened = useRef(agentOpened);
+  // Счётчик — у каждого чата свой: перешли в чат, где агент открывал вкладки раньше, — это не новая вкладка,
+  // и закрытый браузер открываться не должен. Сравниваем только в пределах одного чата.
+  const webChat = chat?.id ?? '';
+  const agentOpened = useChatWeb(webChat).agentOpened;
+  const seenOpened = useRef({ chat: webChat, n: agentOpened });
   useEffect(() => {
-    if (agentOpened > seenOpened.current && pane !== 'browser') setPane('browser');
-    seenOpened.current = agentOpened;
+    const seen = seenOpened.current;
+    if (seen.chat === webChat && agentOpened > seen.n && pane !== 'browser') setPane('browser');
+    seenOpened.current = { chat: webChat, n: agentOpened };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [agentOpened]);
+  }, [agentOpened, webChat]);
   // Закрытая панель ещё доигрывает анимацию, прежде чем уступить место полосе.
   const [shownPane, closingPane] = useSideExit(sidePane);
   const toolOk = (a: AgentKind) => Boolean(state.tools?.[a]?.path && !state.tools[a].error);
@@ -997,7 +1010,7 @@ function QueueBar({
         type="button"
         aria-label="Отправить сейчас"
         title="Отправить сейчас — текущий ответ остановится"
-        onClick={() => void bridge.core.stopChat(chatId).catch(() => {})}
+        onClick={() => void bridge.core.stopChat(chatId, m.id).catch(() => {})}
       >
         <CornerDownLeft size={14} />
       </button>

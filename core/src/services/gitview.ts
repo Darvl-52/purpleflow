@@ -1,8 +1,9 @@
-// Вкладка «Git» (только просмотр): ветки, история с графом и дифф коммита. Ничего в репозитории не меняет.
+// Вкладка «Git»: ветки, история с графом и дифф коммита. Меняет репозиторий только переключение и создание ветки.
 import fs from 'node:fs';
 import path from 'node:path';
 import { Git } from '../git.js';
 import type { Kernel } from '../kernel.js';
+import { chatBusyIn } from './chat.js';
 import type { DiffFile, GitBranchInfo, GitCommitInfo, GitGraph } from '../types.js';
 
 /** Пустое дерево git: дифф первого коммита считается от него. */
@@ -64,4 +65,12 @@ export async function gitCommitDiff(k: Kernel, dir: string, hash: string): Promi
   const git = await gitFor(k, dir);
   const parent = await git.revParse(dir, `${hash}^`).catch(() => '');
   return git.diffCommits(dir, parent || EMPTY_TREE, hash);
+}
+
+/** Переключить рабочую копию проекта на ветку или создать новую от текущего коммита; вернуть открытую ветку. */
+export async function gitSwitchBranch(k: Kernel, dir: string, name: string, create = false): Promise<string> {
+  const git = await gitFor(k, dir);
+  // Агент сейчас правит эту папку в чате — переключение ветки выдернет почву из-под его хода.
+  if (chatBusyIn(k, dir)) throw new Error('В этом проекте агент сейчас отвечает в чате — дождитесь конца ответа или остановите его.');
+  return git.switchBranch(dir, name, create);
 }

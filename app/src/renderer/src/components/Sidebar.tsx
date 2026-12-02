@@ -599,10 +599,9 @@ export function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle:
             <Rocket size={16} /> Как начать?
           </button>
         )}
-        {/* Есть обновление — своей строкой над настройками; нет — строки нет. */}
+        {/* Есть обновление — своей строкой над настройками; нет — строки нет. Точки тут нет: кнопка обновления и так видна. */}
         {(updatePending(update) || update.kind === 'failed') && (
           <div className={`side-whatsnew side-update ${update.kind === 'failed' ? 'is-err' : ''}`}>
-            <i className={`side-dot ${update.kind === 'failed' ? 'is-err' : ''}`} aria-hidden />
             <span className="side-update-text">
               {update.kind === 'failed' ? 'Обновление не удалось' : 'version' in update ? `Версия ${update.version}` : 'Новая версия'}
             </span>
@@ -616,9 +615,6 @@ export function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle:
           {/* «Что нового» и «Сообщить о проблеме» — значками справа от настроек. */}
           <button className="side-bug" aria-label="Что нового" onClick={openWhatsNew}>
             <Gift size={16} />
-            {(updatePending(update) || update.kind === 'failed') && (
-              <i className={`side-dot side-icon-dot ${update.kind === 'failed' ? 'is-err' : ''}`} aria-label="Есть обновление" />
-            )}
             <span className="side-tip" role="tooltip">
               <strong>Что нового</strong>
               <span>Изменения в версиях и обновление приложения</span>

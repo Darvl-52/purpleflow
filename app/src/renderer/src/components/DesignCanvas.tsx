@@ -27,8 +27,43 @@ const UI = {
 };
 const HANDLE = 7;
 
+/**
+ * Где человек оставил камеру — по каждому макету (viewKey): ушёл в чат и вернулся — тот же экран и масштаб,
+ * а не «показать всё» заново. Живёт в памяти окна и в localStorage — переживает и перезапуск.
+ */
+type Cam = { x: number; y: number; zoom: number };
+const CAMS_KEY = 'purpleflow.design.cameras';
+const CAMS_MAX = 60;
+const cams: Map<string, Cam> = (() => {
+  try {
+    const raw = JSON.parse(localStorage.getItem(CAMS_KEY) ?? '[]') as [string, Cam][];
+    return new Map(Array.isArray(raw) ? raw.filter(([, c]) => c && Number.isFinite(c.zoom) && c.zoom > 0) : []);
+  } catch {
+    return new Map();
+  }
+})();
+let camsTimer: ReturnType<typeof setTimeout> | null = null;
+function rememberCam(key: string, c: Cam) {
+  const prev = cams.get(key);
+  if (prev && prev.x === c.x && prev.y === c.y && prev.zoom === c.zoom) return;
+  cams.delete(key);
+  cams.set(key, { ...c });
+  while (cams.size > CAMS_MAX) cams.delete(cams.keys().next().value as string);
+  if (camsTimer) return;
+  camsTimer = setTimeout(() => {
+    camsTimer = null;
+    try {
+      localStorage.setItem(CAMS_KEY, JSON.stringify([...cams]));
+    } catch {
+      /* нет хранилища — помним до закрытия окна */
+    }
+  }, 500);
+}
+
 export interface DesignCanvasApi {
   fitAll(): void;
+  /** Вернуть камеру, на которой человек ушёл с этого макета (viewKey); false — запомненной нет. */
+  restoreView(): boolean;
   fitNode(n: PenNode): void;
   zoomBy(factor: number): void;
   /** Текущий масштаб, 1 — 100 %. */
@@ -62,6 +97,8 @@ interface Props {
   onSelectMany?: (nodes: PenNode[]) => void;
   /** Камера изменилась — экран показывает масштаб. */
   onZoom?: (zoom: number) => void;
+  /** Ключ макета, под которым запоминается камера: restoreView() вернёт её при следующем открытии. */
+  viewKey?: string;
   /** Номер «перерисуй»: растёт, когда догрузились картинки. */
   tick?: number;
   /** Что только что поменял агент — подсветить контуром. */
@@ -126,7 +163,7 @@ type Drag =
     };
 
 export const DesignCanvas = forwardRef<DesignCanvasApi, Props>(function DesignCanvas(
-  { doc, resources, selected, onSelect, selection, onSelectMany, onZoom, tick, flash, edit, insets, agent },
+  { doc, resources, selected, onSelect, selection, onSelectMany, onZoom, viewKey, tick, flash, edit, insets, agent },
   ref,
 ) {
   const stage = useRef<HTMLDivElement>(null);
@@ -141,6 +178,8 @@ export const DesignCanvas = forwardRef<DesignCanvasApi, Props>(function DesignCa
     last: 0,
   });
   const cam = useRef({ x: 0, y: 0, zoom: 0.1 });
+  /** Камеру запоминаем, только когда её поставили (вписали или вернули) — не стартовую по умолчанию. */
+  const camReady = useRef<string | null>(null);
   const view = useRef({ w: 0, h: 0, dpr: 1 });
   const hovered = useRef<PenNode | null>(null);
   const pending = useRef(false);
@@ -172,6 +211,7 @@ export const DesignCanvas = forwardRef<DesignCanvasApi, Props>(function DesignCa
     if (!c || !ctx) return;
     const { w, h, dpr } = view.current;
     const k = cam.current;
+    if (viewKey && camReady.current === viewKey) rememberCam(viewKey, k);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.fillStyle = UI.canvas;
     ctx.fillRect(0, 0, c.width, c.height);
@@ -427,6 +467,7 @@ export const DesignCanvas = forwardRef<DesignCanvasApi, Props>(function DesignCa
   }, [active]);
 
   const fitRect = (x0: number, y0: number, x1: number, y1: number, pad = 56) => {
+    camReady.current = viewKey ?? null;
     const { w: fullW, h: fullH } = view.current;
     const ins = insetsRef.current;
     const left = Math.min(ins.left, fullW / 2);
@@ -465,6 +506,15 @@ export const DesignCanvas = forwardRef<DesignCanvasApi, Props>(function DesignCa
     fitAll() {
       const b = doc && documentBounds(doc);
       if (b) fitRect(b.x0, b.y0, b.x1, b.y1);
+    },
+    restoreView() {
+      const c = viewKey ? cams.get(viewKey) : undefined;
+      if (!c) return false;
+      cam.current = { ...c };
+      camReady.current = viewKey ?? null;
+      onZoom?.(c.zoom);
+      request();
+      return true;
     },
     fitNode(n) {
       fitRect(n.$.ax, n.$.ay, n.$.ax + n.$.w, n.$.ay + n.$.h);

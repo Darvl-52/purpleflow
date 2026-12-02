@@ -1,7 +1,23 @@
 import { createPortal } from 'react-dom';
 import { useEffect, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { ChatDesignPane } from './ChatDesign';
-import { Activity, CircleAlert, FileCode2, FolderTree, GitBranch, Globe, PenTool, Play, RefreshCw, SquareTerminal } from 'lucide-react';
+import {
+  Activity,
+  CircleAlert,
+  Copy,
+  ExternalLink,
+  FileCode2,
+  FolderTree,
+  GitBranch,
+  Globe,
+  MinusCircle,
+  PenTool,
+  Play,
+  PlusCircle,
+  RefreshCw,
+  SquareTerminal,
+  Undo2,
+} from 'lucide-react';
 import { TerminalPane } from '../components/TerminalPane';
 import { GitView } from '../components/GitView';
 import { ChatFiles } from './ChatFiles';
@@ -13,6 +29,7 @@ import type { ChatFile, DiffFile, ProjectConfig } from '@purpleflow/core';
 import { BrowserPane, usePreview } from '../components/BrowserPane';
 import { ChatWebPane, useChatBrowserAvailable } from '../components/ChatWebPane';
 import { DiffReview } from '../components/diff/DiffReview';
+import type { FileMenuItem } from '../components/diff/FileMenu';
 import { Button, Empty } from '../components/ui';
 import { bridge, cleanErr } from '../lib/api';
 
@@ -359,14 +376,18 @@ const time = (d: Date) => d.toLocaleTimeString('ru-RU', { hour: '2-digit', minut
 /** Незакоммиченные изменения проекта: всё, что сделал агент (и вы), относительно последнего коммита. */
 function ChatCode({ chat, busy }: { chat: ChatFile; busy: boolean }) {
   const [diff, setDiff] = useState<DiffFile[] | null>(null);
+  const [staged, setStaged] = useState<Set<string>>(new Set());
   const [at, setAt] = useState<Date | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const load = async () => {
     setLoading(true);
     setError(null);
     try {
-      setDiff(await bridge.core.getChatDiff(chat.id));
+      const [d, s] = await Promise.all([bridge.core.getChatDiff(chat.id), bridge.core.getChatStaged(chat.id).catch(() => [])]);
+      setDiff(d);
+      setStaged(new Set(s));
       setAt(new Date());
     } catch (e) {
       setError(cleanErr(e));
@@ -381,6 +402,55 @@ function ChatCode({ chat, busy }: { chat: ChatFile; busy: boolean }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chat.id, done]);
 
+  // Правая кнопка по файлу: git с этим файлом. Переименование — оба пути, иначе старый так и остался бы удалённым.
+  const git = async (action: 'stage' | 'unstage' | 'discard', f: DiffFile) => {
+    setActionError(null);
+    try {
+      await bridge.core.chatGitAction(chat.id, action, f.from ? [f.path, f.from] : [f.path]);
+    } catch (e) {
+      setActionError(cleanErr(e));
+    }
+    await load();
+  };
+  const fileMenu = (f: DiffFile): FileMenuItem[] => {
+    const isStaged = staged.has(f.path) || Boolean(f.from && staged.has(f.from));
+    const full = `${chat.projectPath}/${f.path}`;
+    const hint = busy ? 'Агент отвечает — после ответа' : undefined;
+    return [
+      isStaged
+        ? {
+            id: 'unstage',
+            label: 'Убрать из индекса',
+            hint: hint ?? 'git reset — правка остаётся в файле',
+            icon: <MinusCircle size={15} />,
+            disabled: busy,
+            run: () => git('unstage', f),
+          }
+        : {
+            id: 'stage',
+            label: 'Добавить в индекс',
+            hint: hint ?? 'git add — войдёт в следующий коммит',
+            icon: <PlusCircle size={15} />,
+            disabled: busy,
+            run: () => git('stage', f),
+          },
+      {
+        id: 'discard',
+        label: f.status === 'A' ? 'Удалить новый файл' : 'Отменить изменения',
+        hint: hint ?? (f.status === 'A' ? 'Файла нет в последнем коммите' : 'Вернуть как в последнем коммите'),
+        confirm: f.status === 'A' ? 'Удалить файл? Это необратимо' : 'Отменить правки? Это необратимо',
+        danger: true,
+        icon: <Undo2 size={15} />,
+        disabled: busy,
+        run: () => git('discard', f),
+      },
+      ...(f.status !== 'D'
+        ? [{ id: 'open', label: 'Открыть файл', icon: <ExternalLink size={15} />, run: () => void bridge.openPath(full) }]
+        : []),
+      { id: 'copy', label: 'Копировать путь', icon: <Copy size={15} />, run: () => void navigator.clipboard.writeText(f.path) },
+    ];
+  };
+
   return (
     <div className="chat-code">
       <div className="chat-code-bar">
@@ -391,6 +461,11 @@ function ChatCode({ chat, busy }: { chat: ChatFile; busy: boolean }) {
           Обновить
         </Button>
       </div>
+      {actionError && (
+        <div className="chat-code-error" role="alert">
+          <CircleAlert size={14} /> {actionError}
+        </div>
+      )}
       {error ? (
         <Empty icon={<CircleAlert />} title="Не удалось получить дифф">
           {error}
@@ -413,6 +488,14 @@ function ChatCode({ chat, busy }: { chat: ChatFile; busy: boolean }) {
           readOnly
           tab="code"
           onTab={() => {}}
+          fileMenu={chat.projectPath ? fileMenu : undefined}
+          fileBadge={(p) =>
+            staged.has(p) ? (
+              <span className="file-staged" title="Изменения в индексе (git add)">
+                в индексе
+              </span>
+            ) : null
+          }
         />
       )}
     </div>
