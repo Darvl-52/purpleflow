@@ -103,6 +103,8 @@ export interface PenFile {
   imports?: Record<string, string>;
   children?: PenNode[];
   variables?: Record<string, { type?: string; value: unknown } | unknown>;
+  /** Страницы (формат 2.26+), после normalizePen; фреймы всех страниц — в children. */
+  $pages?: import('./pages').PenPage[];
 }
 
 // ---- Вычисляемые данные ----
@@ -155,6 +157,8 @@ export interface PenDocument {
   vars: Record<string, unknown>;
   themes: Record<string, string[]>;
   stats: { nodes: number; refs: number; missingRefs: number };
+  /** Страницы файла (только если в нём есть страницы): id, имя и фреймы каждой. children — фреймы всех страниц. */
+  pages?: { id: string; name: string; frames: string[] }[];
   /** Фреймы, собранные в этот раз (остальные взяты из прошлого документа уже разложенными). */
   fresh?: Set<PenNode>;
 }

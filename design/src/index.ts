@@ -30,12 +30,14 @@ export { pathBounds, svgIconToPaths, type Box } from './geometry';
 export { createCanvasMeasurer, noResources, type TextMeasurer, type Resources, type ImageResource } from './host';
 
 import { prepareDocument } from './document';
+import { normalizePen } from './pages';
 import type { PenDocument, PenFile } from './types';
 
-/** Разбор текста .pen: JSON → документ с раскрытыми компонентами и переменными (без раскладки). */
+/** Разбор текста .pen (любой формат — со страницами и без): JSON → документ с раскрытыми компонентами и переменными. */
 export function parsePen(text: string): PenDocument {
-  return prepareDocument(JSON.parse(text) as PenFile);
+  return prepareDocument(normalizePen(JSON.parse(text) as PenFile));
 }
+export { normalizePen, denormalizePen, pagesOf, isPage, pageView, pageOfFrame, pageOfNode, type PenPage } from './pages';
 export { applyOps, touched, stringifyPen, penFormat, newId, OpError, type DesignOp, type RawNode, type RawPen } from './ops';
 export { nodesFromClipboard, figmaToPen, type ClipboardImport } from './clipboard';
 export { lintDesign, tokensForLint, rawValues, fixOps, lintMode, type LintIssue, type LintToken, type LintType } from './lint';

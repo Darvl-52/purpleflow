@@ -4,6 +4,7 @@ import {
   CornerDownLeft,
   PenTool,
   Brain,
+  ChevronDown,
   Clock,
   Eye,
   FileText,
@@ -985,8 +986,9 @@ export function ChatScreen({
 }
 
 /**
- * Очередь — тонкими полосками над полем ввода, а не пузырями в ленте: начало сообщения и быстрые действия —
- * отправить сейчас (прервать текущий ответ), изменить (вернуть текст в поле), убрать.
+ * Очередь — одна и та же полоска в обычном чате (над полем ввода) и в чате «Дизайна» (в ленте, под ответом):
+ * одно сообщение — строкой с действиями; несколько — «N сообщений в очереди» и начало первого, по нажатию
+ * раскрывается список, где у каждого: отправить сейчас (прервать текущий ответ), изменить (вернуть текст в поле), убрать.
  */
 function QueueBar({
   chatId,
@@ -996,95 +998,99 @@ function QueueBar({
 }: {
   chatId: string;
   messages: ChatMessage[];
-  /** В узкой ленте: число — заголовком над полосками, в полосках — только текст. */
+  /** В ленте «Дизайна» — только отступы другие. */
   inFeed?: boolean;
   onEdit: (m: ChatMessage) => void;
 }) {
+  const [open, setOpen] = useState(false);
   const queued = messages.filter((m) => m.role === 'user' && m.queued);
+  const many = queued.length > 1;
+  // Осталось одно — снова одной строкой; когда наберётся несколько, список снова свёрнут.
+  useEffect(() => {
+    if (!many) setOpen(false);
+  }, [many]);
   if (!queued.length) return null;
   const count =
     queued.length === 1 ? '1 сообщение в очереди' : `${queued.length} ${queued.length < 5 ? 'сообщения' : 'сообщений'} в очереди`;
-  const acts = (m: ChatMessage, files: number) => (
-    <span className="chat-queue-acts">
-      <button
-        type="button"
-        aria-label="Отправить сейчас"
-        title="Отправить сейчас — текущий ответ остановится"
-        onClick={() => void bridge.core.stopChat(chatId, m.id).catch(() => {})}
-      >
-        <CornerDownLeft size={14} />
-      </button>
-      <button
-        type="button"
-        aria-label="Изменить"
-        title={files ? 'С вложениями не изменить — уберите и отправьте заново' : 'Изменить — вернуть текст в поле ввода'}
-        disabled={files > 0}
-        onClick={() => onEdit(m)}
-      >
-        <Pencil size={13} />
-      </button>
-      <button
-        type="button"
-        aria-label="Убрать из очереди"
-        title="Убрать из очереди"
-        onClick={() => void bridge.core.unqueueChat(chatId, m.id).catch(() => {})}
-      >
-        <X size={14} />
-      </button>
-    </span>
-  );
-  // В ленте — пузырями, как сообщения человека, но пунктиром и с плашкой «В очереди»: видно, что ещё не ушло.
-  if (inFeed)
+  const text = (m: ChatMessage) => {
+    const files = m.attachments?.length ?? 0;
+    const shown = splitPicks(m.text).text.replace(/\s+/g, ' ').trim();
     return (
-      <ul className="chat-queue is-feed" aria-label="Очередь сообщений">
-        {queued.map((m) => {
-          const shown = splitPicks(m.text).text.trim();
-          const files = m.attachments?.length ?? 0;
-          return (
-            <li key={m.id} className="chat-queue-bubble">
-              <div className="chat-queue-body" title={m.text}>
-                {/* Обрезка — на тексте внутри: на самом пузыре с полями четвёртая строка вылезала в нижнее поле. */}
-                <p className="chat-queue-clamp">
-                  {files > 0 && (
-                    <span className="chat-queue-files">
-                      <Paperclip size={11} /> {files}
-                    </span>
-                  )}
-                  {shown || (files ? 'Вложения' : '')}
-                </p>
-              </div>
-              <div className="chat-queue-meta">
-                <span className="chat-queue-tag">
-                  <Clock size={12} /> В очереди
-                </span>
-                {acts(m, files)}
-              </div>
-            </li>
-          );
-        })}
-      </ul>
+      <span className="chat-queue-text" title={m.text}>
+        {files > 0 && (
+          <span className="chat-queue-files">
+            <Paperclip size={11} /> {files}
+          </span>
+        )}
+        {shown || (files ? 'Вложения' : '')}
+      </span>
     );
+  };
+  const acts = (m: ChatMessage) => {
+    const files = m.attachments?.length ?? 0;
+    return (
+      <span className="chat-queue-acts">
+        <button
+          type="button"
+          aria-label="Отправить сейчас"
+          title="Отправить сейчас — текущий ответ остановится"
+          onClick={() => void bridge.core.stopChat(chatId, m.id).catch(() => {})}
+        >
+          <CornerDownLeft size={14} />
+        </button>
+        <button
+          type="button"
+          aria-label="Изменить"
+          title={files ? 'С вложениями не изменить — уберите и отправьте заново' : 'Изменить — вернуть текст в поле ввода'}
+          disabled={files > 0}
+          onClick={() => onEdit(m)}
+        >
+          <Pencil size={13} />
+        </button>
+        <button
+          type="button"
+          aria-label="Убрать из очереди"
+          title="Убрать из очереди"
+          onClick={() => void bridge.core.unqueueChat(chatId, m.id).catch(() => {})}
+        >
+          <X size={14} />
+        </button>
+      </span>
+    );
+  };
   return (
-    <ul className="chat-queue" aria-label="Очередь сообщений">
-      {queued.map((m, i) => {
-        const shown = splitPicks(m.text).text.replace(/\s+/g, ' ').trim();
-        const files = m.attachments?.length ?? 0;
-        return (
-          <li key={m.id} className="chat-queue-row">
-            {i === 0 ? <span className="chat-queue-count">{count}</span> : <Clock size={12} className="chat-queue-ico" aria-hidden />}
-            <span className="chat-queue-text" title={m.text}>
-              {files > 0 && (
-                <span className="chat-queue-files">
-                  <Paperclip size={11} /> {files}
-                </span>
-              )}
-              {shown || (files ? 'Вложения' : '')}
-            </span>
-            {acts(m, files)}
-          </li>
-        );
-      })}
-    </ul>
+    <div className={`chat-queue ${inFeed ? 'is-feed' : ''} ${open ? 'is-open' : ''}`} role="group" aria-label="Очередь сообщений">
+      {many ? (
+        <button
+          type="button"
+          className="chat-queue-head"
+          aria-expanded={open}
+          title={open ? 'Свернуть очередь' : 'Показать все сообщения в очереди'}
+          onClick={() => setOpen((v) => !v)}
+        >
+          <span className="chat-queue-count">{count}</span>
+          {!open && text(queued[0])}
+          <ChevronDown size={15} className="chat-queue-chev" aria-hidden />
+        </button>
+      ) : (
+        <div className="chat-queue-row">
+          <span className="chat-queue-count">{count}</span>
+          {text(queued[0])}
+          {acts(queued[0])}
+        </div>
+      )}
+      {many && open && (
+        <ul className="chat-queue-list" aria-label="Сообщения в очереди">
+          {queued.map((m) => (
+            <li key={m.id} className="chat-queue-row">
+              <Clock size={12} className="chat-queue-ico" aria-hidden />
+              {text(m)}
+              {acts(m)}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }
 

@@ -1267,13 +1267,22 @@ test('дизайн: очередь сообщений — в ленте чата
     await input.fill('Поправь кнопку');
     await input.press('ControlOrMeta+Enter');
     // Очередь — в ленте слева, не над полем на холсте.
-    const queue = page.locator('.design-side-chat').getByRole('list', { name: 'Очередь сообщений' });
-    await expect(queue.getByRole('listitem')).toHaveCount(1);
+    // Та же полоска, что в обычном чате.
+    const queue = page.locator('.design-side-chat').getByRole('group', { name: 'Очередь сообщений' });
+    await expect(queue).toContainText('1 сообщение в очереди');
     // Сообщение встало в очередь — агент по-прежнему работает: поле на холсте светится.
     await expect(page.locator('.design-compose')).toHaveClass(/is-working/);
-    await expect(queue).toContainText('В очереди');
     await expect(queue).toContainText('Поправь кнопку');
-    await expect(page.locator('.design-compose').getByRole('list', { name: 'Очередь сообщений' })).toHaveCount(0);
+    // Второе — полоска «2 сообщения в очереди», по нажатию — список, у каждого свои действия.
+    await input.fill('И подпись');
+    await input.press('ControlOrMeta+Enter');
+    const head = queue.getByRole('button', { name: /2 сообщения в очереди/ });
+    await expect(head).toContainText('Поправь кнопку');
+    await head.click();
+    await expect(queue.getByRole('listitem')).toHaveCount(2);
+    await queue.getByRole('listitem').nth(1).getByRole('button', { name: 'Убрать из очереди' }).click();
+    await expect(queue).toContainText('1 сообщение в очереди');
+    await expect(page.locator('.design-compose').getByRole('group', { name: 'Очередь сообщений' })).toHaveCount(0);
     // «Изменить» — текст в поле на холсте, очередь пуста.
     await queue.getByRole('button', { name: 'Изменить' }).click();
     await expect(input).toHaveValue('Поправь кнопку');
@@ -1427,6 +1436,112 @@ test('дизайн: ушли в чат и вернулись — холст на
     await expect.poll(async () => (await canvas.getAttribute('data-cam')) ?? '').toContain('zoom');
     await page.waitForTimeout(300);
     expect(await canvas.getAttribute('data-cam')).toBe(cam);
+  } finally {
+    await quit(l);
+  }
+});
+
+test('дизайн: формат со страницами (2.26) — тот же макет, что 2.25; две страницы — переключатель и узлы второй по id', async () => {
+  const box = makeSandbox();
+  fs.mkdirSync(path.join(box.repo, 'design'));
+  // Одна и та же выборка: компонент и экран с его экземпляром. 2.26 — те же фреймы внутри страницы.
+  const frames = () => [
+    {
+      type: 'frame',
+      id: 'btn',
+      name: 'Кнопка',
+      reusable: true,
+      x: 0,
+      y: 0,
+      width: 160,
+      height: 48,
+      fill: '#8A74EE',
+      layout: 'none',
+      children: [{ type: 'rectangle', id: 'dot', x: 12, y: 12, width: 24, height: 24, fill: '#FFFFFF' }],
+    },
+    {
+      type: 'frame',
+      id: 'screen',
+      name: 'Экран',
+      x: 300,
+      y: 0,
+      width: 390,
+      height: 300,
+      fill: '#FFFFFF',
+      layout: 'none',
+      children: [{ type: 'ref', id: 'b1', ref: 'btn', x: 40, y: 40 }],
+    },
+  ];
+  const write = (name: string, v: object) => fs.writeFileSync(path.join(box.repo, 'design', name), `${JSON.stringify(v, null, 2)}\n`);
+  write('old.pen', { version: '2.25', children: frames(), variables: {} });
+  write('paged.pen', { version: '2.26', children: [{ type: 'page', id: 'page', name: 'Page 1', children: frames() }], variables: {} });
+  const twoFile = path.join(box.repo, 'design', 'two.pen');
+  write('two.pen', {
+    version: '2.26',
+    children: [
+      { type: 'page', id: 'p1', name: 'Мобилка', children: frames() },
+      {
+        type: 'page',
+        id: 'p2',
+        name: 'Десктоп',
+        // В тех же координатах, что фреймы первой страницы: у каждой страницы свой холст.
+        children: [{ type: 'frame', id: 'desk', name: 'Десктоп', x: 0, y: 0, width: 1440, height: 900, fill: '#EEF0F4', layout: 'none' }],
+      },
+    ],
+    variables: {},
+  });
+  const l = await launch(box);
+  const { page } = l;
+  const ask = async (name: string) => {
+    await page.getByRole('button', { name: 'Создать', exact: true }).first().click();
+    await page.getByRole('menuitem', { name: /Дизайн/ }).click();
+    await page
+      .getByRole('list', { name: 'Макеты в проекте' })
+      .getByRole('button', { name: new RegExp(name.replace('.', '\\.')) })
+      .click();
+    await expect(page.locator('.design-tree .design-layer-row[data-path="screen"]')).toBeVisible({ timeout: 30_000 });
+    await panel(page, 'Чат');
+    await composer(page).fill('Посмотри ДИЗАЙН_СТРАНИЦЫ');
+    await composer(page).press('Enter');
+    const answer = page.locator('.design-side-chat .chat-msg.is-assistant').last();
+    await expect(answer).toContainText('Снимок b1:', { timeout: 30_000 });
+    return (await answer.innerText()).trim();
+  };
+  try {
+    await page.getByRole('button', { name: 'Проекты' }).click();
+    await openRepoProject(page);
+    const old = await ask('old.pen');
+    expect(old).toMatch(/Снимок b1: [0-9a-f]{12}/);
+    expect(old).toContain('frame screen «Экран» 390×300');
+    // Тот же макет в формате со страницей — те же обзор, дерево и картинка (страница не узел холста).
+    await panel(page, 'Слои');
+    const paged = await ask('paged.pen');
+    expect(paged).toBe(old);
+    await panel(page, 'Слои');
+    await expect(page.getByRole('combobox', { name: 'Страница' })).toHaveCount(0);
+
+    // Две страницы: обзор по страницам, узел второй — по id, правка; файл остаётся со страницами.
+    const two = await ask('two.pen');
+    expect(two).toContain('Страница «Мобилка» (2): / btn · frame «Кнопка» · 160×48 · компонент / screen');
+    expect(two).toContain('Страница «Десктоп» (1): / desk · frame «Десктоп» · 1440×900');
+    expect(two).toContain('Дерево desk: frame desk «Десктоп» 1440×900');
+    expect(two).toContain('Снимок desk: image');
+    // Фрейм второй страницы в тех же координатах не попадает в снимок компонента первой.
+    expect(/Снимок b1: (\w+)/.exec(two)?.[1]).toBe(/Снимок b1: (\w+)/.exec(old)?.[1]);
+    expect(two).toContain('Готово');
+    const saved = JSON.parse(await onDisk(page, twoFile));
+    expect(saved.version).toBe('2.26');
+    expect(saved.children.map((p: { type: string; id: string }) => `${p.type}:${p.id}`)).toEqual(['page:p1', 'page:p2']);
+    expect(saved.children[1].children[0].name).toBe('Десктоп 1440');
+    expect(saved).not.toHaveProperty('$pages');
+    // Переключатель страниц: слои — только текущей страницы.
+    await panel(page, 'Слои');
+    const pick = page.getByRole('combobox', { name: 'Страница' });
+    await expect(pick).toBeVisible();
+    await expect(page.locator('.design-tree .design-layer-row[data-path="desk"]')).toHaveCount(0);
+    await pick.selectOption({ label: 'Десктоп' });
+    await expect(page.locator('.design-tree .design-layer-row[data-path="desk"]')).toBeVisible();
+    await expect(page.locator('.design-tree .design-layer-row[data-path="screen"]')).toHaveCount(0);
   } finally {
     await quit(l);
   }

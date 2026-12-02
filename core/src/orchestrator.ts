@@ -473,6 +473,33 @@ export class Orchestrator implements CoreApi {
   stopChat(id: string, first?: string) {
     return chat.stopChat(this.kernel, id, first);
   }
+  getChatGitStatus(id: string, fetch?: boolean) {
+    return chat.chatGitStatus(this.kernel, id, fetch);
+  }
+  chatCommit(id: string, o: { message: string; all?: boolean; push?: boolean; amend?: boolean }) {
+    return chat.chatCommit(this.kernel, id, o);
+  }
+  chatGitMore(id: string, a: Parameters<typeof chat.chatGitMore>[2]) {
+    return chat.chatGitMore(this.kernel, id, a);
+  }
+  getChatHunks(id: string, file: string) {
+    return chat.chatHunks(this.kernel, id, file);
+  }
+  chatHunkAction(id: string, file: string, action: 'stage' | 'unstage', range: [number, number]) {
+    return chat.chatHunkAction(this.kernel, id, file, action, range);
+  }
+  getChatPrDraft(id: string) {
+    return chat.chatPrDraft(this.kernel, id);
+  }
+  chatOpenPr(id: string, o: { base: string; title: string; body: string }) {
+    return chat.chatOpenPr(this.kernel, id, o);
+  }
+  chatGitSync(id: string, action: 'push' | 'pull') {
+    return chat.chatGitSync(this.kernel, id, action);
+  }
+  suggestChatCommit(id: string) {
+    return chat.chatSuggestCommit(this.kernel, id);
+  }
   async unqueueChat(id: string, messageId: string) {
     return chat.unqueueChat(this.kernel, id, messageId);
   }

@@ -451,3 +451,150 @@ test('ветки: переключение, origin/x — на локальную
   assert.equal(g(dir, 'branch', '--show-current'), 'feature/new');
   assert.equal(fs.readFileSync(path.join(dir, 'a.txt'), 'utf8'), 'моя правка\n');
 });
+
+test('коммит из «Изменений»: индекс или всё, пустое сообщение; ветка без пары — push -u; отставание — pull только перемоткой', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'purpleflow-commit-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const bare = path.join(root, 'origin.git');
+  const dir = path.join(root, 'work');
+  const other = path.join(root, 'other');
+  const g = (cwd: string, ...a: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd }).toString().trim();
+  fs.mkdirSync(bare);
+  g(bare, 'init', '-q', '--bare', '-b', 'main');
+  g(root, 'clone', '-q', bare, dir);
+  g(dir, 'config', 'user.name', 't');
+  g(dir, 'config', 'user.email', 't@t');
+  fs.writeFileSync(path.join(dir, 'a.txt'), 'a\n');
+  g(dir, 'add', '-A');
+  g(dir, 'commit', '-qm', 'init');
+  g(dir, 'push', '-q', '-u', 'origin', 'main');
+  const git = new Git('git', process.env);
+  assert.deepEqual(await git.syncInfo(dir), { branch: 'main', upstream: 'origin/main', ahead: 0, behind: 0, remote: true });
+
+  // В индексе один файл — в коммит только он; второй остаётся правкой.
+  fs.writeFileSync(path.join(dir, 'a.txt'), 'a2\n');
+  fs.writeFileSync(path.join(dir, 'b.txt'), 'b\n');
+  await git.stagePaths(dir, ['b.txt']);
+  await assert.rejects(git.commitWork(dir, '   '), /сообщение коммита/);
+  const h1 = await git.commitWork(dir, 'Добавить b\n\n- подробности');
+  assert.match(h1, /^[0-9a-f]{7,}$/);
+  assert.equal(g(dir, 'log', '-1', '--format=%B'), 'Добавить b\n\n- подробности');
+  assert.equal(g(dir, 'show', '--name-only', '--format=', 'HEAD'), 'b.txt');
+  assert.equal(g(dir, 'status', '--porcelain'), 'M a.txt');
+  // Индекс пуст — всё.
+  await git.commitWork(dir, 'Правка a');
+  assert.equal(g(dir, 'status', '--porcelain'), '');
+  await assert.rejects(git.commitWork(dir, 'пусто'), /Нечего коммитить/);
+  assert.equal((await git.syncInfo(dir)).ahead, 2);
+  assert.deepEqual(await git.recentSubjects(dir, 2), ['Правка a', 'Добавить b']);
+
+  await git.push(dir);
+  assert.equal((await git.syncInfo(dir)).ahead, 0);
+  assert.equal(g(bare, 'log', '-1', '--format=%s', 'main'), 'Правка a');
+
+  // Новая ветка без пары: push создаёт её на origin и связывает.
+  g(dir, 'switch', '-qc', 'feat');
+  fs.writeFileSync(path.join(dir, 'c.txt'), 'c\n');
+  await git.commitWork(dir, 'c', true);
+  const before = await git.syncInfo(dir);
+  assert.equal(before.upstream, null);
+  assert.equal(before.ahead, 1);
+  await assert.rejects(git.pull(dir), /неоткуда/);
+  await git.push(dir);
+  assert.equal((await git.syncInfo(dir)).upstream, 'origin/feat');
+
+  // Кто-то отправил в main — у нас отставание, pull перематывает; разошедшиеся — понятная ошибка.
+  g(dir, 'switch', '-q', 'main');
+  g(root, 'clone', '-q', bare, other);
+  fs.writeFileSync(path.join(other, 'd.txt'), 'd\n');
+  g(other, 'add', '-A');
+  g(other, 'commit', '-qm', 'd');
+  g(other, 'push', '-q');
+  await git.fetchRemote(dir);
+  assert.equal((await git.syncInfo(dir)).behind, 1);
+  await git.pull(dir);
+  assert.equal(g(dir, 'log', '-1', '--format=%s'), 'd');
+  fs.writeFileSync(path.join(other, 'e.txt'), 'e\n');
+  g(other, 'add', '-A');
+  g(other, 'commit', '-qm', 'e');
+  g(other, 'push', '-q');
+  fs.writeFileSync(path.join(dir, 'f.txt'), 'f\n');
+  await git.commitWork(dir, 'f', true);
+  await assert.rejects(git.push(dir), /сначала «Получить»/);
+  await git.fetchRemote(dir);
+  await assert.rejects(git.pull(dir), /разошлись/);
+});
+
+test('git из «Изменений»: дополнить и отменить коммит (не отправленный), отложить и вернуть, кусок файла в индекс и из него', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'purpleflow-more-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const bare = path.join(root, 'origin.git');
+  const dir = path.join(root, 'work');
+  const g = (...a: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd: dir }).toString().trim();
+  fs.mkdirSync(bare);
+  execFileSync('git', ['init', '-q', '--bare', '-b', 'main', bare]);
+  execFileSync('git', ['clone', '-q', bare, dir], { stdio: 'ignore' });
+  g('config', 'user.name', 't');
+  g('config', 'user.email', 't@t');
+  const lines = Array.from({ length: 30 }, (_, i) => `строка ${i + 1}`);
+  fs.writeFileSync(path.join(dir, 'a.txt'), lines.join('\n') + '\n');
+  g('add', '-A');
+  g('commit', '-qm', 'init');
+  g('push', '-q', '-u', 'origin', 'main');
+  const git = new Git('git', process.env);
+
+  // Отправленный коммит переписывать нельзя.
+  assert.match((await git.canRewrite(dir)) ?? '', /уже отправлен/);
+  await assert.rejects(git.undoLastCommit(dir), /уже отправлен/);
+
+  fs.writeFileSync(path.join(dir, 'b.txt'), 'b\n');
+  await git.commitWork(dir, 'Добавить b');
+  assert.equal(await git.canRewrite(dir), null);
+  // Дополнить: новый файл в тот же коммит, другое сообщение.
+  fs.writeFileSync(path.join(dir, 'c.txt'), 'c\n');
+  await git.commitWork(dir, 'Добавить b и c', false, true);
+  assert.equal(g('rev-list', '--count', 'HEAD'), '2');
+  assert.equal(g('show', '--name-only', '--format=%s', 'HEAD').split('\n').filter(Boolean).join(','), 'Добавить b и c,b.txt,c.txt');
+  // Отменить: изменения остаются в индексе, сообщение возвращается.
+  assert.equal(await git.undoLastCommit(dir), 'Добавить b и c');
+  assert.equal(g('rev-list', '--count', 'HEAD'), '1');
+  assert.deepEqual((await git.stagedPaths(dir)).sort(), ['b.txt', 'c.txt']);
+
+  // Отложить и вернуть.
+  await git.stashSave(dir, 'на потом');
+  assert.equal(g('status', '--porcelain'), '');
+  const [st] = await git.stashList(dir);
+  assert.equal(st.message, 'на потом');
+  await assert.rejects(git.stashSave(dir, 'пусто'), /нечего/);
+  await git.stashPop(dir, st.hash);
+  assert.ok(fs.existsSync(path.join(dir, 'c.txt')));
+  assert.deepEqual(await git.stashList(dir), []);
+  await git.stashSave(dir, 'удалю');
+  await git.stashDrop(dir, (await git.stashList(dir))[0].hash);
+  assert.deepEqual(await git.stashList(dir), []);
+  assert.ok(!fs.existsSync(path.join(dir, 'c.txt')));
+
+  // Два куска в одном файле: в индекс — только второй.
+  const next = [...lines];
+  next[2] = 'строка 3 — правка';
+  next[24] = 'строка 25 — правка';
+  fs.writeFileSync(path.join(dir, 'a.txt'), next.join('\n') + '\n');
+  let h = await git.hunkRanges(dir, 'a.txt');
+  assert.deepEqual(h, { staged: [], unstaged: [[3, 3], [25, 25]] });
+  await git.applyHunk(dir, 'a.txt', 'stage', [25, 25]);
+  h = await git.hunkRanges(dir, 'a.txt');
+  assert.deepEqual(h, { staged: [[25, 25]], unstaged: [[3, 3]] });
+  assert.match(g('diff', '--cached'), /строка 25 — правка/);
+  assert.doesNotMatch(g('diff', '--cached'), /строка 3 — правка/);
+  await assert.rejects(git.applyHunk(dir, 'a.txt', 'stage', [25, 25]), /уже в индексе/);
+  // Вставка строк: в индекс по её месту; убрать из индекса — по строкам HEAD.
+  next.splice(10, 0, 'новая 1', 'новая 2');
+  fs.writeFileSync(path.join(dir, 'a.txt'), next.join('\n') + '\n');
+  await git.applyHunk(dir, 'a.txt', 'stage', [11, 12]);
+  assert.match(g('diff', '--cached'), /новая 2/);
+  await git.applyHunk(dir, 'a.txt', 'unstage', [25, 25]);
+  h = await git.hunkRanges(dir, 'a.txt');
+  assert.deepEqual(h.staged, [[10, 10]]);
+  assert.doesNotMatch(g('diff', '--cached'), /строка 25 — правка/);
+  assert.match(fs.readFileSync(path.join(dir, 'a.txt'), 'utf8'), /строка 25 — правка/, 'рабочая копия не тронута');
+});

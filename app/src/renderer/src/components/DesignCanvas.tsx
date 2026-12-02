@@ -5,6 +5,8 @@ import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 're
 import {
   documentBounds,
   hitTest,
+  pageOfNode,
+  pageView,
   renderScene,
   SnapshotCache,
   type DesignOp,
@@ -989,6 +991,10 @@ export function rootOf(n: PenNode | null): PenNode | null {
 export async function exportPng(doc: PenDocument, n: PenNode, resources: Resources, scale = 2): Promise<Uint8Array> {
   const w = Math.max(1, Math.round(n.$.ow * scale));
   const h = Math.max(1, Math.round(n.$.oh * scale));
+  // Math.max(1, NaN) — NaN: у узла без числового размера холст не создать, говорим понятно.
+  if (!Number.isFinite(w) || !Number.isFinite(h)) throw new Error(`У узла ${n.id ?? n.type} нет размера`);
+  // Рисуем только страницу узла: фреймы других страниц могут стоять в тех же координатах.
+  doc = pageView(doc, pageOfNode(doc, n));
   const c = new OffscreenCanvas(w, h);
   const ctx = c.getContext('2d')!;
   renderScene(ctx as unknown as CanvasRenderingContext2D, doc, {

@@ -143,6 +143,11 @@ test('браузер чата: агент через pw видит и ведёт
     await expect.poll(() => Boolean(findPw(box.root)), { timeout: 30_000 }).toBe(true);
     const side = page.locator('.chat-side');
     await expect(side.getByRole('tab')).toHaveCount(1, { timeout: 30_000 });
+    // Агент сразу открывает свою вкладку — пустая заглушка, открытая под подключение, закрывается.
+    expect(await pw('tab-new', `http://127.0.0.1:${port}/start`)).not.toContain('[ERR');
+    await expect(side.locator('.browser-address input')).toHaveValue(new RegExp(`${port}/start`));
+    await expect(side.getByRole('tab')).toHaveCount(1);
+    await expect(side.getByRole('tab', { name: /about:blank/ })).toHaveCount(0);
     expect(await pw('goto', `http://127.0.0.1:${port}/a`)).not.toContain('[ERR');
     await expect(side.locator('.browser-address input')).toHaveValue(new RegExp(`${port}/a`));
     expect(await pw('tab-new', `http://127.0.0.1:${port}/b`)).not.toContain('[ERR');
@@ -176,6 +181,21 @@ test('браузер чата: агент через pw видит и ведёт
     // Агент закрывает свою вкладку.
     expect(await pw('tab-close', '1')).not.toContain('[ERR');
     await expect(side.getByRole('tab')).toHaveCount(2);
+    // Сессия Playwright умерла (сокет пропал — её процесс выходит сам): следующая команда pw подключается заново,
+    // вкладки окна на месте, агент продолжает без «is not open».
+    const socks = path.join(box.root, 's', 'cli');
+    for (const f of fs.readdirSync(socks)) fs.rmSync(path.join(socks, f), { force: true });
+    await expect.poll(async () => pw('tab-list'), { timeout: 30_000 }).toContain(`${port}/c`);
+    const healed = await pw('tab-list');
+    expect(healed).not.toContain('is not open');
+    await expect(side.getByRole('tab')).toHaveCount(2);
+    // Новая сессия начинает с какой-то из вкладок — агент выбирает нужную, как после любого переподключения.
+    const idx = healed
+      .split('\n')
+      .find((l) => l.includes(`${port}/c`))
+      ?.match(/^\s*-?\s*(\d+)/)?.[1];
+    expect(idx, healed).toBeTruthy();
+    expect(await pw('tab-select', idx!)).not.toContain('[ERR');
     // Панель закрыта — страницы живы, агент работает и делает снимок.
     await page.getByRole('button', { name: 'Браузер', exact: true }).first().click();
     await expect(page.locator('.chatweb-layer.is-shown')).toHaveCount(0);

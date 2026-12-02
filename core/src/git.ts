@@ -3,6 +3,33 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { exec, run } from './proc.js';
+
+/** Последние строки вывода git — суть ошибки без простыни. */
+const tail = (t: string) => t.trim().split('\n').filter((l) => l.trim()).slice(-3).join(' ');
+
+interface Hunk {
+  old: [number, number];
+  new: [number, number];
+  lines: string[];
+}
+
+/** Строка «@@ -a,b +c,d @@» → диапазоны строк; пустой (b или d = 0) — точка [n, n]. */
+const span = (start: number, count: number): [number, number] => (count === 0 ? [start, start] : [start, start + count - 1]);
+
+/** Дифф одного файла → шапка (diff --git, index, ---, +++) и куски с их строками. */
+export function parseHunks(diff: string): { header: string[]; hunks: Hunk[] } {
+  const header: string[] = [];
+  const hunks: Hunk[] = [];
+  for (const line of diff.replace(/\n$/, '').split('\n')) {
+    const m = line.match(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/);
+    if (m) hunks.push({ old: span(+m[1], m[2] == null ? 1 : +m[2]), new: span(+m[3], m[4] == null ? 1 : +m[4]), lines: [line] });
+    else if (hunks.length) hunks[hunks.length - 1].lines.push(line);
+    else if (line) header.push(line);
+  }
+  return { header, hunks };
+}
+
+const overlaps = (a: [number, number], b: [number, number]) => a[0] <= b[1] && b[0] <= a[1];
 import type { DiffFile, DiffMedia } from './types.js';
 
 /** Картинки и видео, которые окно умеет показать в диффе, — по расширению. */
@@ -566,6 +593,251 @@ export class Git {
       }
       return target;
     });
+  }
+
+  /** Заголовки последних коммитов — образец стиля для сообщения коммита. */
+  async recentSubjects(repo: string, n: number): Promise<string[]> {
+    const r = await run(this.bin, ['log', `-${n}`, '--no-merges', '--format=%s'], { cwd: repo, env: this.env, timeoutMs: 10_000 });
+    return r.code === 0 ? r.stdout.split('\n').map((l) => l.trim()).filter(Boolean) : [];
+  }
+
+  /** Ветка и её связь с удалённой: на сколько коммитов впереди и позади upstream; upstream нет — null. */
+  async syncInfo(repo: string): Promise<{ branch: string | null; upstream: string | null; ahead: number; behind: number; remote: boolean }> {
+    const q = (args: string[]) => run(this.bin, args, { cwd: repo, env: this.env, timeoutMs: 15_000 });
+    const [b, u, remotes] = await Promise.all([
+      q(['symbolic-ref', '--short', '-q', 'HEAD']),
+      q(['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}']),
+      q(['remote']),
+    ]);
+    const branch = b.code === 0 ? b.stdout.trim() || null : null;
+    const upstream = u.code === 0 ? u.stdout.trim() || null : null;
+    let ahead = 0;
+    let behind = 0;
+    if (upstream) {
+      const c = await q(['rev-list', '--left-right', '--count', 'HEAD...@{u}']);
+      if (c.code === 0) [ahead, behind] = c.stdout.trim().split(/\s+/).map((n) => Number(n) || 0);
+    } else if (branch && (await this.hasHead(repo))) {
+      // Ветки нет на удалённом — «впереди» все её коммиты, которых нет ни в одной удалённой ветке.
+      const c = await q(['rev-list', '--count', 'HEAD', '--not', '--remotes']);
+      if (c.code === 0) ahead = Number(c.stdout.trim()) || 0;
+    }
+    return { branch, upstream, ahead, behind, remote: remotes.stdout.split('\n').some((r) => r.trim()) };
+  }
+
+  /**
+   * Коммит человека: то, что в индексе; в индексе пусто или all — все изменения (git add -A, .gitignore соблюдается).
+   * Хуки репозитория работают как обычно. Вернуть короткий хеш.
+   */
+  commitWork(repo: string, message: string, all = false, amend = false): Promise<string> {
+    return serialized(repo, async () => {
+      message = message.trim();
+      if (!message) throw new Error('Напишите сообщение коммита');
+      const staged = async () => (await this.git(repo, ['diff', '--cached', '--name-only'])).trim();
+      // Дополнить последний коммит можно и без новых правок — только сообщение.
+      const dirty = (await this.git(repo, ['status', '--porcelain'])).trim();
+      if (dirty && (all || !(await staged()))) await this.git(repo, ['add', '-A'], 60_000);
+      if (amend) await this.mustRewrite(repo);
+      else if (!(await staged())) throw new Error('Нечего коммитить — изменений нет');
+      const identity = await this.identity(repo);
+      const r = await run(this.bin, [...identity, 'commit', '-q', ...(amend ? ['--amend'] : []), '-F', '-'], {
+        cwd: repo,
+        env: { ...this.env, GIT_TERMINAL_PROMPT: '0', GIT_EDITOR: 'true' },
+        timeoutMs: 180_000,
+        input: message,
+      });
+      if (r.code !== 0) throw new Error(`Коммит не прошёл: ${tail(r.stderr || r.stdout)}`);
+      return (await this.git(repo, ['rev-parse', '--short', 'HEAD'])).trim();
+    });
+  }
+
+  /** Ветки origin без префикса (main, feature/x). */
+  async remoteBranches(repo: string): Promise<string[]> {
+    const out = await this.git(repo, ['for-each-ref', '--format=%(refname:short)', 'refs/remotes/origin']);
+    return out
+      .split('\n')
+      .map((l) => l.trim().replace(/^origin\//, ''))
+      .filter((b) => b && b !== 'origin' && b !== 'HEAD');
+  }
+
+  /** Основная ветка удалённого (origin/HEAD → main); null — не задана. */
+  async originHead(repo: string): Promise<string | null> {
+    const r = await run(this.bin, ['symbolic-ref', '--short', '-q', 'refs/remotes/origin/HEAD'], { cwd: repo, env: this.env, timeoutMs: 10_000 });
+    return r.code === 0 && r.stdout.trim() ? r.stdout.trim().replace(/^origin\//, '') : null;
+  }
+
+  /** Заголовки коммитов HEAD, которых нет в base (старые сверху); base нет — пусто. */
+  async subjectsSince(repo: string, base: string): Promise<string[]> {
+    const r = await run(this.bin, ['log', '--reverse', '--no-merges', '--format=%s', `${base}..HEAD`], { cwd: repo, env: this.env, timeoutMs: 15_000 });
+    return r.code === 0 ? r.stdout.split('\n').map((l) => l.trim()).filter(Boolean) : [];
+  }
+
+  /** Последний коммит: хеш, заголовок, сообщение целиком; null — коммитов нет. */
+  async lastCommit(repo: string): Promise<{ hash: string; subject: string; message: string } | null> {
+    const r = await run(this.bin, ['log', '-1', '--format=%h%x00%s%x00%B'], { cwd: repo, env: this.env, timeoutMs: 10_000 });
+    if (r.code !== 0 || !r.stdout.trim()) return null;
+    const [hash, subject, message] = r.stdout.split('\0');
+    return { hash, subject, message: (message ?? '').trim() };
+  }
+
+  /**
+   * Можно ли переписать последний коммит (дополнить или отменить): он есть и ещё не на удалённом.
+   * Отправленный переписывать нельзя — потом понадобился бы force push.
+   */
+  async canRewrite(repo: string): Promise<string | null> {
+    if (!(await this.hasHead(repo))) return 'Коммитов ещё нет';
+    const info = await this.syncInfo(repo);
+    if (info.remote && info.ahead === 0) return 'Последний коммит уже отправлен — переписать его можно только с force push';
+    return null;
+  }
+
+  private async mustRewrite(repo: string) {
+    const why = await this.canRewrite(repo);
+    if (why) throw new Error(why);
+  }
+
+  /** Отменить последний коммит, оставив его изменения в индексе (git reset --soft). Вернуть его сообщение. */
+  undoLastCommit(repo: string): Promise<string> {
+    return serialized(repo, async () => {
+      await this.mustRewrite(repo);
+      const last = await this.lastCommit(repo);
+      const parent = await run(this.bin, ['rev-parse', '--verify', '-q', 'HEAD~1'], { cwd: repo, env: this.env, timeoutMs: 10_000 });
+      if (parent.code !== 0) throw new Error('Это первый коммит репозитория — отменять не от чего');
+      await this.git(repo, ['reset', '-q', '--soft', 'HEAD~1']);
+      return last?.message ?? '';
+    });
+  }
+
+  /** Отложенные изменения (git stash list): сверху новые. */
+  async stashList(repo: string): Promise<{ hash: string; message: string; at: string }[]> {
+    const r = await run(this.bin, ['stash', 'list', '--format=%H%x1f%gs%x1f%cI'], { cwd: repo, env: this.env, timeoutMs: 10_000 });
+    if (r.code !== 0) return [];
+    return r.stdout
+      .split('\n')
+      .filter((l) => l.trim())
+      .map((l) => {
+        const [hash, subject, at] = l.split('\x1f');
+        // «On main: сообщение» / «WIP on main: abc123 заголовок» — оставляем суть.
+        const message = (subject ?? '').replace(/^(WIP )?[Oo]n [^:]+:\s*/, '');
+        return { hash, message, at };
+      });
+  }
+
+  /** Отложить все незакоммиченные изменения, включая новые файлы. */
+  async stashSave(repo: string, message: string): Promise<void> {
+    return serialized(await this.stashLock(repo), async () => {
+      if (!(await this.dirtyFiles(repo)).length) throw new Error('Откладывать нечего — изменений нет');
+      await this.git(repo, ['stash', 'push', '--include-untracked', '-m', message.trim() || 'Отложено в PurpleFlow'], 60_000);
+    });
+  }
+
+  private async stashRef(repo: string, hash: string): Promise<string> {
+    const list = (await this.git(repo, ['stash', 'list', '--format=%gd %H'])).trim().split('\n');
+    const ref = list.find((l) => l.endsWith(` ${hash}`))?.split(' ')[0];
+    if (!ref) throw new Error('Отложенных изменений с таким номером уже нет');
+    return ref;
+  }
+
+  /** Вернуть отложенное и убрать из списка; конфликт с текущими правками — ошибка, запись остаётся. */
+  async stashPop(repo: string, hash: string): Promise<void> {
+    return serialized(await this.stashLock(repo), async () => {
+      const ref = await this.stashRef(repo, hash);
+      const r = await run(this.bin, ['stash', 'apply', ref], { cwd: repo, env: this.env, timeoutMs: 60_000 });
+      if (r.code !== 0) {
+        const msg = r.stderr || r.stdout;
+        if (/would be overwritten|already exists|conflict/i.test(msg))
+          throw new Error('Отложенное пересекается с текущими правками: закоммитьте или отложите их, потом возвращайте. Запись осталась в списке.');
+        throw new Error(`Не получилось вернуть: ${tail(msg)}`);
+      }
+      await this.git(repo, ['stash', 'drop', await this.stashRef(repo, hash)]);
+    });
+  }
+
+  async stashDrop(repo: string, hash: string): Promise<void> {
+    return serialized(await this.stashLock(repo), async () => {
+      await this.git(repo, ['stash', 'drop', await this.stashRef(repo, hash)]);
+    });
+  }
+
+  /**
+   * Куски файла в индексе и вне его, построчно: staged — по строкам последнего коммита (как «было» в диффе с HEAD),
+   * unstaged — по строкам рабочей копии («стало»). Пустой диапазон [n, n] — вставка или удаление после строки n.
+   */
+  async hunkRanges(repo: string, file: string): Promise<{ staged: [number, number][]; unstaged: [number, number][] }> {
+    const [spec] = this.safeSpec(repo, [file]);
+    const [s, u] = await Promise.all([
+      this.git(repo, ['diff', '--cached', '-U0', '--no-color', '--no-ext-diff', '--', spec]),
+      this.git(repo, ['diff', '-U0', '--no-color', '--no-ext-diff', '--', spec]),
+    ]);
+    return { staged: parseHunks(s).hunks.map((h) => h.old), unstaged: parseHunks(u).hunks.map((h) => h.new) };
+  }
+
+  /**
+   * Добавить в индекс или убрать из него кусок файла: тот, что пересекается со строками [from, to].
+   * stage — строки рабочей копии (дифф индекс→рабочая копия); unstage — строки последнего коммита (дифф HEAD→индекс).
+   */
+  applyHunk(repo: string, file: string, action: 'stage' | 'unstage', range: [number, number]): Promise<number> {
+    return serialized(repo, async () => {
+      const [spec] = this.safeSpec(repo, [file]);
+      const out = await this.git(repo, ['diff', ...(action === 'unstage' ? ['--cached'] : []), '-U0', '--no-color', '--no-ext-diff', '--', spec]);
+      const { header, hunks } = parseHunks(out);
+      const pick = hunks.filter((h) => overlaps(action === 'stage' ? h.new : h.old, range));
+      if (!pick.length) throw new Error(action === 'stage' ? 'Этот кусок уже в индексе' : 'Этого куска нет в индексе');
+      const patch = [...header, ...pick.flatMap((h) => h.lines)].join('\n') + '\n';
+      const r = await run(this.bin, ['apply', '--cached', '--unidiff-zero', '--whitespace=nowarn', ...(action === 'unstage' ? ['-R'] : []), '-'], {
+        cwd: repo,
+        env: this.env,
+        timeoutMs: 30_000,
+        input: patch,
+      });
+      if (r.code !== 0) throw new Error(`git apply не прошёл: ${tail(r.stderr || r.stdout)}`);
+      return pick.length;
+    });
+  }
+
+  /** Отправить текущую ветку; у новой ветки — сразу с upstream на origin. */
+  push(repo: string): Promise<void> {
+    return serialized(repo, async () => {
+      const info = await this.syncInfo(repo);
+      if (!info.branch) throw new Error('Рабочая копия не на ветке (detached HEAD) — отправлять нечего');
+      if (!info.remote) throw new Error('У репозитория нет удалённого (git remote) — отправить некуда');
+      const args = info.upstream ? ['push'] : ['push', '-u', 'origin', `HEAD:refs/heads/${info.branch}`];
+      const r = await run(this.bin, args, { cwd: repo, env: { ...this.env, GIT_TERMINAL_PROMPT: '0' }, timeoutMs: 180_000 });
+      if (r.code !== 0) {
+        const msg = r.stderr || r.stdout;
+        if (/\[rejected\]|non-fast-forward|fetch first/.test(msg))
+          throw new Error('На удалённом есть коммиты, которых нет у вас: сначала «Получить», потом отправляйте.');
+        throw new Error(`git push не прошёл: ${tail(msg)}`);
+      }
+    });
+  }
+
+  /** Забрать коммиты upstream: только перемоткой, без слияний — разошедшиеся ветки человек сводит сам. */
+  pull(repo: string): Promise<void> {
+    return serialized(repo, async () => {
+      const info = await this.syncInfo(repo);
+      if (!info.upstream) throw new Error('У ветки нет удалённой пары — получать неоткуда. Сначала отправьте её.');
+      const r = await run(this.bin, ['pull', '--ff-only', '-q'], { cwd: repo, env: { ...this.env, GIT_TERMINAL_PROMPT: '0' }, timeoutMs: 180_000 });
+      if (r.code !== 0) {
+        const msg = r.stderr || r.stdout;
+        if (/Not possible to fast-forward|diverg/i.test(msg))
+          throw new Error('Ветки разошлись: и у вас, и на удалённом есть свои коммиты. Сведите их в терминале (git pull --rebase или merge).');
+        if (/would be overwritten/.test(msg)) throw new Error('Незакоммиченные правки мешают получить коммиты: закоммитьте или отмените их.');
+        throw new Error(`git pull не прошёл: ${tail(msg)}`);
+      }
+    });
+  }
+
+  /** Обновить сведения об удалённых ветках (git fetch) — без изменений в рабочей копии. */
+  async fetchRemote(repo: string): Promise<void> {
+    const r = await run(this.bin, ['fetch', '-q', '--prune'], { cwd: repo, env: { ...this.env, GIT_TERMINAL_PROMPT: '0' }, timeoutMs: 60_000 });
+    if (r.code !== 0) throw new Error(`git fetch не прошёл: ${tail(r.stderr || r.stdout)}`);
+  }
+
+  /** Дифф того, что войдёт в коммит: индекс, а если он пуст — все изменения с новыми файлами. */
+  async commitDiffText(repo: string): Promise<string> {
+    const staged = (await this.git(repo, ['diff', '--cached', '--name-only'])).trim();
+    if (staged) return this.git(repo, ['diff', '--cached', '--no-color', '--no-ext-diff']);
+    return (await this.hasHead(repo)) ? this.diffText(repo, 'HEAD') : (await this.git(repo, ['status', '--porcelain'])).toString();
   }
 
   /** Убрать файлы из индекса — правки в рабочей копии остаются. */

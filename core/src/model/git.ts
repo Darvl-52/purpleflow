@@ -25,6 +25,39 @@ export interface GitBranchInfo {
   run?: { id: string; title: string };
 }
 
+/** Ветка рабочей копии и её связь с удалённой: строка над «Изменениями» в чате. */
+export interface ChatGitStatus {
+  /** null — detached HEAD. */
+  branch: string | null;
+  /** origin/…; null — ветки на удалённом нет. */
+  upstream: string | null;
+  ahead: number;
+  behind: number;
+  /** У репозитория есть git remote. */
+  remote: boolean;
+  /** Последний коммит; null — коммитов нет. */
+  lastCommit?: { hash: string; subject: string; message: string } | null;
+  /** null — последний коммит можно дополнить или отменить; иначе почему нельзя. */
+  rewrite?: string | null;
+  /** Отложенные изменения (git stash), сверху новые. */
+  stashes?: { hash: string; message: string; at: string }[];
+  /** PR текущей ветки, открытый из чата. */
+  pr?: { url: string; number: number } | null;
+}
+
+/** Что нужно для PR из «Изменений»: можно ли, в какую ветку, черновик названия и описания. */
+export interface ChatPrDraft {
+  /** null — можно; иначе почему нет (нет провайдера, ветка — основная…). */
+  reason: string | null;
+  branch: string | null;
+  base: string;
+  /** Ветки, в которые можно открыть: основная первой. */
+  bases: string[];
+  title: string;
+  body: string;
+  existing: { url: string; number: number } | null;
+}
+
 export interface GitGraph {
   /** Ветка в рабочей копии; нет — detached HEAD. */
   current: string | null;

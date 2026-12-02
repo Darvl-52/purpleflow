@@ -15,6 +15,20 @@ interface Tab {
   sessionId: string;
 }
 
+/**
+ * Пустая вкладка, которую открыли сами, чтобы агенту было к чему подключиться. Агент открыл свою — она не нужна:
+ * закрываем, если на ней так ничего и не открыли. По чатам: каждая команда pw может подключаться заново.
+ */
+const placeholders = new Map<string, string>();
+const isBlank = (t: Tab) => {
+  try {
+    const u = t.wc.getURL();
+    return !u || u === 'about:blank';
+  } catch {
+    return false;
+  }
+};
+
 /** Окно, где живут вкладки: просим его открыть, закрыть или показать вкладку. */
 export interface ChatWebHost {
   send(channel: 'chatweb:open', chatId: string, url: string, reqId: string): void;
@@ -252,7 +266,10 @@ class Client {
         };
       case 'Target.setAutoAttach': {
         // Агенту нужна хотя бы одна вкладка — пустая, если человек ещё ничего не открыл.
-        if (!mine().length) await openTab(this.chatId, 'about:blank');
+        if (!mine().length) {
+          const id = await openTab(this.chatId, 'about:blank');
+          if (id) placeholders.set(this.chatId, id);
+        }
         this.autoAttach = true;
         for (const t of mine()) this.attached(t);
         return {};
@@ -268,6 +285,11 @@ class Client {
         const url = typeof p.url === 'string' && p.url ? p.url : 'about:blank';
         const id = await openTab(this.chatId, url);
         if (!id) throw new Error('Не удалось открыть вкладку');
+        // Агент открыл свою вкладку — пустая заглушка больше не нужна.
+        const ph = placeholders.get(this.chatId);
+        placeholders.delete(this.chatId);
+        const old = ph && ph !== id ? tabs.get(ph) : undefined;
+        if (old && old.chatId === this.chatId && isBlank(old)) host?.()?.send('chatweb:close', this.chatId, old.targetId);
         return { targetId: id };
       }
       case 'Target.closeTarget':

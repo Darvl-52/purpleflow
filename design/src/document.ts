@@ -1,4 +1,5 @@
 // Подготовка документа: раскрытие компонентов (ref), подстановка переменных ($var)
+import { isPage, normalizePen, pagesOf } from './pages';
 import type { Computed, PenDocument, PenFile, PenNode } from './types';
 
 const SKIP_ON_REF = new Set(['type', 'ref', 'descendants', 'children', 'id']);
@@ -23,7 +24,11 @@ export interface Reuse {
  * компоненты — ref «ds:id», оси тем — «ds:ось». Фреймы библиотеки в макете не рисуются.
  */
 export function prepareDocument(raw: PenFile, reuse?: Reuse, imports?: Record<string, PenFile>): PenDocument {
-  const libs = Object.entries(imports ?? {}).map(([alias, lib]) => qualifyLibrary(alias, lib));
+  // Файл со страницами — к единой модели (на копии корня: исходник не меняется). Страница — не узел холста.
+  if (raw.children?.some(isPage)) raw = normalizePen({ ...raw });
+  const libs = Object.entries(imports ?? {}).map(([alias, lib]) =>
+    qualifyLibrary(alias, lib.children?.some(isPage) ? normalizePen({ ...lib }) : lib),
+  );
   // Темы: оси и их значения ({ mode: ['light', 'dark'] }); по умолчанию — первое значение каждой оси.
   const themes = { ...(raw.themes ?? {}) } as Record<string, string[]>;
   for (const l of libs) Object.assign(themes, l.themes);
@@ -165,7 +170,8 @@ export function prepareDocument(raw: PenFile, reuse?: Reuse, imports?: Record<st
     }
   })(children.filter((n) => !fresh.has(n)) as PenNode[]);
 
-  return { version: raw.version, children: children as PenNode[], vars, themes, stats, fresh: fresh as unknown as Set<PenNode> };
+  const pages = raw.$pages?.length ? pagesOf(raw) : undefined;
+  return { version: raw.version, children: children as PenNode[], vars, themes, stats, fresh: fresh as unknown as Set<PenNode>, pages };
 }
 
 /** Тема: ось → значение ({ mode: 'dark' }). */

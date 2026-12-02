@@ -1,6 +1,7 @@
 // Фейковый claude: тот же протокол, что у настоящего (промпт в stdin, ответ — stream-json), ответ зависит от промпта.
 // Маркеры в тексте задачи задают сценарий: СЛОМАЙ_АГЕНТА — агент падает с сообщением в stderr.
 import { execFileSync } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -86,6 +87,11 @@ if (/^Придумай короткое название для чата/.test(p
   // Пауза: окно успевает показать заглушку на месте названия.
   await new Promise((r) => setTimeout(r, 600));
   reply(prompt.match(/Человек: ([^\n]*)/)?.[1]?.slice(0, 60) ?? 'Чат');
+}
+// Сообщение коммита из «Изменений»: по первому файлу диффа — видно, что модель получила дифф.
+if (/^Напиши сообщение коммита для этих изменений/.test(prompt)) {
+  const file = prompt.match(/diff --git a\/(\S+)/)?.[1] ?? 'файлы';
+  reply(`«Правка ${file}»`);
 }
 // ПОДНИМИ_ПРИЛОЖЕНИЕ: агент чата с проектом поднимает приложение инструментами purpleflow-app (свой сервер ему
 // не дали бы), открывает адрес и останавливает. В ответе — что вернули инструменты и что отдал сервер.
@@ -240,6 +246,40 @@ if (/ДИЗАЙН_ПРАВКА/.test(prompt)) {
   reply(
     `Фреймов: ${frames}. Дерево: ${tree.split('\n')[1]?.trim()}. ${set}. ${ins}. Скриншот: ${shot[0].type} ${shot[1]?.text ?? ''}. Ошибка: ${bad}`,
   );
+}
+
+// ДИЗАЙН_СТРАНИЦЫ: обзор, дерево и скриншот компонента — чтобы сравнить один и тот же макет в форматах 2.25 и 2.26;
+// с двумя страницами — узел второй страницы по id и правка в нём. Картинка — хэшем: сравниваются байты.
+if (/ДИЗАЙН_СТРАНИЦЫ/.test(prompt)) {
+  const cfg = opt('--mcp-config');
+  const server = cfg ? JSON.parse(cfg).mcpServers?.['purpleflow-design'] : null;
+  if (!server) reply('MCP дизайна не подключён');
+  let n = 0;
+  const call = async (name, args) => {
+    const r = await fetch(server.url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: ++n, method: 'tools/call', params: { name, arguments: args } }),
+    });
+    const j = await r.json();
+    return j.result?.content ?? [{ type: 'text', text: JSON.stringify(j.error) }];
+  };
+  const hash = (c) =>
+    c[0]?.type === 'image' ? crypto.createHash('sha1').update(c[0].data).digest('hex').slice(0, 12) : `ошибка ${c[0]?.text}`;
+  const overview = (await call('design_overview', {}))[0].text;
+  const frames = overview.slice(overview.indexOf('Фреймы'), overview.indexOf('Компонент')).trim().replace(/\n\s*/g, ' / ');
+  // Какие узлы смотреть — из запроса («фрейм:id узел:id»), по умолчанию — из макета теста.
+  const frameId = /фрейм:(\S+)/.exec(prompt)?.[1] ?? 'screen';
+  const nodeId = /узел:(\S+)/.exec(prompt)?.[1] ?? 'b1';
+  const tree = (await call('design_tree', { path: frameId, depth: 3 }))[0].text.replace(/\n\s*/g, ' / ');
+  const shot = hash(await call('design_screenshot', { path: nodeId, scale: 2 }));
+  const parts = [`Фреймы: ${frames}`, `Дерево: ${tree}`, `Снимок ${nodeId}: ${shot}`];
+  if (/Десктоп/.test(overview)) {
+    parts.push(`Дерево desk: ${(await call('design_tree', { path: 'desk' }))[0].text.split('\n')[0]}`);
+    parts.push(`Снимок desk: ${(await call('design_screenshot', { path: 'desk', scale: 0.25 }))[0].type}`);
+    parts.push((await call('design_set', { changes: [{ path: 'desk', props: { name: 'Десктоп 1440' } }] }))[0].text);
+  }
+  reply(parts.join(' | '));
 }
 
 // ДИЗАЙН_СИСТЕМА: агент видит общую систему в обзоре и заводит в ней токен «ds:accent» — правка уходит в её файл.

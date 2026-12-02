@@ -1,7 +1,7 @@
 // SVG-экспорт макета тем же движком: renderScene рисует в «холст», который вместо пикселей собирает SVG.
 // Поддержано то, чем рисует движок: пути (Path2D), заливки цветом, градиентами и картинками, обводки, текст,
 // картинки, прозрачность, обрезка, тени (фильтром). Обводка «внутрь/наружу» в SVG выходит по центру контура.
-import { renderScene, type PenDocument, type PenNode, type Resources } from '@purpleflow/design';
+import { pageOfNode, pageView, renderScene, type PenDocument, type PenNode, type Resources } from '@purpleflow/design';
 
 type M = [number, number, number, number, number, number];
 const ID: M = [1, 0, 0, 1, 0, 0];
@@ -448,6 +448,8 @@ class SvgCtx {
 
 /** SVG узла: размер — габарит узла, в единицах макета. */
 export function exportSvg(doc: PenDocument, n: PenNode, resources: Resources): string {
+  // Рисуем только страницу узла: фреймы других страниц могут стоять в тех же координатах.
+  doc = pageView(doc, pageOfNode(doc, n));
   const ctx = new SvgCtx();
   const w = Math.max(1, Math.round(n.$.ow));
   const h = Math.max(1, Math.round(n.$.oh));

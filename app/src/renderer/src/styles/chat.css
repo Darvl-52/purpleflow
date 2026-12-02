@@ -1819,74 +1819,58 @@ body.is-side-resizing webview {
   margin-top: -4px;
 }
 
-/* Очередь — тонкие полоски над полем ввода */
-/* В ленте: пузыри справа, как у человека, но пунктиром — ещё не ушли */
-.chat-queue.is-feed {
-  align-items: flex-end;
-  gap: 10px;
-  margin: 0;
-}
-.chat-queue-bubble {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 6px;
-  max-width: 78%;
-  animation: rise 0.25s var(--ease-soft) both;
-}
-.chat-queue-body {
-  padding: 10px 16px;
-  border: 1px dashed var(--line-3);
-  border-radius: 18px 18px 6px 18px;
-  color: var(--text-2);
-  font-size: 15px;
-  line-height: 1.6;
-}
-/* Не больше трёх строк, с многоточием; поля — у пузыря, а не у обрезаемого текста. */
-.chat-queue-clamp {
-  display: -webkit-box;
-  margin: 0;
-  overflow: hidden;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
-}
-.chat-queue-meta {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-}
-.chat-queue-tag {
-  display: inline-flex;
-  gap: 5px;
-  align-items: center;
-  padding: 2px 8px;
-  border-radius: var(--r-pill);
-  background: var(--accent-wash);
-  color: var(--accent-hi);
-  font-size: var(--fs-12);
-}
+/* Очередь — одна полоска над полем ввода (в «Дизайне» — в ленте под ответом); несколько — раскрывается списком */
 .chat-queue {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
   margin: 0 0 8px;
-  padding: 0;
-  list-style: none;
-}
-.chat-queue-row {
-  display: flex;
-  gap: 10px;
-  align-items: center;
-  min-width: 0;
-  height: 34px;
-  padding: 0 6px 0 14px;
+  overflow: hidden;
   border-radius: 12px;
   background: var(--bg-3);
   box-shadow: 0 0 0 1px var(--line-3);
   font-size: var(--fs-13);
   animation: rise 0.25s var(--ease-soft) both;
+}
+.chat-queue.is-feed {
+  margin: 0;
+}
+.chat-queue-head,
+.chat-queue-row {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+  height: 34px;
+  padding: 0 6px 0 14px;
+}
+.chat-queue-head {
+  padding-right: 12px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.chat-queue-head:hover {
+  background: var(--bg-4);
+}
+.chat-queue-chev {
+  flex: none;
+  margin-left: auto;
+  color: var(--text-3);
+  transition: transform 0.2s var(--ease);
+}
+.chat-queue.is-open .chat-queue-chev {
+  transform: rotate(180deg);
+}
+.chat-queue-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.chat-queue-list .chat-queue-row {
+  box-shadow: inset 0 1px 0 var(--line);
+  animation: rise 0.2s var(--ease-soft) both;
 }
 .chat-queue-count {
   flex: none;
@@ -3401,4 +3385,271 @@ html {
   background: rgba(223, 126, 141, 0.1);
   color: var(--err);
   font-size: var(--fs-12);
+}
+
+/* «Изменения» в чате: ветка с отправкой и получением сверху, коммит под списком файлов. */
+.git-sync {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  min-width: 0;
+}
+.git-sync-branch {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 8px;
+  color: var(--text-1);
+}
+.git-sync-branch:hover {
+  background: var(--bg-3);
+}
+.git-sync-branch .mono {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.git-sync-ab {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.chat-code-note {
+  flex: none;
+  display: flex;
+  gap: var(--s-2);
+  align-items: center;
+  margin-bottom: var(--s-2);
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--ok-wash);
+  color: var(--ok);
+  font-size: var(--fs-12);
+}
+.diff-files.has-footer {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.diff-files.has-footer > ul {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.diff-files-foot {
+  flex: none;
+  padding-top: var(--s-2);
+  border-top: 1px solid var(--line-2);
+}
+.commit-box {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+.commit-input {
+  position: relative;
+}
+.commit-scope {
+  padding: 0 2px;
+  font-size: 11px;
+}
+.commit-input textarea {
+  display: block;
+  width: 100%;
+  min-height: 52px;
+  max-height: 160px;
+  padding: 8px 34px 8px 10px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-s);
+  outline: 0;
+  background: var(--bg-2);
+  color: var(--text-1);
+  font: inherit;
+  font-size: var(--fs-12);
+  line-height: 1.45;
+  resize: vertical;
+  transition: border-color 0.12s;
+}
+.commit-input textarea:focus {
+  border-color: var(--accent-line);
+}
+.commit-input textarea::placeholder {
+  color: var(--text-3);
+}
+.commit-suggest {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  color: var(--text-3);
+  transition: background 0.12s, color 0.12s;
+}
+.commit-suggest:hover:not(:disabled) {
+  background: var(--accent-wash);
+  color: var(--accent-hi);
+}
+.commit-suggest:disabled {
+  opacity: 0.5;
+}
+.commit-acts {
+  display: flex;
+  gap: 6px;
+}
+.commit-acts .btn-primary {
+  flex: 1 1 auto;
+  justify-content: center;
+  min-width: 0;
+}
+.commit-acts .commit-push {
+  flex: none;
+  width: 34px;
+  padding: 0;
+  justify-content: center;
+}
+.commit-acts .btn-primary span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.git-sync-chip {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 7px;
+  background: var(--bg-3);
+  color: var(--text-2);
+  font-size: 11px;
+  white-space: nowrap;
+  text-decoration: none;
+}
+.git-sync-chip:hover {
+  color: var(--text-1);
+}
+.git-sync-chip.is-pr {
+  background: var(--accent-wash);
+  color: var(--accent-hi);
+}
+.git-sync-more {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  color: var(--text-2);
+}
+.git-sync-more:hover {
+  background: var(--bg-3);
+  color: var(--text-1);
+}
+.commit-amend {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 2px;
+  color: var(--text-2);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.commit-amend input {
+  accent-color: var(--accent);
+}
+.commit-amend:has(input:disabled) {
+  opacity: 0.5;
+  cursor: default;
+}
+.pr-dialog {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  z-index: 41;
+  width: min(520px, calc(100vw - 32px));
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+  padding: var(--s-5);
+  border-radius: var(--r-l);
+  background: var(--pop-bg);
+  box-shadow: var(--shadow-pop);
+  transform: translate(-50%, -50%);
+}
+.pr-dialog > strong {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.pr-dialog-route {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-12);
+}
+.pr-dialog-route select {
+  height: 26px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 7px;
+  background: var(--bg-1);
+  color: var(--text-1);
+  font-family: var(--font-code);
+  font-size: var(--fs-12);
+}
+.pr-dialog textarea.input {
+  height: auto;
+  padding: var(--s-3) var(--s-4);
+  font: inherit;
+  line-height: 1.5;
+  resize: vertical;
+}
+/* Строка над изменением в диффе «Изменений»: кусок в индекс или из него. */
+/* Слой строк Monaco лежит поверх view zones и забирает клики — поднимаем полосу над ним. */
+.monaco-editor .view-zones .hunk-bar {
+  z-index: 5;
+}
+.hunk-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  box-sizing: border-box;
+  min-width: max-content;
+  height: 26px;
+  padding: 3px 0 3px 10px;
+  white-space: nowrap;
+  font-family: var(--font-ui);
+  font-size: 11px;
+}
+.hunk-state {
+  color: var(--ok);
+}
+.hunk-btn {
+  height: 20px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--bg-4, #2a2b31);
+  color: var(--text-2);
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s;
+}
+.hunk-btn.is-stage {
+  background: var(--accent-wash);
+  color: var(--accent-hi);
+}
+.hunk-btn:hover:not(:disabled) {
+  background: var(--accent);
+  color: #fff;
+}
+.hunk-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
 }

@@ -1,5 +1,6 @@
 // Чат: режим, агент и модель под полем ввода; ответ с таблицей и блоком кода с подсветкой и копированием.
 import fs from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
@@ -1001,33 +1002,42 @@ test('чат: очередь — тонкие полоски над полем: 
       await input.fill(t);
       await input.press('ControlOrMeta+Enter');
     }
-    const queue = page.getByRole('list', { name: 'Очередь сообщений' });
+    // Несколько в очереди — одна полоска «2 сообщения в очереди» с началом первого; нажал — раскрылся список.
+    const queue = page.getByRole('group', { name: 'Очередь сообщений' });
+    const head = queue.getByRole('button', { name: /сообщения в очереди/ });
     const rows = queue.getByRole('listitem');
+    await expect(head).toContainText('2 сообщения в очереди');
+    await expect(head).toContainText('Первое в очереди');
+    await expect(head).toHaveAttribute('aria-expanded', 'false');
+    await expect(rows).toHaveCount(0);
+    await head.click();
     await expect(rows).toHaveCount(2);
-    await expect(rows.first()).toContainText('2 сообщения в очереди');
-    await expect(rows.first()).toContainText('Первое в очереди');
-    // В ленте их нет — только полоски.
+    await expect(rows.nth(1)).toContainText('Второе в очереди');
+    // В ленте их нет — только очередь.
     await expect(page.locator('.chat-msg.is-user')).not.toContainText(['Первое в очереди']);
-    // Изменить — текст обратно в поле, из очереди ушло.
+    // Изменить — текст обратно в поле, из очереди ушло; осталось одно — одной строкой с действиями.
     await rows.nth(1).getByRole('button', { name: 'Изменить' }).click();
     await expect(input).toHaveValue('Второе в очереди');
-    await expect(rows).toHaveCount(1);
-    await expect(rows.first()).toContainText('1 сообщение в очереди');
+    await expect(queue).toContainText('1 сообщение в очереди');
+    await expect(head).toHaveCount(0);
+    await expect(queue.getByRole('button', { name: 'Убрать из очереди' })).toHaveCount(1);
     await input.press('ControlOrMeta+Enter');
-    await expect(rows).toHaveCount(2);
-    // Убрать.
+    // Снова два — список свёрнут; раскрыли и убрали второе.
+    await expect(head).toHaveAttribute('aria-expanded', 'false');
+    await head.click();
     await rows.nth(1).getByRole('button', { name: 'Убрать из очереди' }).click();
-    await expect(rows).toHaveCount(1);
+    await expect(queue).toContainText('1 сообщение в очереди');
     // «Отправить сейчас» у второго — ответ прерывается, уходит именно оно; потом, отдельным ходом, первое.
     await input.fill('Третье в очереди');
     await input.press('ControlOrMeta+Enter');
+    await head.click();
     await expect(rows).toHaveCount(2);
     await rows.nth(1).getByRole('button', { name: 'Отправить сейчас' }).click();
     const users = page.locator('.chat-msg.is-user');
     await expect(users.last()).toContainText('Третье в очереди', { timeout: 15_000 });
     // Первое не ушло вместе с ним — ждёт своего хода.
-    await expect(rows).toHaveCount(1);
-    await expect(rows.first()).toContainText('Первое в очереди');
+    await expect(queue).toContainText('1 сообщение в очереди');
+    await expect(queue).toContainText('Первое в очереди');
     await expect(users).toHaveCount(2);
     // Ответ на третье остановлен — первое уходит отдельным ходом, за третьим и его ответом.
     await page.getByRole('button', { name: 'Остановить ответ' }).click();
@@ -1132,6 +1142,192 @@ test('чат: длинный текст в поле ввода переноси�
     }
   } finally {
     await quit(l);
+  }
+});
+
+test('чат: «Изменения» — коммит с сообщением от модели, отправка; ветка сверху', async () => {
+  const box = makeSandbox();
+  // Удалённый репозиторий: main отправлена, отправлять пока нечего.
+  const bare = path.join(box.root, 'origin.git');
+  execFileSync('git', ['init', '-q', '--bare', '-b', 'main', bare]);
+  box.git('remote', 'add', 'origin', bare);
+  box.git('push', '-q', '-u', 'origin', 'main');
+  const l = await launch(box);
+  const { page } = l;
+  try {
+    await page.getByRole('button', { name: 'Проекты' }).click();
+    await openRepoProject(page);
+    await page.getByRole('button', { name: 'Чат', exact: true }).click();
+    const input = page.locator('.chat-compose textarea');
+    await input.fill('что тут?');
+    await input.press('Enter');
+    await expect(page.locator('.chat-msg.is-assistant')).toBeVisible();
+    fs.writeFileSync(path.join(box.repo, 'src/math.js'), 'export const add = (a, b) => a - b;\n');
+    fs.writeFileSync(path.join(box.repo, 'notes.md'), 'черновик\n');
+    const rail = page.getByRole('complementary', { name: 'Панель чата' });
+    await rail.getByRole('button', { name: /^Изменения/ }).click();
+    await page.getByRole('button', { name: 'Обновить' }).click();
+    const code = page.locator('.chat-code');
+    await expect(code.locator('.diff-files').getByRole('button', { name: /math\.js/ })).toBeVisible();
+    const branch = code.getByRole('button', { name: /^main/ });
+    await expect(branch).toBeVisible();
+    await expect(code.getByRole('button', { name: /^Отправить/ })).toHaveCount(0);
+
+    // Без сообщения коммитить нельзя; «Придумать» — сообщение от модели по диффу.
+    const box2 = code.getByRole('form', { name: 'Коммит' });
+    const commitBtn = box2.getByRole('button', { name: /Закоммитить все 2/ });
+    await expect(commitBtn).toBeDisabled();
+    await box2.getByRole('button', { name: 'Придумать сообщение' }).click();
+    const msg = box2.getByRole('textbox', { name: 'Сообщение коммита' });
+    await expect(msg).toHaveValue(/^Правка (notes\.md|src\/math\.js)$/);
+
+    // В индексе один файл — коммитится только он.
+    const notes = code.locator('.diff-files').getByRole('button', { name: /notes\.md/ });
+    await notes.click({ button: 'right' });
+    await page.getByRole('menu', { name: 'notes.md' }).getByRole('menuitem', { name: /Добавить в индекс/ }).click();
+    await msg.fill('Заметки');
+    await box2.getByRole('button', { name: /Закоммитить 1 из индекса/ }).click();
+    await expect(code.getByRole('status')).toContainText(/Коммит [0-9a-f]{7,} сделан/);
+    await expect(msg).toHaveValue('');
+    expect(box.git('log', '-1', '--format=%s')).toBe('Заметки');
+    expect(box.git('status', '--porcelain')).toBe('M src/math.js');
+    // Впереди на 1 — «Отправить 1».
+    await expect(branch).toContainText('↑1 ↓0');
+    if (process.env.PURPLEFLOW_SHOTS) {
+      await msg.fill('Вычитание вместо сложения');
+      await page.screenshot({ path: path.join(box.root, '..', 'pf-commit.png') });
+    }
+
+    // Закоммитить и отправить — оба коммита на удалённом.
+    await msg.fill('Вычитание вместо сложения');
+    await box2.getByRole('button', { name: 'Закоммитить и отправить' }).click();
+    await expect(code.getByRole('status')).toContainText('сделан и отправлен');
+    await expect(code.getByText('Изменений нет')).toBeVisible();
+    expect(execFileSync('git', ['log', '-2', '--format=%s', 'main'], { cwd: bare, encoding: 'utf8' }).trim().split('\n')).toEqual([
+      'Вычитание вместо сложения',
+      'Заметки',
+    ]);
+    await expect(code.getByRole('button', { name: /^Отправить/ })).toHaveCount(0);
+    // Клик по ветке — вкладка «Git».
+    await branch.click();
+    await expect(page.getByRole('list', { name: 'История коммитов' })).toBeVisible();
+    expect(l.errors).toEqual([]);
+  } finally {
+    await quit(l);
+    box.cleanup();
+  }
+});
+
+test('чат: «Изменения» — кусок файла в индекс, всё в индекс и обратно, отложить и вернуть, дополнить и отменить коммит, PR', async () => {
+  const box = makeSandbox();
+  const lines = Array.from({ length: 40 }, (_, i) => `export const v${i + 1} = ${i + 1};`);
+  fs.writeFileSync(path.join(box.repo, 'src/long.js'), lines.join('\n') + '\n');
+  box.git('add', '-A');
+  box.git('commit', '-qm', 'Длинный файл');
+  const bare = path.join(box.root, 'origin.git');
+  execFileSync('git', ['init', '-q', '--bare', '-b', 'main', bare]);
+  box.git('remote', 'add', 'origin', bare);
+  box.git('push', '-q', '-u', 'origin', 'main');
+  const l = await launch(box);
+  const { page } = l;
+  try {
+    await page.getByRole('button', { name: 'Проекты' }).click();
+    await openRepoProject(page);
+    await page.getByRole('button', { name: 'Чат', exact: true }).click();
+    const input = page.locator('.chat-compose textarea');
+    await input.fill('что тут?');
+    await input.press('Enter');
+    await expect(page.locator('.chat-msg.is-assistant')).toBeVisible();
+    // Две правки далеко друг от друга — два куска.
+    const next = [...lines];
+    next[2] = 'export const v3 = 300;';
+    next[34] = 'export const v35 = 3500;';
+    fs.writeFileSync(path.join(box.repo, 'src/long.js'), next.join('\n') + '\n');
+    fs.writeFileSync(path.join(box.repo, 'notes.md'), 'черновик\n');
+    const rail = page.getByRole('complementary', { name: 'Панель чата' });
+    await rail.getByRole('button', { name: /^Изменения/ }).click();
+    await page.getByRole('button', { name: 'Обновить' }).click();
+    const code = page.locator('.chat-code');
+    await code.locator('.diff-files').getByRole('button', { name: /long\.js/ }).click();
+
+    // Кусок в индекс: только он, вторая правка — вне индекса. Строки Monaco прячет от дерева доступности — ищем по классам.
+    const bars = code.locator('.hunk-bar');
+    const stageBtn = (i: number) => bars.nth(i).locator('.hunk-btn.is-stage');
+    const unstageBtn = (i: number) => bars.nth(i).locator('.hunk-btn.is-unstage');
+    await expect(bars).toHaveCount(2);
+    await stageBtn(0).click();
+    await expect(bars.first()).toContainText('в индексе');
+    await expect(unstageBtn(0)).toBeVisible();
+    await expect(stageBtn(0)).toHaveCount(0);
+    await expect(stageBtn(1)).toBeVisible();
+    if (process.env.PURPLEFLOW_SHOTS) await page.screenshot({ path: path.join(box.root, '..', 'pf-hunks.png') });
+    const cached = () => box.git('diff', '--cached');
+    expect(cached()).toContain('v3 = 300');
+    expect(cached()).not.toContain('v35 = 3500');
+    await unstageBtn(0).click();
+    await expect(stageBtn(0)).toBeVisible();
+    expect(cached()).toBe('');
+
+    // Всё в индекс и обратно — из меню «Ещё».
+    const moreBtn = code.getByRole('button', { name: 'Ещё действия git' });
+    const gitMenu = page.getByRole('menu', { name: 'Git' });
+    await moreBtn.click();
+    await gitMenu.getByRole('menuitem', { name: /Добавить всё в индекс/ }).click();
+    await expect.poll(() => box.git('diff', '--cached', '--name-only').split('\n').sort()).toEqual(['notes.md', 'src/long.js']);
+    await moreBtn.click();
+    await gitMenu.getByRole('menuitem', { name: /Убрать всё из индекса/ }).click();
+    await expect.poll(() => box.git('diff', '--cached', '--name-only')).toBe('');
+
+    // Отложить — рабочая копия чистая, в полосе «Отложено 1»; вернуть — правки на месте.
+    await moreBtn.click();
+    await gitMenu.getByRole('menuitem', { name: /Отложить изменения/ }).click();
+    await expect(code.getByText('Изменений нет')).toBeVisible();
+    expect(box.git('status', '--porcelain')).toBe('');
+    await code.getByRole('button', { name: 'Отложенные изменения' }).click();
+    await page.getByRole('menu', { name: 'Отложенные изменения' }).getByRole('menuitem', { name: /Вернуть/ }).click();
+    await expect(code.locator('.diff-files').getByRole('button', { name: /notes\.md/ })).toBeVisible();
+    await expect(code.getByRole('button', { name: 'Отложенные изменения' })).toHaveCount(0);
+
+    // Коммит, потом дополнить его: сообщение подставляется, коммит один.
+    const form = code.getByRole('form', { name: 'Коммит' });
+    const msg = form.getByRole('textbox', { name: 'Сообщение коммита' });
+    await code.locator('.diff-files').getByRole('button', { name: /notes\.md/ }).click({ button: 'right' });
+    await page.getByRole('menu', { name: 'notes.md' }).getByRole('menuitem', { name: /Добавить в индекс/ }).click();
+    await msg.fill('Заметки');
+    await form.getByRole('button', { name: /Закоммитить 1 из индекса/ }).click();
+    await expect(code.getByRole('status')).toContainText('сделан');
+    await form.getByRole('checkbox', { name: 'Дополнить последний коммит' }).check();
+    await expect(msg).toHaveValue('Заметки');
+    await msg.fill('Заметки и константы');
+    await form.getByRole('button', { name: 'Дополнить последний коммит' }).click();
+    await expect(code.getByRole('status')).toContainText('Коммит дополнен');
+    expect(box.git('log', '-1', '--format=%s')).toBe('Заметки и константы');
+    expect(box.git('rev-list', '--count', 'origin/main..HEAD')).toBe('1');
+    expect(box.git('status', '--porcelain')).toBe('');
+
+    // Отменить последний коммит — изменения в индексе, сообщение вернулось в поле.
+    await moreBtn.click();
+    await gitMenu.getByRole('menuitem', { name: /Отменить последний коммит/ }).click();
+    await expect(code.getByRole('status')).toContainText('Коммит отменён');
+    await expect(msg).toHaveValue('Заметки и константы');
+    expect(box.git('rev-list', '--count', 'origin/main..HEAD')).toBe('0');
+    // Отправленный коммит отменить нельзя — пункт выключен с причиной.
+    await moreBtn.click();
+    await expect(gitMenu.getByRole('menuitem', { name: /Отменить последний коммит/ })).toBeDisabled();
+    await expect(gitMenu).toContainText('уже отправлен');
+    if (process.env.PURPLEFLOW_SHOTS) await page.screenshot({ path: path.join(box.root, '..', 'pf-git-menu.png') });
+
+    // PR с основной ветки — диалог объясняет, что нужна своя ветка.
+    await gitMenu.getByRole('menuitem', { name: /Создать PR/ }).click();
+    const dlg = page.getByRole('dialog', { name: 'Новый Pull Request' });
+    await expect(dlg).toContainText('основной ветке main');
+    await expect(dlg.getByRole('button', { name: 'Открыть PR' })).toBeDisabled();
+    await dlg.getByRole('button', { name: 'Отмена' }).click();
+    await expect(dlg).toHaveCount(0);
+    expect(l.errors).toEqual([]);
+  } finally {
+    await quit(l);
+    box.cleanup();
   }
 });
 

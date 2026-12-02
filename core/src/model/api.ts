@@ -14,7 +14,7 @@ import type {
   McpStatus,
   SkillHit,
 } from './chat.js';
-import type { GitGraph } from './git.js';
+import type { ChatGitStatus, ChatPrDraft, GitGraph } from './git.js';
 import type { MergeCheck, PrDetails, PrStatus } from './pr.js';
 import type {
   AiCommands,
@@ -146,6 +146,23 @@ export interface CoreApi {
   stopChat(id: string, first?: string): Promise<void>;
   /** Убрать сообщение из очереди, пока агент его не получил. */
   unqueueChat(id: string, messageId: string): Promise<ChatFile>;
+  /** Ветка проекта чата и связь с удалённой; fetch — сперва git fetch. null — у чата нет репозитория. */
+  getChatGitStatus(id: string, fetch?: boolean): Promise<ChatGitStatus | null>;
+  /** Коммит из «Изменений»: индекс, а если пуст или all — всё; push — сразу отправить. Вернуть короткий хеш. */
+  chatCommit(id: string, o: { message: string; all?: boolean; push?: boolean; amend?: boolean }): Promise<string>;
+  /** Отменить последний коммит (вернуть его сообщение), отложить изменения, вернуть или удалить отложенное. */
+  chatGitMore(
+    id: string,
+    a: { action: 'undo-commit' } | { action: 'stash'; message?: string } | { action: 'stash-pop' | 'stash-drop'; hash: string },
+  ): Promise<string | void>;
+  /** Куски файла: staged — по строкам HEAD, unstaged — по строкам рабочей копии. */
+  getChatHunks(id: string, file: string): Promise<{ staged: [number, number][]; unstaged: [number, number][] }>;
+  chatHunkAction(id: string, file: string, action: 'stage' | 'unstage', range: [number, number]): Promise<void>;
+  getChatPrDraft(id: string): Promise<ChatPrDraft>;
+  chatOpenPr(id: string, o: { base: string; title: string; body: string }): Promise<{ url: string; number: number }>;
+  chatGitSync(id: string, action: 'push' | 'pull'): Promise<void>;
+  /** Сообщение коммита от модели по тому, что войдёт в коммит. */
+  suggestChatCommit(id: string): Promise<string>;
   chatToTask(id: string): Promise<NextPartDraft>;
   /** Незакоммиченные изменения проекта чата относительно HEAD. */
   getChatDiff(id: string): Promise<DiffFile[]>;

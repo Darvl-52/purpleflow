@@ -168,7 +168,8 @@ export class SnapshotCache {
     const b = n.$.bb;
     const w = Math.max(1, Math.ceil((b[2] - b[0]) * q));
     const h = Math.max(1, Math.ceil((b[3] - b[1]) * q));
-    if (typeof OffscreenCanvas === 'undefined') return undefined;
+    // Узел без размера (NaN, бесконечность) — не снимок: OffscreenCanvas с таким размером падает.
+    if (!Number.isFinite(w) || !Number.isFinite(h) || typeof OffscreenCanvas === 'undefined') return undefined;
     const image = new OffscreenCanvas(w, h);
     const ctx = image.getContext('2d') as unknown as CanvasRenderingContext2D | null;
     if (!ctx) return undefined;

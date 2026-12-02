@@ -241,6 +241,8 @@ export interface ChatFile {
   mcpOnce?: { server: string; tool: string }[];
   /** Папки, добавленные в контекст чата: агент получает к ним доступ на чтение (claude и agy — --add-dir). */
   dirs?: string[];
+  /** PR, открытые из «Изменений» этого чата: по ветке. */
+  prs?: Record<string, { url: string; number: number }>;
   /** Действия agy, которые человек разрешил «в этом чате»: точная команда или путь (agyPermissionKey). */
   agyAllow?: string[];
   /** Сессия дизайна: макет .pen, который правят человек и агент. Нет — обычный чат. */

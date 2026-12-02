@@ -46,6 +46,17 @@ interface Props {
   fileMenu?: (f: DiffFile) => FileMenuItem[];
   /** Значок у файла в списке. */
   fileBadge?: (path: string) => ReactNode;
+  /** Под списком файлов, прижато к низу колонки (коммит в «Изменениях» чата). */
+  listFooter?: ReactNode;
+  /**
+   * Куски файла в индексе: строка над каждым изменением с «В индекс» / «Убрать из индекса».
+   * ranges — staged по строкам «было», unstaged — по строкам «стало»; act — действие с куском по его строкам.
+   */
+  hunks?: {
+    ranges: (path: string) => Promise<{ staged: [number, number][]; unstaged: [number, number][] }>;
+    act: (path: string, action: 'stage' | 'unstage', range: [number, number]) => Promise<void>;
+    disabled?: boolean;
+  };
 }
 type Marker = { line: number; kind: 'blocking' | 'note' | 'mine'; text: string; idx?: number };
 const TREE_KEY = 'purpleflow.diffTree';
@@ -71,6 +82,8 @@ export function DiffReview({
   history = [],
   fileMenu,
   fileBadge,
+  listFooter,
+  hunks,
 }: Props) {
   const [menu, setMenu] = useState<{ file: DiffFile; at: { x: number; y: number } } | null>(null);
   const [ownTab, setOwnTab] = useState<'code' | 'notes'>('code');
@@ -163,6 +176,13 @@ export function DiffReview({
   const readOnlyRef = useRef(readOnly);
   readOnlyRef.current = readOnly;
   const zones = useRef<string[]>([]);
+  const hunkZones = useRef<string[]>([]);
+  const [lineChanges, setLineChanges] = useState<monaco.editor.ILineChange[]>([]);
+  const [hunkRanges, setHunkRanges] = useState<{ staged: [number, number][]; unstaged: [number, number][] } | null>(null);
+  const [hunkTick, setHunkTick] = useState(0);
+  const [hunkBusy, setHunkBusy] = useState(false);
+  const hunksRef = useRef(hunks);
+  hunksRef.current = hunks;
   const decos = useRef<monaco.editor.IEditorDecorationsCollection | null>(null);
   const draftRef = useRef<HTMLTextAreaElement>(null);
 
@@ -264,6 +284,75 @@ export function DiffReview({
     );
   }, [markers, editor]);
 
+  // Куски в индексе — только у изменённых файлов: у нового, удалённого и переименованного файл целиком (меню файла).
+  const hunkFile = hunks && file && file.status === 'M' && !file.binary && !file.media ? file : null;
+  useEffect(() => {
+    setHunkRanges(null);
+    if (!hunkFile) return;
+    let alive = true;
+    hunksRef.current
+      ?.ranges(hunkFile.path)
+      .then((r) => alive && setHunkRanges(r))
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [hunkFile?.path, hunkFile?.modified, hunkTick]);
+  useEffect(() => {
+    const ed = editor?.getModifiedEditor();
+    if (!ed) return;
+    const pt = (s: number, e: number): [number, number] => (e === 0 ? [s, s] : [s, e]);
+    const hit = (list: [number, number][], r: [number, number]) => list.some((x) => x[0] <= r[1] && r[0] <= x[1]);
+    ed.changeViewZones((acc) => {
+      for (const id of hunkZones.current) acc.removeZone(id);
+      hunkZones.current = [];
+      if (!hunkFile || !hunkRanges) return;
+      lineChanges.forEach((c, i) => {
+        const orig = pt(c.originalStartLineNumber, c.originalEndLineNumber);
+        const mod = pt(c.modifiedStartLineNumber, c.modifiedEndLineNumber);
+        const acts: { label: string; action: 'stage' | 'unstage'; range: [number, number] }[] = [];
+        if (hit(hunkRanges.unstaged, mod)) acts.push({ label: '+ В индекс', action: 'stage', range: mod });
+        if (hit(hunkRanges.staged, orig)) acts.push({ label: '− Убрать из индекса', action: 'unstage', range: orig });
+        if (!acts.length) return;
+        const node = document.createElement('div');
+        node.className = 'hunk-bar';
+        node.setAttribute('role', 'group');
+        node.setAttribute('aria-label', `Изменение ${i + 1}`);
+        if (!hit(hunkRanges.unstaged, mod)) {
+          const st = document.createElement('span');
+          st.className = 'hunk-state';
+          st.textContent = 'в индексе';
+          node.append(st);
+        }
+        for (const a of acts) {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = `hunk-btn is-${a.action}`;
+          b.textContent = a.label;
+          b.disabled = hunkBusy || Boolean(hunksRef.current?.disabled);
+          if (hunksRef.current?.disabled) b.title = 'Агент отвечает — после ответа';
+          b.addEventListener('mousedown', (e) => e.stopPropagation());
+          b.addEventListener('click', () => {
+            const h = hunksRef.current;
+            if (!h) return;
+            setHunkBusy(true);
+            void h
+              .act(hunkFile.path, a.action, a.range)
+              .catch(() => {})
+              .finally(() => {
+                setHunkBusy(false);
+                setHunkTick((n) => n + 1);
+              });
+          });
+          node.append(b);
+        }
+        // Над изменением; у чистого удаления — после строки, за которой были удалённые.
+        const after = c.modifiedEndLineNumber === 0 ? c.modifiedStartLineNumber : c.modifiedStartLineNumber - 1;
+        hunkZones.current.push(acc.addZone({ afterLineNumber: after, heightInPx: 26, domNode: node }));
+      });
+    });
+  }, [editor, lineChanges, hunkRanges, hunkFile, hunkBusy, hunks?.disabled]);
+
   const onMount: DiffOnMount = (mounted) => {
     editorRef.current = mounted;
     // Библиотека удаляет модели раньше редактора, и тот падает с необработанной ошибкой. Поэтому модели она не трогает
@@ -279,7 +368,10 @@ export function DiffReview({
     );
     // Редактор монтируется асинхронно, уже после эффектов: карточки ставятся по смене состояния, у нового — с нуля.
     zones.current = [];
+    hunkZones.current = [];
     decos.current = null;
+    setLineChanges([]);
+    mounted.onDidUpdateDiff(() => setLineChanges(mounted.getLineChanges() ?? []));
     setEditor(mounted);
     const ed = mounted.getModifiedEditor();
     ed.onMouseDown((e) => {
@@ -380,6 +472,7 @@ export function DiffReview({
           isViewed={isViewed}
           onMenu={fileMenu ? (file, at) => setMenu({ file, at }) : undefined}
           badge={fileBadge}
+          footer={listFooter}
           viewedCount={viewed.enabled ? viewedCount : null}
         />
         {menu && fileMenu && <FileMenu at={menu.at} title={menu.file.path} items={fileMenu(menu.file)} onClose={() => setMenu(null)} />}

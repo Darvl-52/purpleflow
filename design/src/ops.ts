@@ -5,11 +5,15 @@
 // правка такого узла пишется в descendants экземпляра, сам компонент не меняется.
 // Значение null в свойствах и переменных — удалить (JSON не передаёт undefined).
 
+import { denormalizePen, type PenPage } from './pages';
+
 export type RawNode = { id?: string; type?: string; children?: RawNode[]; [k: string]: unknown };
 export interface RawPen {
   version?: string;
   children: RawNode[];
   variables?: Record<string, unknown>;
+  /** Страницы файла (формат со страницами); фреймы всех страниц — в children. См. pages.ts. */
+  $pages?: PenPage[];
   [k: string]: unknown;
 }
 
@@ -223,7 +227,8 @@ export function touched(op: DesignOp): string[] {
 
 /** Текст файла: формат исходного (отступ, перевод строки в конце) — дифф в git показывает только правку. */
 export function stringifyPen(raw: RawPen, like: { indent: number | string; newline: boolean }): string {
-  return JSON.stringify(raw, null, like.indent) + (like.newline ? '\n' : '');
+  // Страницы — обратно в формат файла (2.26 — со страницами, 2.25 — без): в каком прочли, в таком и пишем.
+  return JSON.stringify(denormalizePen(raw), null, like.indent) + (like.newline ? '\n' : '');
 }
 
 /** Как отформатирован файл: отступ второй строки и перевод строки в конце. */

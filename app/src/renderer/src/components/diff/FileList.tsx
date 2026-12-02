@@ -21,6 +21,7 @@ export function FileList({
   viewedCount,
   onMenu,
   badge,
+  footer,
 }: {
   files: DiffFile[];
   sorted: DiffFile[];
@@ -38,6 +39,8 @@ export function FileList({
   onMenu?: (f: DiffFile, at: { x: number; y: number }) => void;
   /** Значок справа у файла — например, «в индексе». */
   badge?: (path: string) => ReactNode;
+  /** Под списком, прижато к низу колонки — например, коммит. */
+  footer?: ReactNode;
 }) {
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const asTree = view === 'tree';
@@ -116,7 +119,7 @@ export function FileList({
   };
 
   return (
-    <aside className="diff-files">
+    <aside className={`diff-files ${footer ? 'has-footer' : ''}`}>
       <div className="diff-files-head">
         <span>Файлы</span>
         <span className="muted">{viewedCount !== null ? `${viewedCount} из ${files.length}` : files.length}</span>
@@ -179,6 +182,7 @@ export function FileList({
             ? renderDir(tree, 0)
             : sorted.map((f) => fileRow(f, 0, true))}
       </ul>
+      {footer && <div className="diff-files-foot">{footer}</div>}
     </aside>
   );
 }

@@ -13,7 +13,8 @@ const MARK = '__PURPLEFLOW_ENV__';
  * Приложение, запущенное из Finder/Dock, получает урезанный PATH (/usr/bin:/bin…).
  * Берём окружение login+interactive шелла пользователя — так же, как это делают shell-env/fix-path.
  */
-const BASE_VARS = ['HOME', 'USER', 'LOGNAME', 'SHELL', 'TMPDIR', 'LANG', 'LC_ALL', 'LC_CTYPE', '__CF_USER_TEXT_ENCODING'];
+// PWTEST_SOCKETS_DIR — своя папка сокетов Playwright CLI (e2e держат сессии в песочнице, а не в общей временной папке).
+const BASE_VARS = ['HOME', 'USER', 'LOGNAME', 'SHELL', 'TMPDIR', 'LANG', 'LC_ALL', 'LC_CTYPE', '__CF_USER_TEXT_ENCODING', 'PWTEST_SOCKETS_DIR'];
 
 /**
  * Сеть приложения: прокси и корпоративные сертификаты, с которыми его запустили (`open -a PurpleFlow --env HTTPS_PROXY=…`,

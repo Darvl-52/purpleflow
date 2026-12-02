@@ -1,6 +1,7 @@
 // Чат: разговор с агентом вне конвейера — потоковый ответ, очередь сообщений, правки проекта, «Сделать задачей».
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { emptyUsage, type AgentResult, type AgentStep } from '../agents/common.js';
 import { isImageFile } from '../files.js';
@@ -8,6 +9,7 @@ import { Git } from '../git.js';
 import { writeFiles } from './attachments.js';
 import { mockupBlock, mockupMcp, mockupsIn } from './mockups.js';
 import type { Kernel } from '../kernel.js';
+import { resolveForge } from '../forge.js';
 import { killGroup } from '../proc.js';
 import { writeAtomic } from '../store.js';
 import { applyStep, partsText, settleParts, type ChatAnswer } from '../chatparts.js';
@@ -15,6 +17,8 @@ import type {
   AgentKind,
   ChatFile,
   ChatFileContent,
+  ChatGitStatus,
+  ChatPrDraft,
   ChatMessage,
   ChatPart,
   ChatSkill,
@@ -868,6 +872,167 @@ export async function chatGitAction(k: Kernel, id: string, action: 'stage' | 'un
   if (action === 'stage') await r.git.stagePaths(r.repo, paths);
   else if (action === 'unstage') await r.git.unstagePaths(r.repo, paths);
   else await r.git.discardPaths(r.repo, paths);
+}
+
+/** Ветка проекта чата и её связь с удалённой — строка над «Изменениями». fetch — сперва git fetch (кнопка «Обновить»). */
+export async function chatGitStatus(k: Kernel, id: string, fetch = false): Promise<ChatGitStatus | null> {
+  const r = await chatRepo(k, id);
+  if (!r) return null;
+  if (fetch) await r.git.fetchRemote(r.repo).catch(() => {});
+  const [info, lastCommit, rewrite, stashes] = await Promise.all([
+    r.git.syncInfo(r.repo),
+    r.git.lastCommit(r.repo).catch(() => null),
+    r.git.canRewrite(r.repo).catch((e) => (e as Error).message),
+    r.git.stashList(r.repo).catch(() => []),
+  ]);
+  const chat = must(k, id);
+  return { ...info, lastCommit, rewrite, stashes, pr: (info.branch && chat.prs?.[info.branch]) || null };
+}
+
+/** Закоммитить из «Изменений»: индекс, а если он пуст или all — всё. push — сразу отправить. */
+export async function chatCommit(
+  k: Kernel,
+  id: string,
+  o: { message: string; all?: boolean; push?: boolean; amend?: boolean },
+): Promise<string> {
+  if (k.chatBusy.has(id)) throw new Error('Агент сейчас отвечает — дождитесь конца ответа.');
+  const r = await chatRepo(k, id);
+  if (!r) throw new Error('У чата нет git-репозитория.');
+  const hash = await r.git.commitWork(r.repo, o.message, o.all, o.amend);
+  if (o.push) {
+    try {
+      await r.git.push(r.repo);
+    } catch (e) {
+      throw new Error(`Коммит ${hash} сделан, но не отправлен: ${(e as Error).message}`);
+    }
+  }
+  return hash;
+}
+
+/** Отправить или получить коммиты текущей ветки. */
+export async function chatGitSync(k: Kernel, id: string, action: 'push' | 'pull'): Promise<void> {
+  if (action === 'pull' && k.chatBusy.has(id)) throw new Error('Агент сейчас отвечает — дождитесь конца ответа.');
+  const r = await chatRepo(k, id);
+  if (!r) throw new Error('У чата нет git-репозитория.');
+  if (action === 'push') await r.git.push(r.repo);
+  else await r.git.pull(r.repo);
+}
+
+/**
+ * Остальная работа с git из «Изменений»: отменить последний коммит (вернуть его сообщение), отложить изменения,
+ * вернуть или удалить отложенное. Пока агент отвечает — нельзя: он правит эти же файлы.
+ */
+export async function chatGitMore(
+  k: Kernel,
+  id: string,
+  a: { action: 'undo-commit' } | { action: 'stash'; message?: string } | { action: 'stash-pop' | 'stash-drop'; hash: string },
+): Promise<string | void> {
+  if (k.chatBusy.has(id) && a.action !== 'stash-drop') throw new Error('Агент сейчас отвечает — дождитесь конца ответа.');
+  const r = await chatRepo(k, id);
+  if (!r) throw new Error('У чата нет git-репозитория.');
+  if (a.action === 'undo-commit') return r.git.undoLastCommit(r.repo);
+  if (a.action === 'stash') return r.git.stashSave(r.repo, a.message ?? `Из чата «${must(k, id).title}»`);
+  if (a.action === 'stash-pop') return r.git.stashPop(r.repo, a.hash);
+  return r.git.stashDrop(r.repo, a.hash);
+}
+
+/** Куски файла в индексе и вне его — кнопки «В индекс» и «Из индекса» у изменений в диффе. */
+export async function chatHunks(k: Kernel, id: string, file: string): Promise<{ staged: [number, number][]; unstaged: [number, number][] }> {
+  const r = await chatRepo(k, id);
+  if (!r) return { staged: [], unstaged: [] };
+  return r.git.hunkRanges(r.repo, file);
+}
+
+export async function chatHunkAction(k: Kernel, id: string, file: string, action: 'stage' | 'unstage', range: [number, number]): Promise<void> {
+  if (k.chatBusy.has(id)) throw new Error('Агент сейчас отвечает — дождитесь конца ответа.');
+  const r = await chatRepo(k, id);
+  if (!r) throw new Error('У чата нет git-репозитория.');
+  await r.git.applyHunk(r.repo, file, action, range);
+}
+
+/** Основная ветка для PR: origin/HEAD, иначе main или master на origin. */
+async function baseBranch(git: Git, repo: string): Promise<{ base: string; bases: string[] }> {
+  const remote = (await git.remoteBranches(repo).catch(() => [] as string[])).filter((b) => b !== 'HEAD');
+  const head = await git.originHead(repo).catch(() => null);
+  const base = head ?? ['main', 'master', 'develop'].find((b) => remote.includes(b)) ?? remote[0] ?? 'main';
+  return { base, bases: [base, ...remote.filter((b) => b !== base)] };
+}
+
+/** Черновик PR из «Изменений»: в какую ветку, название по коммитам, описание — их список. */
+export async function chatPrDraft(k: Kernel, id: string): Promise<ChatPrDraft> {
+  const r = await chatRepo(k, id);
+  if (!r) throw new Error('У чата нет git-репозитория.');
+  const info = await r.git.syncInfo(r.repo);
+  const { base, bases } = await baseBranch(r.git, r.repo);
+  const existing = (info.branch && must(k, id).prs?.[info.branch]) || null;
+  const empty = { branch: info.branch, base, bases, title: '', body: '', existing };
+  if (!info.branch) return { ...empty, reason: 'Рабочая копия не на ветке — переключитесь на ветку во вкладке «Git»' };
+  if (info.branch === base) return { ...empty, reason: `Вы на основной ветке ${base} — создайте ветку для PR во вкладке «Git»` };
+  const { reason } = await resolveForge(k, r.repo);
+  const subjects = await r.git.subjectsSince(r.repo, `origin/${base}`).catch(() => [] as string[]);
+  const title = subjects.length === 1 ? subjects[0] : humanBranch(info.branch);
+  const body = subjects.length ? subjects.map((s) => `- ${s}`).join('\n') : '';
+  return { ...empty, reason, title, body };
+}
+
+/** feature/user-login → «User login». */
+function humanBranch(b: string): string {
+  const s = b.replace(/^[^/]+\//, '').replace(/[-_]+/g, ' ').trim();
+  return s ? s[0].toUpperCase() + s.slice(1) : b;
+}
+
+/** Открыть PR текущей ветки: отправить её, создать PR у провайдера, запомнить в чате. */
+export async function chatOpenPr(k: Kernel, id: string, o: { base: string; title: string; body: string }): Promise<{ url: string; number: number }> {
+  if (k.chatBusy.has(id)) throw new Error('Агент сейчас отвечает — дождитесь конца ответа.');
+  const r = await chatRepo(k, id);
+  if (!r) throw new Error('У чата нет git-репозитория.');
+  if (!o.title.trim()) throw new Error('Напишите название PR');
+  const info = await r.git.syncInfo(r.repo);
+  if (!info.branch) throw new Error('Рабочая копия не на ветке');
+  if (info.branch === o.base) throw new Error('Ветка PR и ветка, куда его открыть, совпадают');
+  const { forge, reason } = await resolveForge(k, r.repo);
+  if (!forge) throw new Error(reason ?? 'Нет провайдера PR');
+  const ready = await forge.readiness(r.repo);
+  if (ready) throw new Error(ready);
+  if (!info.upstream || info.ahead > 0) await r.git.push(r.repo);
+  const bodyFile = path.join(os.tmpdir(), `purpleflow-chat-pr-${id}-${Date.now()}.md`);
+  fs.writeFileSync(bodyFile, o.body);
+  try {
+    const pr = await forge.create(r.repo, { base: o.base, head: info.branch, title: o.title.trim(), bodyFile });
+    const chat = must(k, id);
+    chat.prs = { ...chat.prs, [info.branch]: pr };
+    save(k, chat);
+    return pr;
+  } finally {
+    fs.rmSync(bodyFile, { force: true });
+  }
+}
+
+/** Промпт сообщения коммита. По нему же фейковый claude в e2e узнаёт этот запрос. */
+export const COMMIT_PROMPT = 'Напиши сообщение коммита для этих изменений';
+
+/** Сообщение коммита от модели по диффу (что войдёт в коммит) и стилю последних коммитов репозитория. */
+export async function chatSuggestCommit(k: Kernel, id: string): Promise<string> {
+  const r = await chatRepo(k, id);
+  if (!r) throw new Error('У чата нет git-репозитория.');
+  const diff = (await r.git.commitDiffText(r.repo)).trim();
+  if (!diff) throw new Error('Нечего коммитить — изменений нет');
+  const recent = await r.git.recentSubjects(r.repo, 8).catch(() => [] as string[]);
+  const style = recent.length ? `\n\nПоследние коммиты репозитория — пиши в том же стиле и на том же языке:\n${recent.map((x) => `- ${x}`).join('\n')}` : '';
+  const prompt = `${COMMIT_PROMPT}: первая строка до 72 символов — что и зачем; если нужно, после пустой строки 1–4 коротких пункта. Без кавычек, без Markdown-заголовков, без подписи. Верни только сообщение.${style}\n\nДифф:\n${diff.slice(0, 24_000)}`;
+  const res = await service(k, { prompt, group: `${group(id)}:commit`, timeoutMs: 90_000 });
+  const text = res.ok ? cleanCommit(res.text) : '';
+  if (!text) throw new Error(res.error ?? 'Не получилось придумать сообщение');
+  return text;
+}
+
+/** Ответ модели → сообщение коммита: без обёртки ``` и кавычек вокруг. */
+export function cleanCommit(text: string): string {
+  return text
+    .trim()
+    .replace(/^```[a-z]*\n?|\n?```$/g, '')
+    .replace(/^[«"'`]+|[»"'`]+$/g, '')
+    .trim();
 }
 
 export async function chatChangedFiles(k: Kernel, id: string): Promise<string[]> {

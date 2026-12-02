@@ -111,6 +111,9 @@ export async function launch(box: Sandbox, env: Record<string, string> = {}, app
       // Браузер агента чата (Playwright) в e2e не запускаем: фейковому claude он не нужен.
       PURPLEFLOW_CHAT_BROWSER: 'off',
       PURPLEFLOW_E2E_PLAIN_STORAGE: '1',
+      // Сокеты Playwright CLI — в песочнице: иначе сессии тестов делят папку с настоящим приложением на этой машине
+      // (pw-<пользователь>/cli во временной папке), и прогон браузерных тестов оставлял агента в приложении без браузера.
+      PWTEST_SOCKETS_DIR: path.join(box.root, 's'),
       ...env,
     } as Record<string, string>,
   });

@@ -35,11 +35,35 @@ const tmpRoot = (k: Kernel) => {
   }
 };
 
-/** pw для песочницы: node и Playwright CLI напрямую, без npx, и та же временная папка, что у ядра. */
-function writeSandboxPw(dir: string, session: string, node: string, cli: string, tmp: string): void {
+/**
+ * pw для песочницы: node и Playwright CLI напрямую, без npx, и та же временная папка, что у ядра.
+ * Сессия Playwright умерла (её процесс вышел, сокет пропал) — pw отвечает «is not open»: тогда скрипт сам заново
+ * подключается к вкладкам окна (attach к мосту) и повторяет команду. Агенту `pw open` нельзя, а без этого он
+ * оставался без браузера до перезапуска приложения.
+ */
+export function writeSandboxPw(
+  dir: string,
+  o: { session: string; node: string; cli: string; tmp: string; endpoint: string; socketsDir?: string },
+): void {
+  const run = `"${o.node}" "${o.cli}" -s=${o.session}`;
   fs.writeFileSync(
     path.join(dir, 'pw'),
-    `#!/bin/sh\nexport TMPDIR="${tmp}/"\ncd "${dir}" && exec "${node}" "${cli}" -s=${session} "$@"\n`,
+    [
+      '#!/bin/sh',
+      `export TMPDIR="${o.tmp}/"`,
+      ...(o.socketsDir ? [`export PWTEST_SOCKETS_DIR="${o.socketsDir}"`] : []),
+      `cd "${dir}" || exit 1`,
+      // Подключение и закрытие — как есть: их не лечим.
+      `case "$1" in attach|close|close-all|kill-all|list) exec ${run} "$@" ;; esac`,
+      `out=$(${run} "$@" 2>&1)`,
+      'code=$?',
+      'case "$out" in',
+      `  *"is not open"*) if ${run} attach --cdp="${o.endpoint}" >/dev/null 2>&1; then exec ${run} "$@"; fi ;;`,
+      'esac',
+      '[ -n "$out" ] && printf \'%s\\n\' "$out"',
+      'exit $code',
+      '',
+    ].join('\n'),
     { mode: 0o755 },
   );
 }
@@ -48,7 +72,9 @@ function writeSandboxPw(dir: string, session: string, node: string, cli: string,
  * Папки сокетов Playwright CLI во временной папке: pw-<хэш>/cli. Сокет сессии с длинным именем называется
  * одним хэшем, поэтому разрешаем папку целиком — в ней только сокеты Playwright.
  */
-function socketDirs(tmp: string): string[] {
+function socketDirs(tmp: string, socketsDir?: string): string[] {
+  // Своя папка сокетов (PWTEST_SOCKETS_DIR — так e2e не трогают сессии настоящего приложения).
+  if (socketsDir) return [path.join(socketsDir, 'cli')];
   try {
     return fs
       .readdirSync(tmp)
@@ -73,12 +99,18 @@ async function ensureWebAttached(k: Kernel, id: string, dir: string): Promise<bo
   const endpoint = webEndpoint(id);
   if (!endpoint) return false;
   const pw = path.join(dir, 'pw');
-  if (webAttached.has(id) && fs.existsSync(pw)) return true;
   const node = which('node', k.opts.env);
   cliPath ??= playwrightCliPath(k.opts.env, dir).catch(() => null);
   const cli = node ? await cliPath : null;
   if (!node || !cli) return false;
-  writeSandboxPw(dir, sessionOf(id), node, cli, tmpRoot(k));
+  // Каждый ход заново: адрес моста меняется с перезапуском приложения.
+  writeSandboxPw(dir, { session: sessionOf(id), node, cli, tmp: tmpRoot(k), endpoint, socketsDir: k.opts.env.PWTEST_SOCKETS_DIR });
+  if (webAttached.has(id)) {
+    // «Подключён» — только если сессия жива: процесс Playwright мог выйти. Умерла — pw сам переподключится.
+    const alive = await run(pw, ['tab-list'], { cwd: dir, env: k.opts.env, group: `${groupOf(id)}:pw`, timeoutMs: 60_000 });
+    if (alive.code === 0) return true;
+    webAttached.delete(id);
+  }
   const r = await run(pw, ['attach', `--cdp=${endpoint}`], {
     cwd: dir,
     env: k.opts.env,
@@ -113,7 +145,7 @@ export async function chatBrowser(k: Kernel, o: { id: string; dir: string; text:
   const block = k.prompts.render('chat-browser.md', { dir });
   const ready =
     webOpen.has(o.id) || webAttached.has(o.id) || WEBBY.test(o.text) ? await ensureWebAttached(k, o.id, dir).catch(() => false) : false;
-  const socks = ready ? socketDirs(tmpRoot(k)) : [];
+  const socks = ready ? socketDirs(tmpRoot(k), k.opts.env.PWTEST_SOCKETS_DIR) : [];
   return {
     dir,
     env: prependPath(k.opts.env, dir),

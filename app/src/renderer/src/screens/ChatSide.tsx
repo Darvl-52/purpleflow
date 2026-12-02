@@ -1,21 +1,33 @@
 import { createPortal } from 'react-dom';
-import { useEffect, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { useEffect, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { ChatDesignPane } from './ChatDesign';
 import {
   Activity,
+  Archive,
+  ArchiveRestore,
+  ArrowDown,
+  ArrowUp,
   CircleAlert,
+  CircleCheck,
   Copy,
   ExternalLink,
   FileCode2,
   FolderTree,
   GitBranch,
+  GitCommitHorizontal,
+  GitPullRequest,
   Globe,
+  ListMinus,
+  ListPlus,
+  MoreHorizontal,
   MinusCircle,
   PenTool,
   Play,
   PlusCircle,
   RefreshCw,
+  Sparkles,
   SquareTerminal,
+  Trash2,
   Undo2,
 } from 'lucide-react';
 import { TerminalPane } from '../components/TerminalPane';
@@ -25,13 +37,14 @@ import { ChatRunPane } from './ChatRunPane';
 import { chatSession } from '../lib/chatSession';
 import type { PickedElement } from '../lib/pickElement';
 import { ChatSessionPane, ContextRing } from './ChatSessionPane';
-import type { ChatFile, DiffFile, ProjectConfig } from '@purpleflow/core';
+import type { ChatFile, ChatGitStatus, ChatPrDraft, DiffFile, ProjectConfig } from '@purpleflow/core';
 import { BrowserPane, usePreview } from '../components/BrowserPane';
 import { ChatWebPane, useChatBrowserAvailable } from '../components/ChatWebPane';
 import { DiffReview } from '../components/diff/DiffReview';
-import type { FileMenuItem } from '../components/diff/FileMenu';
+import { FileMenu, type FileMenuItem } from '../components/diff/FileMenu';
 import { Button, Empty } from '../components/ui';
 import { bridge, cleanErr } from '../lib/api';
+import { when } from '../lib/format';
 
 export type ChatPane = 'session' | 'files' | 'code' | 'git' | 'run' | 'browser' | 'terminal' | 'design';
 
@@ -191,7 +204,7 @@ export function ChatSide({
         )}
       </div>
       <div className="chat-side-body" hidden={pane !== 'code'}>
-        {chat.projectPath && <ChatCode chat={chat} busy={busy} />}
+        {chat.projectPath && <ChatCode chat={chat} busy={busy} onGit={() => onPane('git')} />}
       </div>
       <div className="chat-side-body" hidden={pane !== 'git'}>
         {chat.projectPath && pane === 'git' && (
@@ -374,20 +387,40 @@ export function ChatSideRail({
 const time = (d: Date) => d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
 
 /** Незакоммиченные изменения проекта: всё, что сделал агент (и вы), относительно последнего коммита. */
-function ChatCode({ chat, busy }: { chat: ChatFile; busy: boolean }) {
+/** Черновики сообщений коммита по чатам: переключение вкладок и чатов их не теряет. */
+const commitDrafts = new Map<string, string>();
+
+function ChatCode({ chat, busy, onGit }: { chat: ChatFile; busy: boolean; onGit: () => void }) {
   const [diff, setDiff] = useState<DiffFile[] | null>(null);
   const [staged, setStaged] = useState<Set<string>>(new Set());
+  const [sync, setSync] = useState<ChatGitStatus | null>(null);
   const [at, setAt] = useState<Date | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const load = async () => {
+  const [working, setWorking] = useState<'commit' | 'commit-push' | 'push' | 'pull' | 'suggest' | 'more' | null>(null);
+  const [amend, setAmend] = useState(false);
+  const [menu, setMenu] = useState<{ kind: 'more' | 'stash'; at: { x: number; y: number } } | null>(null);
+  const [prOpen, setPrOpen] = useState(false);
+  const [message, setMessageState] = useState(() => commitDrafts.get(chat.id) ?? '');
+  const setMessage = (v: string) => {
+    commitDrafts.set(chat.id, v);
+    setMessageState(v);
+  };
+  useEffect(() => setMessageState(commitDrafts.get(chat.id) ?? ''), [chat.id]);
+  const load = async (fetch = false) => {
     setLoading(true);
     setError(null);
     try {
-      const [d, s] = await Promise.all([bridge.core.getChatDiff(chat.id), bridge.core.getChatStaged(chat.id).catch(() => [])]);
+      const [d, s, g] = await Promise.all([
+        bridge.core.getChatDiff(chat.id),
+        bridge.core.getChatStaged(chat.id).catch(() => []),
+        bridge.core.getChatGitStatus(chat.id, fetch).catch(() => null),
+      ]);
       setDiff(d);
       setStaged(new Set(s));
+      setSync(g);
       setAt(new Date());
     } catch (e) {
       setError(cleanErr(e));
@@ -412,6 +445,210 @@ function ChatCode({ chat, busy }: { chat: ChatFile; busy: boolean }) {
     }
     await load();
   };
+  // Коммит, отправка, получение и подсказка сообщения: одна операция за раз, ошибка — в полосе сверху.
+  const act = async (kind: NonNullable<typeof working>, fn: () => Promise<string | void>) => {
+    setWorking(kind);
+    setActionError(null);
+    setNotice(null);
+    try {
+      const note = await fn();
+      if (note) setNotice(note);
+    } catch (e) {
+      setActionError(cleanErr(e));
+    } finally {
+      setWorking(null);
+    }
+    if (kind !== 'suggest') await load();
+  };
+  const commit = (push: boolean) =>
+    act(push ? 'commit-push' : 'commit', async () => {
+      const hash = await bridge.core.chatCommit(chat.id, { message, push, amend });
+      setMessage('');
+      setAmend(false);
+      const what = amend ? `Коммит дополнен: ${hash}` : `Коммит ${hash} сделан`;
+      return push ? `${what} и отправлен` : what;
+    });
+  // Дополнить последний: поле пустое — подставляем его сообщение, снятая галочка возвращает пустое.
+  const toggleAmend = (on: boolean) => {
+    setAmend(on);
+    const last = sync?.lastCommit?.message ?? '';
+    if (on && !message.trim()) setMessage(last);
+    if (!on && message === last) setMessage('');
+  };
+  const more = (fn: () => Promise<string | void>) => act('more', fn);
+  const openMenu = (kind: 'more' | 'stash') => (e: ReactMouseEvent<HTMLButtonElement>) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    setMenu({ kind, at: { x: kind === 'more' ? r.right - 260 : r.left, y: r.bottom + 6 } });
+  };
+  const allPaths = (diff ?? []).flatMap((f) => (f.from ? [f.path, f.from] : [f.path]));
+  const stagedPaths = (diff ?? []).filter((f) => staged.has(f.path) || (f.from && staged.has(f.from))).flatMap((f) => (f.from ? [f.path, f.from] : [f.path]));
+  const agentHint = busy ? 'Агент отвечает — после ответа' : undefined;
+  const moreItems = (): FileMenuItem[] => [
+    {
+      id: 'stage-all',
+      label: 'Добавить всё в индекс',
+      hint: agentHint ?? 'git add -A',
+      icon: <ListPlus size={15} />,
+      disabled: busy || !diff?.length || stagedPaths.length === allPaths.length,
+      run: () => more(async () => bridge.core.chatGitAction(chat.id, 'stage', allPaths)),
+    },
+    {
+      id: 'unstage-all',
+      label: 'Убрать всё из индекса',
+      hint: agentHint ?? 'Правки остаются в файлах',
+      icon: <ListMinus size={15} />,
+      disabled: busy || !stagedPaths.length,
+      run: () => more(async () => bridge.core.chatGitAction(chat.id, 'unstage', stagedPaths)),
+    },
+    {
+      id: 'stash',
+      label: 'Отложить изменения',
+      hint: agentHint ?? 'git stash — рабочая копия станет чистой, вернуть можно в «Отложено»',
+      icon: <Archive size={15} />,
+      disabled: busy || !diff?.length,
+      run: () =>
+        more(async () => {
+          await bridge.core.chatGitMore(chat.id, { action: 'stash', message: message.trim() || undefined });
+          return 'Изменения отложены';
+        }),
+    },
+    {
+      id: 'undo',
+      label: 'Отменить последний коммит',
+      hint: agentHint ?? sync?.rewrite ?? (sync?.lastCommit ? `«${sync.lastCommit.subject}» — изменения вернутся в индекс` : undefined),
+      icon: <Undo2 size={15} />,
+      disabled: busy || Boolean(sync?.rewrite) || !sync?.lastCommit,
+      run: () =>
+        more(async () => {
+          const was = await bridge.core.chatGitMore(chat.id, { action: 'undo-commit' });
+          if (was && !message.trim()) setMessage(was);
+          return 'Коммит отменён — изменения в индексе';
+        }),
+    },
+    sync?.pr
+      ? {
+          id: 'pr',
+          label: `Открыть PR #${sync.pr.number}`,
+          hint: sync.pr.url,
+          icon: <GitPullRequest size={15} />,
+          run: () => void window.open(sync.pr!.url, '_blank'),
+        }
+      : {
+          id: 'pr',
+          label: 'Создать PR…',
+          hint: agentHint ?? 'Отправить ветку и открыть Pull Request',
+          icon: <GitPullRequest size={15} />,
+          disabled: busy || !sync?.branch || !sync.remote,
+          run: () => setPrOpen(true),
+        },
+  ];
+  const stashItems = (): FileMenuItem[] =>
+    (sync?.stashes ?? []).flatMap((s) => [
+      {
+        id: `pop:${s.hash}`,
+        label: `Вернуть «${s.message}»`,
+        hint: agentHint ?? when(s.at),
+        icon: <ArchiveRestore size={15} />,
+        disabled: busy,
+        run: () =>
+          more(async () => {
+            await bridge.core.chatGitMore(chat.id, { action: 'stash-pop', hash: s.hash });
+            return 'Отложенное возвращено';
+          }),
+      },
+      {
+        id: `drop:${s.hash}`,
+        label: 'Удалить',
+        confirm: 'Удалить отложенное? Это необратимо',
+        danger: true,
+        icon: <Trash2 size={15} />,
+        run: () => more(async () => bridge.core.chatGitMore(chat.id, { action: 'stash-drop', hash: s.hash })),
+      },
+    ]);
+  const suggest = () =>
+    act('suggest', async () => {
+      setMessage(await bridge.core.suggestChatCommit(chat.id));
+    });
+  const toPush = sync?.ahead ?? 0;
+  const canPush = Boolean(sync?.branch && sync.remote && (sync.upstream ? sync.ahead > 0 : true));
+  const stagedN = diff ? diff.filter((f) => staged.has(f.path)).length : 0;
+  const commitWhat = stagedN ? `${stagedN} из индекса` : `все ${diff?.length ?? 0}`;
+  const blocked = busy || working !== null;
+
+  const commitBox = (
+    <form
+      className="commit-box"
+      aria-label="Коммит"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (message.trim() && !blocked) void commit(false);
+      }}
+    >
+      <small className="commit-scope muted">
+        В коммит: {stagedN ? `${stagedN} ${stagedN === 1 ? 'файл' : stagedN < 5 ? 'файла' : 'файлов'} из индекса` : `все изменения (${diff?.length ?? 0})`}
+      </small>
+      <div className="commit-input">
+        <textarea
+          value={message}
+          onChange={(e) => setMessage(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+              e.preventDefault();
+              if (message.trim() && !blocked) void commit(e.shiftKey && canPush);
+            }
+          }}
+          placeholder={busy ? 'Агент отвечает — коммит после ответа' : 'Сообщение коммита'}
+          aria-label="Сообщение коммита"
+          rows={message.includes('\n') ? 4 : 2}
+          spellCheck={false}
+          disabled={working === 'suggest'}
+        />
+        <button
+          type="button"
+          className="commit-suggest"
+          title="Придумать сообщение по изменениям"
+          aria-label="Придумать сообщение"
+          disabled={blocked}
+          onClick={() => void suggest()}
+        >
+          {working === 'suggest' ? <span className="spinner" /> : <Sparkles size={14} />}
+        </button>
+      </div>
+      {sync?.lastCommit && (
+        <label className="commit-amend" title={sync.rewrite ?? `Добавить к «${sync.lastCommit.subject}» вместо нового коммита`}>
+          <input type="checkbox" checked={amend} disabled={Boolean(sync.rewrite) || blocked} onChange={(e) => toggleAmend(e.target.checked)} />
+          <span>Дополнить последний коммит</span>
+        </label>
+      )}
+      <div className="commit-acts">
+        <Button
+          tone="primary"
+          type="submit"
+          icon={<GitCommitHorizontal size={14} />}
+          busy={working === 'commit'}
+          disabled={!message.trim() || blocked || (amend && Boolean(sync?.rewrite))}
+          title={`${amend ? 'Дополнить последний коммит' : stagedN ? 'Закоммитить то, что в индексе' : 'Закоммитить все изменения'} (⌘↵)`}
+          aria-label={amend ? 'Дополнить последний коммит' : `Закоммитить ${commitWhat}`}
+        >
+          {amend ? 'Дополнить' : 'Закоммитить'}
+        </Button>
+        {sync?.remote && sync.branch && (
+          <Button
+            tone="quiet"
+            type="button"
+            icon={<ArrowUp size={14} />}
+            busy={working === 'commit-push'}
+            disabled={!message.trim() || blocked}
+            className="commit-push"
+            title="Закоммитить и сразу отправить (⇧⌘↵)"
+            aria-label="Закоммитить и отправить"
+            onClick={() => void commit(true)}
+          />
+        )}
+      </div>
+    </form>
+  );
+
   const fileMenu = (f: DiffFile): FileMenuItem[] => {
     const isStaged = staged.has(f.path) || Boolean(f.from && staged.has(f.from));
     const full = `${chat.projectPath}/${f.path}`;
@@ -454,16 +691,92 @@ function ChatCode({ chat, busy }: { chat: ChatFile; busy: boolean }) {
   return (
     <div className="chat-code">
       <div className="chat-code-bar">
-        <span className="muted">Незакоммиченные изменения проекта{busy ? ' · агент работает, обновится после ответа' : ''}</span>
+        {sync ? (
+          <div className="git-sync" aria-label="Ветка">
+            <button className="git-sync-branch" onClick={onGit} title="Ветки и история — вкладка «Git»">
+              <GitBranch size={14} />
+              <span className="mono">{sync.branch ?? 'detached HEAD'}</span>
+              {sync.upstream ? (
+                (sync.ahead > 0 || sync.behind > 0) && (
+                  <span className="muted git-sync-ab" title={`Относительно ${sync.upstream}: впереди на ${sync.ahead}, позади на ${sync.behind}`}>
+                    ↑{sync.ahead} ↓{sync.behind}
+                  </span>
+                )
+              ) : (
+                sync.branch && sync.remote && <span className="git-chip" title="Ветки ещё нет на удалённом">не отправлена</span>
+              )}
+            </button>
+            {sync.upstream && sync.behind > 0 && (
+              <Button tone="quiet" icon={<ArrowDown size={14} />} busy={working === 'pull'} disabled={blocked} onClick={() => void act('pull', async () => {
+                await bridge.core.chatGitSync(chat.id, 'pull');
+                return 'Коммиты получены';
+              })} title={`Получить ${sync.behind} из ${sync.upstream} (git pull --ff-only)`}>
+                Получить {sync.behind}
+              </Button>
+            )}
+            {Boolean(sync.stashes?.length) && (
+              <button className="git-sync-chip" onClick={openMenu('stash')} aria-label="Отложенные изменения" title="Отложенные изменения (git stash)">
+                <Archive size={13} />
+                <span>Отложено {sync.stashes!.length}</span>
+              </button>
+            )}
+            {sync.pr && (
+              <a className="git-sync-chip is-pr" href={sync.pr.url} target="_blank" rel="noreferrer" title={`Открыть PR #${sync.pr.number}`}>
+                <GitPullRequest size={13} />
+                <span>PR #{sync.pr.number}</span>
+              </a>
+            )}
+            {canPush && (
+              <Button tone="quiet" icon={<ArrowUp size={14} />} busy={working === 'push'} disabled={working !== null} onClick={() => void act('push', async () => {
+                await bridge.core.chatGitSync(chat.id, 'push');
+                return 'Отправлено';
+              })} title={sync.upstream ? `Отправить в ${sync.upstream}` : 'Отправить ветку на origin'}>
+                Отправить{toPush ? ` ${toPush}` : ''}
+              </Button>
+            )}
+          </div>
+        ) : (
+          <span className="muted">Незакоммиченные изменения проекта</span>
+        )}
         <span className="grow" />
-        {at && <span className="code-at">в {time(at)}</span>}
-        <Button tone="quiet" icon={<RefreshCw size={14} />} busy={loading} onClick={() => void load()}>
+        {busy && <span className="muted code-at">агент работает — обновится после ответа</span>}
+        {at && !busy && <span className="code-at">в {time(at)}</span>}
+        <Button tone="quiet" icon={<RefreshCw size={14} />} busy={loading} onClick={() => void load(true)} title="Перечитать изменения и удалённые ветки (git fetch)">
           Обновить
         </Button>
+        {sync && (
+          <button className="git-sync-more" onClick={openMenu('more')} aria-label="Ещё действия git" title="Ещё: всё в индекс, отложить, отменить коммит, PR">
+            {working === 'more' ? <span className="spinner" /> : <MoreHorizontal size={16} />}
+          </button>
+        )}
       </div>
+      {menu && (
+        <FileMenu
+          at={menu.at}
+          title={menu.kind === 'more' ? 'Git' : 'Отложенные изменения'}
+          items={menu.kind === 'more' ? moreItems() : stashItems()}
+          onClose={() => setMenu(null)}
+        />
+      )}
+      {prOpen && (
+        <PrDialog
+          chatId={chat.id}
+          onClose={() => setPrOpen(false)}
+          onOpened={(pr) => {
+            setPrOpen(false);
+            setNotice(`PR #${pr.number} открыт`);
+            void load();
+          }}
+        />
+      )}
       {actionError && (
         <div className="chat-code-error" role="alert">
           <CircleAlert size={14} /> {actionError}
+        </div>
+      )}
+      {notice && !actionError && (
+        <div className="chat-code-note" role="status">
+          <CircleCheck size={14} /> {notice}
         </div>
       )}
       {error ? (
@@ -489,6 +802,20 @@ function ChatCode({ chat, busy }: { chat: ChatFile; busy: boolean }) {
           tab="code"
           onTab={() => {}}
           fileMenu={chat.projectPath ? fileMenu : undefined}
+          listFooter={commitBox}
+          hunks={{
+            ranges: (p) => bridge.core.getChatHunks(chat.id, p),
+            act: async (p, action, range) => {
+              setActionError(null);
+              try {
+                await bridge.core.chatHunkAction(chat.id, p, action, range);
+              } catch (e) {
+                setActionError(cleanErr(e));
+              }
+              await load();
+            },
+            disabled: busy,
+          }}
           fileBadge={(p) =>
             staged.has(p) ? (
               <span className="file-staged" title="Изменения в индексе (git add)">
@@ -499,6 +826,113 @@ function ChatCode({ chat, busy }: { chat: ChatFile; busy: boolean }) {
         />
       )}
     </div>
+  );
+}
+
+/** PR из «Изменений»: ветка уходит на origin, PR открывается у провайдера (GitHub или GitLab из настроек проекта). */
+function PrDialog({ chatId, onClose, onOpened }: { chatId: string; onClose: () => void; onOpened: (pr: { url: string; number: number }) => void }) {
+  const [draft, setDraft] = useState<ChatPrDraft | null>(null);
+  const [title, setTitle] = useState('');
+  const [body, setBody] = useState('');
+  const [base, setBase] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    bridge.core
+      .getChatPrDraft(chatId)
+      .then((d) => {
+        setDraft(d);
+        setTitle(d.title);
+        setBody(d.body);
+        setBase(d.base);
+      })
+      .catch((e) => setError(cleanErr(e)));
+  }, [chatId]);
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => e.key === 'Escape' && !busy && onClose();
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, [busy, onClose]);
+  const open = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      onOpened(await bridge.core.chatOpenPr(chatId, { base, title, body }));
+    } catch (e) {
+      setError(cleanErr(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return createPortal(
+    <>
+      <div className="pop-backdrop" onClick={() => !busy && onClose()} />
+      <form
+        className="pr-dialog"
+        role="dialog"
+        aria-label="Новый Pull Request"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!busy && draft && !draft.reason && title.trim()) void open();
+        }}
+      >
+        <strong>
+          <GitPullRequest size={16} /> Новый Pull Request
+        </strong>
+        {!draft && !error ? (
+          <div className="center">
+            <span className="spinner" />
+          </div>
+        ) : draft ? (
+          <>
+            <p className="muted pr-dialog-route">
+              <span className="mono">{draft.branch}</span> →{' '}
+              <select value={base} onChange={(e) => setBase(e.target.value)} aria-label="Куда открыть PR" disabled={busy}>
+                {draft.bases.map((b) => (
+                  <option key={b} value={b}>
+                    {b}
+                  </option>
+                ))}
+              </select>
+            </p>
+            {draft.reason ? (
+              <p className="pop-error">{draft.reason}</p>
+            ) : (
+              <>
+                <input
+                  className="input"
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  placeholder="Название"
+                  aria-label="Название PR"
+                  autoFocus
+                  disabled={busy}
+                />
+                <textarea
+                  className="input"
+                  value={body}
+                  onChange={(e) => setBody(e.target.value)}
+                  placeholder="Описание (необязательно)"
+                  aria-label="Описание PR"
+                  rows={6}
+                  disabled={busy}
+                />
+              </>
+            )}
+          </>
+        ) : null}
+        {error && <p className="pop-error">{error}</p>}
+        <div className="pop-actions">
+          <Button tone="quiet" type="button" onClick={onClose} disabled={busy}>
+            Отмена
+          </Button>
+          <Button tone="primary" type="submit" busy={busy} disabled={!draft || Boolean(draft.reason) || !title.trim()}>
+            Открыть PR
+          </Button>
+        </div>
+      </form>
+    </>,
+    document.body,
   );
 }
 

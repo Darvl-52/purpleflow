@@ -16,6 +16,7 @@ import { fixOps, lintDesign, rawValues, tokensForLint } from '../../../design/sr
 import { tokenSet, tokensCss, tokensJson, tokensTailwind } from '../../../design/src/codegen';
 import { ELEMENTS_SNIPPET, type ElementsResult } from '../../../design/src/compareElements';
 import type { PenFile } from '../../../design/src/types';
+import { normalizePen, pagesOf } from '../../../design/src/pages';
 import { applyOps, OpError, penFormat, stringifyPen, touched, type DesignOp, type RawNode, type RawPen } from '../../../design/src/ops';
 
 export interface Batch {
@@ -89,7 +90,7 @@ function load(file: string): Live {
   if (cur) return cur;
   if (!file.toLowerCase().endsWith('.pen')) throw new Error('Макет — файл .pen');
   const text = fs.readFileSync(file, 'utf8');
-  const raw = JSON.parse(text) as RawPen;
+  const raw = normalizePen(JSON.parse(text) as RawPen);
   if (!Array.isArray(raw.children)) throw new Error('Это не макет .pen: нет children');
   const live: Live = {
     file,
@@ -229,7 +230,7 @@ function revert(live: Live): void {
     setSaveState(live, 'error', e instanceof Error ? e.message : String(e));
     return;
   }
-  const raw = JSON.parse(text) as RawPen;
+  const raw = normalizePen(JSON.parse(text) as RawPen);
   if (!Array.isArray(raw.children)) throw new Error('Это не макет .pen: нет children');
   dropUnsaved(live);
   removeDraft(live);
@@ -264,7 +265,7 @@ function watch(live: Live) {
     }
     if (text === live.lastText) return;
     try {
-      const raw = JSON.parse(text) as RawPen;
+      const raw = normalizePen(JSON.parse(text) as RawPen);
       if (!Array.isArray(raw.children)) return;
       // Несохранённое не затираем: пусть человек решит — «Сохранить» перезапишет файл, «Взять с диска» возьмёт его.
       if (live.saveState !== 'saved') {
@@ -1033,9 +1034,22 @@ async function callTool(ctx: Ctx, name: string, args: Json) {
       };
       walk(raw.children);
       const MAX = 150;
-      const frames = raw.children
-        .slice(0, MAX)
-        .map((n) => `${n.id} · ${n.type}${n.name ? ` «${brief(n.name, 60)}»` : ''} · ${sizeOf(n)}${n.reusable ? ' · компонент' : ''}`);
+      const frameLine = (n: RawNode) =>
+        `${n.id} · ${n.type}${n.name ? ` «${brief(n.name, 60)}»` : ''} · ${sizeOf(n)}${n.reusable ? ' · компонент' : ''}`;
+      // Несколько страниц — фреймы под заголовком своей страницы; одна (или файл без страниц) — просто список.
+      const pages = pagesOf(raw);
+      const frames: string[] = [];
+      let shown = 0;
+      if (pages.length > 1) {
+        const byId = new Map(raw.children.map((n) => [n.id, n] as const));
+        for (const p of pages) {
+          frames.push(`Страница «${p.name}» (${p.frames.length}):`);
+          for (const id of p.frames) {
+            const n = byId.get(id);
+            if (n && shown++ < MAX) frames.push(`  ${frameLine(n)}`);
+          }
+        }
+      } else frames.push(...raw.children.slice(0, MAX).map(frameLine));
       if (raw.children.length > MAX) frames.push(`…ещё ${raw.children.length - MAX} — найди через design_find`);
       const vars = varLines((raw.variables ?? {}) as Json);
       // Общая система: её токены, темы и компоненты — с псевдонимом («$ds:имя», ref «ds:id», тема «ds:mode»).

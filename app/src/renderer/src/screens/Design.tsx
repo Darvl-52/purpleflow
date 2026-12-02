@@ -25,7 +25,7 @@ import {
   Undo2,
   X,
 } from 'lucide-react';
-import { affectedRoots, applyOps, type DesignOp, type PenDocument, type PenNode, type RawNode, type RawPen } from '@purpleflow/design';
+import { affectedRoots, applyOps, pageOfNode, pageView, type DesignOp, type PenDocument, type PenNode, type RawNode, type RawPen } from '@purpleflow/design';
 import type { DesignOpWire, DesignRaw } from '../../../shared/ipc';
 import type { AgentKind, ChatFile, ChatMessage, ProjectListItem } from '@purpleflow/core';
 import { useStore } from '../lib/store';
@@ -827,6 +827,27 @@ function DesignEditor({ chatId }: { chatId: string }) {
   };
 
   const doc = loaded && 'doc' in loaded ? loaded.doc : null;
+  // Страницы (формат 2.26+): холст и слои — только текущей страницы; поиск узлов по адресу — по всему документу.
+  const [page, setPage] = useState('');
+  const pages = doc?.pages ?? [];
+  const curPage = pages.find((p) => p.id === page)?.id ?? pages[0]?.id ?? '';
+  const view = useMemo(() => (doc ? pageView(doc, curPage) : null), [doc, curPage]);
+  /** Сменить страницу: камера — на узел (если перешли к нему) или на всю страницу, когда холст её покажет. */
+  const showPage = (id: string, at?: PenNode | null) => {
+    setPage(id);
+    requestAnimationFrame(() => {
+      const c = canvasApi.current;
+      if (at) c?.fitNode(at);
+      else if (c && !c.restoreView()) c.fitAll();
+    });
+  };
+  // Выбрали узел на другой странице (агент, поиск, вставка) — переходим на неё.
+  useEffect(() => {
+    if (!doc?.pages || !selected) return;
+    const p = pageOfNode(doc, selected);
+    if (p !== curPage) showPage(p, rootOf(selected));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selected]);
   const selection = useMemo(
     () => (doc && multi.length > 1 ? multi.map((p) => nodeAt(doc, p)).filter((n): n is PenNode => Boolean(n)) : []),
     [doc, multi],
@@ -946,8 +967,8 @@ function DesignEditor({ chatId }: { chatId: string }) {
   const root = rootOf(selected);
   const frames = useMemo(() => {
     const q = filter.trim().toLowerCase();
-    return (doc?.children ?? []).filter((n) => !q || (n.name ?? n.id ?? '').toLowerCase().includes(q));
-  }, [doc, filter]);
+    return (view?.children ?? []).filter((n) => !q || (n.name ?? n.id ?? '').toLowerCase().includes(q));
+  }, [view, filter]);
 
   const remove = async () => {
     if (!confirmDelete) return setConfirmDelete(true);
@@ -1000,6 +1021,17 @@ function DesignEditor({ chatId }: { chatId: string }) {
             ref={layersRef}
           >
             <div className="design-side-pane" hidden={side !== 'layers'}>
+              {pages.length > 1 && (
+                <label className="design-page-pick">
+                  <select value={curPage} onChange={(e) => showPage(e.target.value)} aria-label="Страница">
+                    {pages.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
               <label className="design-pick-search">
                 <Search size={13} />
                 <input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Найти фрейм" aria-label="Найти фрейм" />
@@ -1107,8 +1139,8 @@ function DesignEditor({ chatId }: { chatId: string }) {
           ) : (
             <DesignCanvas
               ref={canvasApi}
-              viewKey={file}
-              doc={doc}
+              viewKey={curPage ? `${file}#${curPage}` : file}
+              doc={view}
               resources={resources!}
               selected={selected}
               onSelect={setSelected}

@@ -57,6 +57,23 @@
   height: 32px;
   font-size: var(--fs-12);
 }
+/* Страницы макета (формат 2.26+): выбор над поиском слоёв, только если их больше одной. */
+.design-page-pick {
+  display: flex;
+  margin-bottom: 8px;
+}
+.design-page-pick select {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--r-pill);
+  box-shadow: inset 0 0 0 1px var(--line);
+  background: transparent;
+  color: var(--text-1);
+  font: inherit;
+}
 .design-pick-search {
   display: flex;
   gap: 6px;
