@@ -52,6 +52,8 @@ const SUGGEST_FREE = ['Объясни разницу между rebase и merge'
 
 const MAX_MB = 20;
 const PANE_KEY = 'purpleflow.chatPane';
+/** Чаты, где сейчас открыт браузер: он у каждого чата свой и в другие чаты (и после перезапуска) сам не переходит. */
+const browserIn = new Set<string>();
 const isImage = (f: File) => /^image\/(png|jpe?g|gif|webp|bmp)$/.test(f.type);
 const baseName = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
 const shownName = (p: string) => baseName(p).replace(/^[a-z0-9]+-/, '');
@@ -177,17 +179,27 @@ export function ChatScreen({
   const mirror = useRef<HTMLDivElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const stick = useRef(true);
-  // Правая панель: код или браузер; запоминается для всех чатов.
-  const [pane, setPaneState] = useState<ChatPane | null>(() => {
+  // Правая панель запоминается для всех чатов — кроме браузера: он открыт только в своём чате (browserIn).
+  const [savedPane, setSavedPane] = useState<ChatPane | null>(() => {
     try {
       const v = localStorage.getItem(PANE_KEY);
-      return v === 'session' || v === 'files' || v === 'code' || v === 'git' || v === 'run' || v === 'browser' || v === 'design' ? v : null;
+      return v === 'session' || v === 'files' || v === 'code' || v === 'git' || v === 'run' || v === 'design' ? v : null;
     } catch {
       return null;
     }
   });
-  const setPane = (p: ChatPane | null) => {
-    setPaneState(p);
+  const [, redrawPane] = useState(0);
+  const pane: ChatPane | null = chatId && browserIn.has(chatId) ? 'browser' : savedPane;
+  /** remember: false — открыла ссылка, а не человек: для других чатов не запоминаем. */
+  const setPane = (p: ChatPane | null, { forChat = chatId, remember = true }: { forChat?: string; remember?: boolean } = {}) => {
+    if (forChat) {
+      if (p === 'browser') browserIn.add(forChat);
+      else browserIn.delete(forChat);
+    }
+    redrawPane((n) => n + 1);
+    if (p === 'browser') return;
+    setSavedPane(p);
+    if (!remember) return;
     try {
       localStorage.setItem(PANE_KEY, p ?? '');
     } catch {
@@ -201,7 +213,7 @@ export function ChatScreen({
     opening.current = true;
     try {
       const created = await bridge.core.createChat(draftDirs.length ? { ...draft, dirs: draftDirs } : draft);
-      setPane(p);
+      setPane(p, { forChat: created.id });
       go({ name: 'chat', chatId: created.id });
     } catch (e) {
       setError(cleanErr(e));
@@ -622,8 +634,8 @@ export function ChatScreen({
     if (draft.projectPath && !paths.includes(draft.projectPath)) paths.unshift(draft.projectPath);
     return paths;
   }, [projects, draft.projectPath]);
-  // Без проекта вкладок «Код» и «Запуск» нет — остаётся браузер.
-  const sidePane: ChatPane | null = (pane === 'code' || pane === 'git' || pane === 'run') && !chat?.projectPath ? 'browser' : pane;
+  // Без проекта (или пока чат грузится) вкладок «Код», «Git» и «Запуск» нет — панель закрыта.
+  const sidePane: ChatPane | null = (pane === 'code' || pane === 'git' || pane === 'run') && !chat?.projectPath ? null : pane;
   // Агент открыл вкладку в браузере чата (webview) — показываем её.
   // Счётчик — у каждого чата свой: перешли в чат, где агент открывал вкладки раньше, — это не новая вкладка,
   // и закрытый браузер открываться не должен. Сравниваем только в пределах одного чата.
@@ -636,6 +648,12 @@ export function ChatScreen({
     seenOpened.current = { chat: webChat, n: agentOpened };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [agentOpened, webChat]);
+  // Ссылка на файл в карточке агента: вкладка «Файлы» с этим файлом на нужной строке.
+  const [reveal, setReveal] = useState<{ path: string; line?: number; n: number } | null>(null);
+  const openFile = (path: string, line?: number) => {
+    setReveal({ path, line, n: Date.now() });
+    setPane('files', { remember: false });
+  };
   // Закрытая панель ещё доигрывает анимацию, прежде чем уступить место полосе.
   const [shownPane, closingPane] = useSideExit(sidePane);
   const toolOk = (a: AgentKind) => Boolean(state.tools?.[a]?.path && !state.tools[a].error);
@@ -757,6 +775,8 @@ export function ChatScreen({
                       m={m}
                       answerable={i > lastUser}
                       onAnswer={(t) => void send(t)}
+                      chatId={chat?.id}
+                      onOpenFile={embedded ? undefined : openFile}
                       onAllowMcp={(t, always) =>
                         chat && void bridge.core.allowChatMcp(chat.id, { ...t, always }).catch((e) => setError(cleanErr(e)))
                       }
@@ -1049,6 +1069,8 @@ export function ChatScreen({
             }}
             onMention={mentionPath}
             onPane={setPane}
+            reveal={reveal}
+            onRevealed={() => setReveal(null)}
             width={side.width}
             onResize={side.startResize}
             onResetWidth={side.reset}

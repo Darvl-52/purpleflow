@@ -82,7 +82,7 @@ if (prompt.trim() === '/compact') {
   say({ type: 'result', subtype: 'success', is_error: false, result: '', usage: { input_tokens: 0, output_tokens: 0 } });
   process.exit(0);
 }
-// Название чата после первого ответа: отдаём начало первого сообщения — названия в тестах не меняются.
+// Название чата (сразу после первого сообщения, модель haiku): отдаём начало первого сообщения — названия в тестах не меняются.
 if (/^Придумай короткое название для чата/.test(prompt)) {
   // Пауза: окно успевает показать заглушку на месте названия.
   await new Promise((r) => setTimeout(r, 600));
@@ -92,6 +92,142 @@ if (/^Придумай короткое название для чата/.test(p
 if (/^Напиши сообщение коммита для этих изменений/.test(prompt)) {
   const file = prompt.match(/diff --git a\/(\S+)/)?.[1] ?? 'файлы';
   reply(`«Правка ${file}»`);
+}
+// КАРТОЧКА / КАРТОЧКА_КНОПКИ: агент показывает карточку инструментом ui_show (сервер purpleflow-ui) — сначала с ошибкой,
+// потом верную; в ответе — что сказал инструмент.
+if (/КАРТОЧКА/.test(prompt)) {
+  const cfg = opt('--mcp-config');
+  const server = cfg ? JSON.parse(cfg).mcpServers?.['purpleflow-ui'] : null;
+  if (!server) reply('MCP карточек не подключён');
+  const show = async (args) => {
+    const r = await fetch(server.url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'ui_show', arguments: args } }),
+    });
+    return ((await r.json()).result?.content ?? [])[0]?.text ?? '';
+  };
+  const bad = await show({ blocks: [{ type: 'chart', labels: ['a', 'b'], series: [{ values: [1] }] }] });
+  // КАРТОЧКА_ГРАФИКИ: кольцо долей, столбцы друг на друге и лёжа.
+  if (/КАРТОЧКА_ГРАФИКИ/.test(prompt)) {
+    const ok = await show({
+      title: 'Расходы',
+      blocks: [
+        {
+          type: 'chart',
+          kind: 'donut',
+          title: 'По моделям',
+          unit: '$',
+          labels: ['opus', 'sonnet', 'haiku', 'gpt-6-luna'],
+          series: [{ name: 'Расход', values: [42, 31, 6, 3.5] }],
+        },
+        {
+          type: 'chart',
+          kind: 'bar',
+          stacked: true,
+          title: 'Токены по дням',
+          unit: 'тыс',
+          labels: ['пн', 'вт', 'ср', 'чт'],
+          series: [
+            { name: 'вход', values: [120, 90, 150, 80] },
+            { name: 'выход', values: [30, 25, 45, 20] },
+          ],
+        },
+        {
+          type: 'chart',
+          kind: 'bar',
+          horizontal: true,
+          title: 'Самые медленные тесты',
+          unit: 'с',
+          labels: ['e2e/chat.spec.ts › карточка агента', 'core/src/git.test.ts › перенос правок', 'design/pages.test.ts'],
+          series: [{ name: 'Время', values: [4.2, 2.8, 0.9] }],
+        },
+      ],
+    });
+    reply(`Показано: ${ok}`);
+  }
+  // КАРТОЧКА_ФАЙЛЫ: плашка, варианты с пояснением, ссылка на файл и скриншот из рабочей папки.
+  if (/КАРТОЧКА_ФАЙЛЫ/.test(prompt)) {
+    fs.writeFileSync(path.join(process.cwd(), 'notes.md'), '# Заметки\nвторая строка\n');
+    const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+    fs.writeFileSync(path.join(process.cwd(), 'shot.png'), Buffer.from(png, 'base64'));
+    const ok = await show({
+      title: 'Как чиним',
+      blocks: [
+        { type: 'text', text: 'Тесты **упали**: 2 из 40.', tone: 'warning' },
+        { type: 'files', items: [{ path: 'notes.md', line: 2 }] },
+        { type: 'image', path: 'shot.png', caption: 'Скриншот страницы' },
+        {
+          type: 'buttons',
+          items: [
+            { label: 'Быстро', value: 'fast', hint: 'Патч на месте, без рефакторинга', tone: 'primary' },
+            { label: 'Правильно', value: 'proper', hint: 'Переписать модуль, дольше' },
+          ],
+        },
+      ],
+    });
+    reply(`Показано: ${ok}`);
+  }
+  const card = /КАРТОЧКА_КНОПКИ/.test(prompt)
+    ? {
+        title: 'Что дальше',
+        blocks: [
+          { type: 'text', text: 'Сборка **готова**.' },
+          { type: 'buttons', items: [{ label: 'Выпустить', value: 'release', tone: 'primary' }, 'Позже'] },
+        ],
+      }
+    : {
+        title: 'Настройка сервера',
+        blocks: [
+          {
+            type: 'stats',
+            items: [
+              { label: 'Запросов', value: '12 400', hint: 'за сутки' },
+              { label: 'Ошибок', value: '0,3%' },
+            ],
+          },
+          {
+            type: 'chart',
+            kind: 'bar',
+            title: 'Время ответа',
+            unit: 'мс',
+            labels: ['пн', 'вт', 'ср'],
+            series: [
+              { name: 'p50', values: [120, 95, 130] },
+              { name: 'p95', values: [300, 260, 410] },
+            ],
+          },
+          {
+            type: 'table',
+            columns: ['Маршрут', 'Запросов'],
+            rows: [
+              ['/api/users', 8200],
+              ['/api/orders', 4200],
+            ],
+          },
+          {
+            type: 'form',
+            submit: 'Применить',
+            fields: [
+              { kind: 'text', name: 'host', label: 'Хост', required: true },
+              { kind: 'number', name: 'port', label: 'Порт', value: 3000, min: 1, max: 65535 },
+              {
+                kind: 'radio',
+                name: 'env',
+                label: 'Среда',
+                options: [
+                  { label: 'Разработка', value: 'dev' },
+                  { label: 'Прод', value: 'prod' },
+                ],
+                value: 'dev',
+              },
+              { kind: 'checkbox', name: 'restart', label: 'Перезапустить' },
+            ],
+          },
+        ],
+      };
+  const ok = await show(card);
+  reply(`Ошибка: ${bad.split(':').slice(0, 2).join(':')}\nПоказано: ${ok}`);
 }
 // ПОДНИМИ_ПРИЛОЖЕНИЕ: агент чата с проектом поднимает приложение инструментами purpleflow-app (свой сервер ему
 // не дали бы), открывает адрес и останавливает. В ответе — что вернули инструменты и что отдал сервер.

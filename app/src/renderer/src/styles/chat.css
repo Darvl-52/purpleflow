@@ -1819,18 +1819,40 @@ body.is-side-resizing webview {
   margin-top: -4px;
 }
 
-/* Очередь — одна полоска над полем ввода (в «Дизайне» — в ленте под ответом); несколько — раскрывается списком */
+/* Очередь и фоновые команды — «язычок», который выглядывает из-за поля ввода: чуть уже поля, без рамки,
+   нижний край уходит под поле. Две полоски — стопкой, нижняя поверх верхней. В «Дизайне» — карточкой в ленте. */
 .chat-queue {
-  margin: 0 0 8px;
+  position: relative;
+  margin: 0 18px -14px;
+  padding-bottom: 14px;
   overflow: hidden;
-  border-radius: 12px;
-  background: var(--bg-3);
-  box-shadow: 0 0 0 1px var(--line-3);
+  border-radius: 14px 14px 0 0;
+  background: var(--bg-2);
+  box-shadow: inset 0 1px 0 var(--line-2);
   font-size: var(--fs-13);
   animation: rise 0.25s var(--ease-soft) both;
 }
+/* Две полоски (фоновые и очередь) — один язычок в две строки: верхняя без «хвоста» под полем, нижняя — с ним. */
+.chat-queue:not(.is-feed):has(+ .chat-queue) {
+  margin-bottom: 0;
+  padding-bottom: 0;
+}
+.chat-queue:not(.is-feed) + .chat-queue {
+  border-radius: 0;
+  box-shadow: inset 0 1px 0 var(--line);
+  animation: none;
+}
+.chat-compose-wrap > .chat-compose {
+  z-index: 1;
+}
 .chat-queue.is-feed {
   margin: 0;
+  padding-bottom: 0;
+  border-radius: 12px;
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.chat-queue.is-feed + .chat-queue.is-feed {
+  margin-top: 8px;
 }
 .chat-queue-head,
 .chat-queue-row {
@@ -1875,7 +1897,7 @@ body.is-side-resizing webview {
 }
 .chat-bg .chat-tool-spin {
   flex: none;
-  color: var(--accent-hi);
+  color: var(--text-3);
 }
 /* Метка «в фоне» у вызова в ответе */
 .chat-tool-bg {
@@ -1901,7 +1923,7 @@ body.is-side-resizing webview {
 }
 .chat-queue-count {
   flex: none;
-  color: var(--accent-hi);
+  color: var(--text-1);
   font-weight: 500;
 }
 .chat-queue-ico {
@@ -3698,4 +3720,417 @@ html {
   right: 0;
   margin: 0 auto;
   width: min(420px, calc(100vw - 32px));
+}
+/* Карточка ui_show: блоки агента нашими компонентами. */
+.chat-ui {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+  padding: var(--s-4);
+  border-radius: var(--r-l);
+  background: var(--bg-3);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+  min-width: 0;
+}
+.chat-ui-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--fs-13);
+  font-weight: 500;
+  color: var(--text-1);
+}
+.chat-ui-title svg {
+  color: var(--accent-hi);
+}
+.chat-ui-text > :first-child {
+  margin-top: 0;
+}
+.chat-ui-text > :last-child {
+  margin-bottom: 0;
+}
+.chat-ui-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: var(--s-2);
+}
+.chat-ui-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--s-3);
+  border-radius: var(--r-m);
+  background: var(--bg-2);
+}
+.chat-ui-stat-label,
+.chat-ui-stat-hint {
+  font-size: var(--fs-12);
+  color: var(--text-3);
+}
+.chat-ui-stat strong {
+  font-size: var(--fs-20);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-1);
+}
+.chat-ui-table {
+  overflow: auto;
+  max-height: 360px;
+  border-radius: var(--r-m);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.chat-ui-table table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fs-12);
+}
+.chat-ui-table th,
+.chat-ui-table td {
+  padding: 7px 12px;
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+.chat-ui-table th {
+  position: sticky;
+  top: 0;
+  background: var(--bg-3);
+  color: var(--text-3);
+  font-weight: 500;
+}
+.chat-ui-table td {
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+.chat-ui-table tr:last-child td {
+  border-bottom: 0;
+}
+.chat-ui-chart {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+.chat-ui-chart figcaption {
+  font-size: var(--fs-12);
+  color: var(--text-2);
+}
+.chat-ui-chart svg {
+  width: 100%;
+  /* Растянутый на всю ширину ответа график слишком высокий: 560×220 — с запасом до ~640 px. */
+  max-width: 640px;
+  height: auto;
+  overflow: visible;
+}
+.chat-ui-chart line {
+  stroke: var(--line-2);
+  stroke-width: 1;
+}
+.chat-ui-chart line.is-zero {
+  stroke: var(--line-3);
+}
+.chat-ui-axis {
+  font-size: 10.5px;
+  fill: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+.chat-ui-axis.is-label {
+  font-size: 11.5px;
+  fill: var(--text-2);
+}
+/* Кольцо: круг слева, доли списком справа; узко — список под кругом. */
+.chat-ui-donut {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-4);
+}
+.chat-ui-chart .chat-ui-donut svg {
+  width: 180px;
+  max-width: 180px;
+  flex: none;
+}
+.chat-ui-donut path {
+  stroke: var(--bg-3);
+  stroke-width: 1.5;
+}
+.chat-ui-donut-total {
+  font-size: 22px;
+  font-weight: 600;
+  fill: var(--text-1);
+  font-variant-numeric: tabular-nums;
+}
+.chat-ui-donut-list {
+  display: grid;
+  grid-template-columns: auto 1fr auto auto;
+  align-items: center;
+  column-gap: var(--s-2);
+  row-gap: 6px;
+  flex: 1 1 220px;
+  max-width: 380px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--fs-12);
+}
+.chat-ui-donut-list li {
+  display: contents;
+}
+.chat-ui-donut-list i {
+  width: 9px;
+  height: 9px;
+  border-radius: 3px;
+}
+.chat-ui-donut-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-2);
+}
+.chat-ui-donut-val {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.chat-ui-donut-pct {
+  min-width: 42px;
+  text-align: right;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+.chat-ui-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  font-size: var(--fs-12);
+  color: var(--text-2);
+}
+.chat-ui-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.chat-ui-legend i {
+  width: 9px;
+  height: 9px;
+  border-radius: 3px;
+}
+.chat-ui-unit {
+  color: var(--text-3);
+}
+.chat-ui-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+}
+.chat-ui-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+}
+.chat-ui-form .input {
+  height: 38px;
+}
+.chat-ui-form .textarea {
+  height: auto;
+}
+.chat-ui-req {
+  color: var(--err);
+}
+.chat-ui-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.chat-ui-group legend {
+  margin-bottom: 4px;
+  padding: 0;
+}
+.chat-ui-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--fs-13);
+  color: var(--text-2);
+  cursor: pointer;
+}
+.chat-ui-check input {
+  accent-color: var(--accent);
+}
+.chat-ui-problem {
+  margin: 0;
+  font-size: var(--fs-12);
+  color: var(--err);
+}
+/* Текст с тоном — плашка со значком. */
+.chat-ui-note {
+  --note: var(--text-2);
+  display: flex;
+  gap: var(--s-2);
+  align-items: flex-start;
+  padding: var(--s-2) var(--s-3);
+  border-radius: var(--r-m);
+  background: color-mix(in srgb, var(--note) 9%, transparent);
+  box-shadow: inset 2px 0 0 var(--note);
+}
+.chat-ui-note > svg {
+  flex: none;
+  margin-top: 3px;
+  color: var(--note);
+}
+.chat-ui-note .chat-ui-text {
+  min-width: 0;
+}
+.chat-ui-note.is-info {
+  --note: var(--accent-hi);
+}
+.chat-ui-note.is-success {
+  --note: var(--ok);
+}
+.chat-ui-note.is-warning {
+  --note: #e0a458;
+}
+.chat-ui-note.is-danger {
+  --note: var(--err);
+}
+/* Варианты с пояснением: карточки в сетке, клик — ответ. */
+.chat-ui-choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: var(--s-2);
+}
+.chat-ui-choice {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: var(--s-3);
+  border: 0;
+  border-radius: var(--r-m);
+  background: var(--bg-2);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+  color: var(--text-1);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    box-shadow 0.12s,
+    background 0.12s;
+}
+.chat-ui-choice strong {
+  font-weight: 600;
+}
+.chat-ui-choice span {
+  font-size: var(--fs-12);
+  line-height: 1.45;
+  color: var(--text-3);
+}
+.chat-ui-choice:not(:disabled):hover {
+  background: var(--accent-wash);
+  box-shadow: inset 0 0 0 1px var(--accent-line);
+}
+.chat-ui-choice.is-primary {
+  box-shadow: inset 0 0 0 1px var(--accent-line);
+}
+.chat-ui-choice.is-danger strong {
+  color: var(--err);
+}
+.chat-ui-choice:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+.chat-ui-choice:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+/* Ссылки на файлы. */
+.chat-ui-files {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.chat-ui-file {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  width: 100%;
+  min-width: 0;
+  padding: 5px var(--s-2);
+  border: 0;
+  border-radius: var(--r-s);
+  background: transparent;
+  color: var(--text-1);
+  font: inherit;
+  font-size: var(--fs-13);
+  text-align: left;
+  cursor: pointer;
+}
+.chat-ui-file > svg {
+  flex: none;
+  color: var(--text-3);
+}
+.chat-ui-file:not(:disabled):hover {
+  background: var(--bg-2);
+}
+.chat-ui-file:not(:disabled):hover .chat-ui-file-name {
+  color: var(--accent-hi);
+}
+.chat-ui-file:disabled {
+  cursor: default;
+}
+.chat-ui-file-name {
+  flex: none;
+  font-family: var(--font-code);
+  font-size: var(--fs-12);
+}
+.chat-ui-file-dir {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  direction: rtl;
+  font-size: var(--fs-12);
+  color: var(--text-3);
+}
+/* Картинка. */
+.chat-ui-image {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  margin: 0;
+}
+.chat-ui-image > button {
+  align-self: flex-start;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-m);
+  background: var(--bg-2);
+  overflow: hidden;
+  cursor: zoom-in;
+}
+.chat-ui-image img {
+  display: block;
+  max-width: 100%;
+  max-height: 420px;
+  object-fit: contain;
+}
+.chat-ui-image figcaption {
+  font-size: var(--fs-12);
+  color: var(--text-3);
+}
+.chat-ui-image-gone {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  padding: var(--s-4);
+  border-radius: var(--r-m);
+  background: var(--bg-2);
+  font-size: var(--fs-12);
+  color: var(--text-3);
 }

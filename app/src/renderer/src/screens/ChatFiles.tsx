@@ -20,10 +20,15 @@ export function ChatFiles({
   projectPath,
   refresh,
   onMention,
+  reveal,
+  onRevealed,
 }: {
   projectPath: string;
   refresh: string;
   onMention?: (path: string) => void;
+  /** Открыть этот файл (на строке line) — ссылка из карточки агента. */
+  reveal?: { path: string; line?: number; n: number } | null;
+  onRevealed?: () => void;
 }) {
   const [files, setFiles] = useState<string[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -31,6 +36,14 @@ export function ChatFiles({
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState<Set<string>>(() => new Set());
   const [viewing, setViewing] = useState<string | null>(null);
+  const [line, setLine] = useState<{ n: number; line?: number } | null>(null);
+  useEffect(() => {
+    if (!reveal) return;
+    setViewing(reveal.path);
+    setLine({ n: reveal.n, line: reveal.line });
+    onRevealed?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reveal?.n]);
   const load = async () => {
     setLoading(true);
     setError(null);
@@ -81,7 +94,20 @@ export function ChatFiles({
     );
   };
 
-  if (viewing) return <FileView projectPath={projectPath} path={viewing} onBack={() => setViewing(null)} onMention={onMention} />;
+  if (viewing)
+    return (
+      <FileView
+        key={`${viewing}:${line?.n ?? ''}`}
+        projectPath={projectPath}
+        path={viewing}
+        line={line?.line}
+        onBack={() => {
+          setViewing(null);
+          setLine(null);
+        }}
+        onMention={onMention}
+      />
+    );
 
   return (
     <div className="chat-code chat-files-pane">
@@ -158,9 +184,12 @@ function FileView({
   path,
   onBack,
   onMention,
+  line,
 }: {
   projectPath: string;
   path: string;
+  /** Строка, к которой прокрутить и выделить. */
+  line?: number;
   onBack: () => void;
   onMention?: (path: string) => void;
 }) {
@@ -216,6 +245,11 @@ function FileView({
               value={content.text}
               language={langOfContent(path, content.text)}
               theme="purpleflow-night"
+              onMount={(ed) => {
+                if (!line) return;
+                ed.revealLineInCenter(line);
+                ed.setSelection({ startLineNumber: line, startColumn: 1, endLineNumber: line, endColumn: Number.MAX_SAFE_INTEGER });
+              }}
               options={{
                 readOnly: true,
                 domReadOnly: true,

@@ -183,6 +183,8 @@ export interface CoreApi {
   chatBrowserAvailable(): Promise<boolean>;
   /** Файл проекта для просмотра в чате: до 512 КБ, двоичный — без содержимого. */
   readChatFile(projectPath: string, rel: string): Promise<ChatFileContent>;
+  /** Картинка из карточки ui_show: data URL; null — нет такой. */
+  getChatUiImage(id: string, file: string): Promise<string | null>;
   /** Вкладка «Git»: ветки и история с графом (только просмотр). */
   getGitGraph(projectPath: string, limit?: number): Promise<GitGraph>;
   /** Переключить рабочую копию на ветку (origin/x — на локальную x) или создать новую; вернуть открытую ветку. */

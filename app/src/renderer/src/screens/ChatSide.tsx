@@ -133,9 +133,14 @@ export function ChatSide({
   onPick,
   onRef,
   onMention,
+  reveal,
+  onRevealed,
   closing = false,
 }: {
   chat: ChatFile;
+  /** Открыть файл во вкладке «Файлы» (ссылка из карточки агента); onRevealed — открыли. */
+  reveal?: { path: string; line?: number; n: number } | null;
+  onRevealed?: () => void;
   /** Панель закрывается: доигрывает анимацию, потом её место займёт полоса. */
   closing?: boolean;
   /** Файл или папка из вкладки «Файлы» — «@путь» в поле ввода. */
@@ -200,7 +205,13 @@ export function ChatSide({
       <div className="chat-side-body" hidden={pane !== 'files'}>
         {/* Без проекта — рабочая папка чата: видно, какие файлы агент создал или поменял. */}
         {pane === 'files' && (chat.projectPath ?? workDir) && (
-          <ChatFiles projectPath={(chat.projectPath ?? workDir)!} refresh={busy ? 'busy' : chat.updatedAt} onMention={onMention} />
+          <ChatFiles
+            projectPath={(chat.projectPath ?? workDir)!}
+            refresh={busy ? 'busy' : chat.updatedAt}
+            onMention={onMention}
+            reveal={reveal}
+            onRevealed={onRevealed}
+          />
         )}
       </div>
       <div className="chat-side-body" hidden={pane !== 'code'}>

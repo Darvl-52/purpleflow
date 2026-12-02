@@ -1,4 +1,4 @@
-import type { ChatMcpServer, ChatQuestion, ChatTodo, PermissionState, TokenUsage } from '../types.js';
+import type { ChatMcpServer, ChatQuestion, ChatTodo, ChatUiSurface, PermissionState, TokenUsage } from '../types.js';
 
 /** MCP-инструмент: сервер и имя. */
 export interface McpTool {
@@ -88,6 +88,8 @@ export type AgentStep =
   | { kind: 'question'; id?: string; questions: ChatQuestion[] }
   | { kind: 'permission'; id: string; text: string; detail?: string; reason: string; state: PermissionState }
   | { kind: 'notice'; level: 'info' | 'warn' | 'error'; text: string; key?: string }
+  /** Карточка интерфейса (ui_show): присылает не агент, а ядро — по вызову инструмента. */
+  | { kind: 'ui'; id: string; surface: ChatUiSurface }
   /**
    * Фоновая задача агента (команда с run_in_background, фоновый субагент): запустилась или закончилась.
    * Ход идёт, пока она не кончится и агент не ответит на её итог, — в чате видно, что сейчас выполняется.

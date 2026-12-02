@@ -44,7 +44,12 @@ const tail = (s: string | undefined, lines: number) => (s ?? '').split('\n').sli
 
 let server: { port: number; key: Buffer } | null = null;
 
-const sign = (key: Buffer, chatId: string) => crypto.createHmac('sha256', key).update(chatId).digest('hex').slice(0, 32);
+const sign = (key: Buffer, kind: string, chatId: string) =>
+  crypto
+    .createHmac('sha256', key)
+    .update(kind === 'app' ? chatId : `${kind}:${chatId}`)
+    .digest('hex')
+    .slice(0, 32);
 
 async function callTool(k: Kernel, chatId: string, name: string, args: Json) {
   switch (name) {
@@ -105,22 +110,43 @@ async function callTool(k: Kernel, chatId: string, name: string, args: Json) {
   }
 }
 
-async function rpc(k: Kernel, chatId: string, m: { id?: number | string; method: string; params?: Json }): Promise<Json | null> {
+/** Сервер MCP ядра для агента чата: имя, инструменты и их обработчик. */
+interface ChatMcp {
+  name: string;
+  tools: { name: string; description: string; inputSchema: Json }[];
+  call: (k: Kernel, chatId: string, name: string, args: Json) => Promise<Json>;
+}
+
+const SERVERS: Record<string, ChatMcp> = {
+  app: { name: APP_MCP_NAME, tools: TOOLS, call: callTool },
+};
+
+/** Ещё один сервер на том же порту (карточки ui_show): путь /<kind>/… */
+export function registerChatMcp(kind: string, srv: ChatMcp): void {
+  SERVERS[kind] = srv;
+}
+
+async function rpc(
+  k: Kernel,
+  srv: ChatMcp,
+  chatId: string,
+  m: { id?: number | string; method: string; params?: Json },
+): Promise<Json | null> {
   const reply = (result: unknown) => ({ jsonrpc: '2.0', id: m.id ?? null, result });
   switch (m.method) {
     case 'initialize':
       return reply({
         protocolVersion: (m.params?.protocolVersion as string) ?? '2025-06-18',
         capabilities: { tools: {} },
-        serverInfo: { name: APP_MCP_NAME, version: '1' },
+        serverInfo: { name: srv.name, version: '1' },
       });
     case 'ping':
       return reply({});
     case 'tools/list':
-      return reply({ tools: TOOLS });
+      return reply({ tools: srv.tools });
     case 'tools/call':
       try {
-        return reply(await callTool(k, chatId, String(m.params?.name ?? ''), (m.params?.arguments as Json) ?? {}));
+        return reply(await srv.call(k, chatId, String(m.params?.name ?? ''), (m.params?.arguments as Json) ?? {}));
       } catch (e) {
         return reply(text(e instanceof Error ? e.message : String(e), true));
       }
@@ -136,9 +162,10 @@ async function ensureServer(k: Kernel): Promise<{ port: number; key: Buffer }> {
   if (server) return server;
   const key = crypto.randomBytes(32);
   const srv = http.createServer((req, res) => {
-    const m = /^\/app\/([A-Za-z0-9_-]+)\/([0-9a-f]{32})$/.exec(req.url ?? '');
-    const chatId = m ? Buffer.from(m[1], 'base64url').toString() : '';
-    if (!m || sign(key, chatId) !== m[2]) return void res.writeHead(404).end();
+    const m = /^\/([a-z]+)\/([A-Za-z0-9_-]+)\/([0-9a-f]{32})$/.exec(req.url ?? '');
+    const srv = m ? SERVERS[m[1]] : undefined;
+    const chatId = m ? Buffer.from(m[2], 'base64url').toString() : '';
+    if (!m || !srv || sign(key, m[1], chatId) !== m[3]) return void res.writeHead(404).end();
     if (req.method !== 'POST') return void res.writeHead(405, { allow: 'POST' }).end();
     let body = '';
     req.on('data', (c: Buffer) => {
@@ -149,7 +176,7 @@ async function ensureServer(k: Kernel): Promise<{ port: number; key: Buffer }> {
       try {
         const msg = JSON.parse(body) as Json | Json[];
         const list = Array.isArray(msg) ? msg : [msg];
-        const out = (await Promise.all(list.map((x) => rpc(k, chatId, x as { method: string })))).filter(Boolean);
+        const out = (await Promise.all(list.map((x) => rpc(k, srv, chatId, x as { method: string })))).filter(Boolean);
         if (!out.length) return void res.writeHead(202).end();
         res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(Array.isArray(msg) ? out : out[0]));
       } catch (e) {
@@ -169,10 +196,15 @@ async function ensureServer(k: Kernel): Promise<{ port: number; key: Buffer }> {
   return server;
 }
 
-/** MCP запуска приложения на ход чата: только у чата с проектом. */
-export async function appMcp(k: Kernel, chatId: string): Promise<ExtraMcp | null> {
+/** Адрес сервера kind для чата: подписан, чужой чат по нему не достать. */
+export async function chatMcpUrl(k: Kernel, kind: string, chatId: string): Promise<string | null> {
   const s = await ensureServer(k).catch(() => null);
   if (!s) return null;
-  const url = `http://127.0.0.1:${s.port}/app/${Buffer.from(chatId).toString('base64url')}/${sign(s.key, chatId)}`;
-  return { name: APP_MCP_NAME, url, tools: APP_TOOL_NAMES };
+  return `http://127.0.0.1:${s.port}/${kind}/${Buffer.from(chatId).toString('base64url')}/${sign(s.key, kind, chatId)}`;
+}
+
+/** MCP запуска приложения на ход чата: только у чата с проектом. */
+export async function appMcp(k: Kernel, chatId: string): Promise<ExtraMcp | null> {
+  const url = await chatMcpUrl(k, 'app', chatId);
+  return url ? { name: APP_MCP_NAME, url, tools: APP_TOOL_NAMES } : null;
 }

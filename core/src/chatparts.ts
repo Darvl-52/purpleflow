@@ -86,6 +86,9 @@ export function applyStep(a: ChatAnswer, st: AgentStep): void {
     case 'question':
       parts.push(defined({ kind: 'question', id: st.id, questions: st.questions }));
       return;
+    case 'ui':
+      parts.push({ kind: 'ui', id: st.id, surface: st.surface });
+      return;
     case 'permission': {
       // Повтор с тем же id — ответ человека: карточка остаётся на месте, меняется состояние.
       const cur = parts.find((p): p is Extract<ChatPart, { kind: 'permission' }> => p.kind === 'permission' && p.id === st.id);

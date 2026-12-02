@@ -297,6 +297,26 @@ export function extractToLibrary(
 }
 
 /**
+ * Ссылки в никуда, у которых есть токен в общей системе: «$имя», а своего токена с таким именем в макете нет.
+ * Так их оставлял перенос токенов до 0.12: в списке из нескольких токенов (padding: ['$a', '$b']) переписывался
+ * только один. ops — вернуть их на «$ds:имя», count — сколько ссылок.
+ */
+export function repairRefs(mock: RawPen | null, lib: RawPen | null, alias: string): { ops: DesignOp[]; count: number } {
+  if (!mock || !lib) return { ops: [], count: 0 };
+  const own = new Set(Object.keys(mock.variables ?? {}));
+  const used = usages(mock);
+  const swaps = new Map<string, unknown>();
+  let count = 0;
+  for (const t of tokensOf(lib)) {
+    const n = own.has(t.name) ? 0 : (used.get(t.name) ?? 0);
+    if (!n) continue;
+    swaps.set(`$${t.name}`, `$${alias}:${t.name}`);
+    count += n;
+  }
+  return { ops: rewriteMany(mock, swaps), count };
+}
+
+/**
  * Отключить общую систему от макета: ссылки на её токены («$ds:имя») становятся значениями (по умолчанию темы),
  * тема фрейма по её осям («ds:mode») — прочь, подключение — прочь. Макет выглядит как раньше, но от системы
  * больше не зависит.

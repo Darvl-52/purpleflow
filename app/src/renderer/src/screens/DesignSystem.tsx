@@ -9,6 +9,7 @@ import {
   deleteToken,
   freeName,
   renameToken,
+  repairRefs,
   retarget,
   tokenValue,
   styleFromText,
@@ -334,7 +335,10 @@ export function DesignSystem({
   return (
     <div className="ds-panel">
       {library ? (
-        <LibraryRow file={library.file} onDetach={onDetach} />
+        <>
+          <LibraryRow file={library.file} onDetach={onDetach} />
+          <BrokenRefs mock={mock} lib={library.raw} alias={library.alias} version={version} commit={commit} />
+        </>
       ) : (
         <div className="ds-lib is-empty">
           <Library size={15} />
@@ -466,6 +470,37 @@ function TokensExport({ onExport }: { onExport: (format: 'css' | 'tailwind' | 'j
           ))}
         </div>
       )}
+    </div>
+  );
+}
+
+/** Ссылки на токены, потерянные при переносе в общую систему (до 0.12): сколько их и кнопка вернуть — одним ⌘Z. */
+function BrokenRefs({
+  mock,
+  lib,
+  alias,
+  version,
+  commit,
+}: {
+  mock: RawPen;
+  lib: RawPen;
+  alias: string;
+  version: unknown;
+  commit: (ops: DesignOp[]) => void;
+}) {
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- макет меняется на месте, признак правки — version
+  const broken = useMemo(() => repairRefs(mock, lib, alias), [mock, lib, alias, version]);
+  if (!broken.ops.length) return null;
+  return (
+    <div className="ds-lib is-empty" role="status">
+      <Link2 size={15} />
+      <div>
+        <strong>Потерянные ссылки: {broken.count}</strong>
+        <span>Токены уже в общей системе, а макет ссылается на них по-старому — отступы и размеры там пропали.</span>
+        <button type="button" className="insp-add" onClick={() => commit(broken.ops)}>
+          Вернуть ссылки
+        </button>
+      </div>
     </div>
   );
 }

@@ -43,6 +43,42 @@ const PEN = {
   ],
 };
 
+test('дизайн: потерянные при переносе в общую систему ссылки — «Вернуть ссылки» в «Системе»', async () => {
+  const box = makeSandbox();
+  fs.mkdirSync(path.join(box.repo, 'design'));
+  const file = path.join(box.repo, 'design', 'landing.pen');
+  const root = { ...PEN.children[0], layout: 'vertical', padding: ['$ds:v', '$h'] };
+  fs.writeFileSync(file, JSON.stringify({ ...PEN, imports: { ds: 'design-system.lib.pen' }, children: [root] }, null, 2));
+  fs.writeFileSync(
+    path.join(box.repo, 'design', 'design-system.lib.pen'),
+    JSON.stringify({
+      version: '2.25',
+      variables: { v: { type: 'number', value: 28 }, h: { type: 'number', value: 32 } },
+      children: [],
+    }),
+  );
+  const l = await launch(box);
+  const { page } = l;
+  try {
+    await page.getByRole('button', { name: 'Проекты' }).click();
+    await openRepoProject(page);
+    await page.getByRole('button', { name: 'Создать', exact: true }).first().click();
+    await page.getByRole('menuitem', { name: /Дизайн/ }).click();
+    await page
+      .getByRole('list', { name: 'Макеты в проекте' })
+      .getByRole('button', { name: /landing\.pen/ })
+      .click();
+    await panel(page, 'Система');
+    await expect(page.getByText('Потерянные ссылки: 1')).toBeVisible();
+    await page.getByRole('button', { name: 'Вернуть ссылки' }).click();
+    await expect(page.getByText(/Потерянные ссылки/)).toHaveCount(0);
+    expect(JSON.parse(await onDisk(page, file)).children[0].padding).toEqual(['$ds:v', '$ds:h']);
+    expect(l.errors).toEqual([]);
+  } finally {
+    await quit(l);
+  }
+});
+
 test('дизайн: «Создать → Дизайн», макет из проекта, холст, слои и инспектор, чат, «Макеты» и фильтр истории', async () => {
   const box = makeSandbox();
   fs.mkdirSync(path.join(box.repo, 'design'));

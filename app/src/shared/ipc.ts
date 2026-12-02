@@ -265,6 +265,7 @@ export const CORE_METHODS: Record<CoreMethod, true> = {
   controlChatBrowser: true,
   chatBrowserAvailable: true,
   readChatFile: true,
+  getChatUiImage: true,
   getGitGraph: true,
   switchGitBranch: true,
   getGitCommitDiff: true,

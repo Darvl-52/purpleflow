@@ -2,6 +2,7 @@
 
 import type { AgentKind } from './settings.js';
 import type { TokenUsage } from './run.js';
+import type { ChatUiSurface } from './chatui.js';
 
 /** Состояние вызова инструмента: выполняется, успешно, с ошибкой. */
 export type ToolStatus = 'running' | 'ok' | 'error';
@@ -59,7 +60,15 @@ export type ChatPart =
   | { kind: 'notice'; level: 'info' | 'warn' | 'error'; text: string; key?: string }
   | { kind: 'question'; id?: string; questions: ChatQuestion[] }
   | ChatPermissionPart
-  | ChatOfferPart;
+  | ChatOfferPart
+  | ChatUiPart;
+
+/** Карточка интерфейса от агента (ui_show): блоки рисует окно, действие человека уходит агенту сообщением. */
+export interface ChatUiPart {
+  kind: 'ui';
+  id: string;
+  surface: ChatUiSurface;
+}
 
 /**
  * Карточка-предложение под ответом: картинку не нарисовать без подписки (subscribe), без входа в PurpleSchool (signup)

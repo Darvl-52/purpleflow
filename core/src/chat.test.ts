@@ -825,11 +825,15 @@ test('чат: папки в контексте — агенту доступ (--
   assert.doesNotMatch(calls[1].prompt, /Папки, добавленные в контекст/);
 });
 
-test('чат: после первого ответа модель даёт название; переименованный человеком чат не трогает', async () => {
+test('чат: название — сразу по первому сообщению быстрой моделью; переименованный человеком чат не трогает', async () => {
   const prompts: string[] = [];
+  const titleModels: (string | undefined)[] = [];
   const claude = async (o: AgentRunOptions) => {
     prompts.push(o.prompt);
-    if (/Придумай короткое название/.test(o.prompt)) return { ok: true, text: '«Устройство проекта».', usage: emptyUsage() };
+    if (/Придумай короткое название/.test(o.prompt)) {
+      titleModels.push(o.model);
+      return { ok: true, text: '«Устройство проекта».', usage: emptyUsage() };
+    }
     o.onStep?.({ kind: 'text', text: 'Это монорепозиторий', delta: true });
     return { ok: true, text: 'Это монорепозиторий', usage: emptyUsage() };
   };
@@ -848,10 +852,11 @@ test('чат: после первого ответа модель даёт на�
   assert.ok(events.some((e) => e.type === 'chat.updated' && e.chat.titling === true));
   assert.equal(named.titling, undefined);
   assert.equal((await core.listChats()).find((c) => c.id === chat.id)?.titling, undefined);
-  // В запросе названия — начало переписки.
+  // Название спрашивают сразу, не дожидаясь ответа: только сообщение человека, модель — младшая у агента чата (haiku у claude).
   const ask = prompts.find((p) => /Придумай короткое название/.test(p))!;
   assert.match(ask, /Человек: слушай, а как вообще устроен/);
-  assert.match(ask, /Ассистент: Это монорепозиторий/);
+  assert.doesNotMatch(ask, /Ассистент:/);
+  assert.deepEqual(titleModels, ['haiku']);
   // Второй ход названия не спрашивает.
   await core.sendChat(chat.id, 'А тесты где?');
   await untilIdle(core, chat.id);
@@ -860,6 +865,51 @@ test('чат: после первого ответа модель даёт на�
   // Заглушка — сразу после отправки первого сообщения, ещё до ответа.
   const firstSave = events.find((e) => e.type === 'chat.updated' && e.chat.id === chat.id && e.chat.messages.length === 1);
   assert.equal(firstSave?.type === 'chat.updated' && firstSave.chat.titling, true);
+
+  // haiku недоступна (прокси без неё) — тот же запрос моделью по умолчанию.
+  const fallbackModels: (string | undefined)[] = [];
+  const picky = makeCore(
+    {
+      claude: async (o: AgentRunOptions) => {
+        if (!/Придумай короткое название/.test(o.prompt)) return { ok: true, text: 'ок', usage: emptyUsage() };
+        fallbackModels.push(o.model);
+        return o.model === 'haiku'
+          ? { ok: false, text: '', usage: emptyUsage(), error: 'модели нет в прокси' }
+          : { ok: true, text: 'Запасное название', usage: emptyUsage() };
+      },
+    },
+    { chatTitles: true },
+  );
+  const p = await picky.createChat({ agent: 'claude' });
+  await picky.sendChat(p.id, 'что-нибудь');
+  await untilIdle(picky, p.id);
+  for (let i = 0; i < 100 && (await picky.getChat(p.id))!.chat.title !== 'Запасное название'; i++)
+    await new Promise((r) => setTimeout(r, 20));
+  assert.equal((await picky.getChat(p.id))!.chat.title, 'Запасное название');
+  assert.equal(fallbackModels[0], 'haiku');
+  assert.notEqual(fallbackModels[1], 'haiku');
+
+  // Чат codex — название спрашивает сам codex своей младшей моделью, claude не трогает.
+  const codexTitle: string[] = [];
+  const viaCodex = makeCore(
+    {
+      claude: async () => {
+        throw new Error('claude не нужен');
+      },
+      codex: async (o: AgentRunOptions) => {
+        if (/Придумай короткое название/.test(o.prompt)) codexTitle.push(o.model ?? '');
+        return { ok: true, text: /Придумай/.test(o.prompt) ? 'Название от codex' : 'ок', usage: emptyUsage() };
+      },
+    },
+    { chatTitles: true },
+  );
+  const cx = await viaCodex.createChat({ agent: 'codex' });
+  await viaCodex.sendChat(cx.id, 'что-нибудь');
+  await untilIdle(viaCodex, cx.id);
+  for (let i = 0; i < 100 && (await viaCodex.getChat(cx.id))!.chat.title !== 'Название от codex'; i++)
+    await new Promise((r) => setTimeout(r, 20));
+  assert.equal((await viaCodex.getChat(cx.id))!.chat.title, 'Название от codex');
+  assert.deepEqual(codexTitle, ['gpt-6-luna']);
 
   // Первый ответ не удался — заглушка уходит, название остаётся из сообщения.
   const failing = makeCore({ claude: async () => ({ ok: false, text: '', usage: emptyUsage(), error: 'нет сети' }) }, { chatTitles: true });

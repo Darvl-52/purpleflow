@@ -430,6 +430,8 @@ test('ветки: переключение, origin/x — на локальную
   g(remote, 'commit', '-qam', 'shared');
   g(remote, 'checkout', '-q', 'main');
   g(root, 'clone', '-q', remote, dir);
+  // На Windows git по умолчанию отдаёт файлы с CRLF — сравниваем содержимое как записали.
+  g(dir, 'config', 'core.autocrlf', 'false');
   const git = new Git('git', process.env);
 
   // Удалённая ветка без локальной — создаётся локальная и отслеживает origin.

@@ -1103,6 +1103,127 @@ test('чат: агент поднимает приложение проекта 
   }
 });
 
+test('чат: карточка агента (ui_show) — числа, график, таблица, форма и кнопки; ответ уходит агенту сообщением', async () => {
+  const box = makeSandbox();
+  const l = await launch(box);
+  const { page } = l;
+  try {
+    await page.getByRole('button', { name: 'Создать', exact: true }).click();
+    await page.getByRole('menuitem', { name: /Чат/ }).click();
+    const input = page.locator('.chat-compose textarea');
+    await input.fill('Покажи КАРТОЧКА');
+    await input.press('Enter');
+    const answer = page.locator('.chat-msg.is-assistant').first();
+    // Неверную карточку агент получил назад с объяснением, верная — в ответе.
+    await expect(answer).toContainText('Ошибка: Карточка не показана: blocks[0].series[0].values');
+    await expect(answer).toContainText('Показано: Карточка показана. Закончи ход');
+    const card = answer.getByRole('region', { name: 'Настройка сервера' });
+    await expect(card).toContainText('12 400');
+    await expect(card).toContainText('за сутки');
+    await expect(card.getByRole('img', { name: /Время ответа: p50 — пн 120 мс/ })).toBeVisible();
+    await expect(card.locator('.chat-ui-legend')).toContainText('p95');
+    await expect(card.getByRole('table')).toContainText('/api/orders');
+    if (process.env.PURPLEFLOW_SHOTS) await page.screenshot({ path: path.join(box.root, '..', 'pf-chat-ui.png') });
+
+    // Обязательное поле пустое — подсказка, ничего не ушло; заполнили — значения агенту одним сообщением.
+    await card.getByRole('button', { name: 'Применить' }).click();
+    await expect(card.getByRole('alert')).toHaveText('Заполните: Хост');
+    await expect(page.locator('.chat-msg.is-user')).toHaveCount(1);
+    await card.getByLabel('Хост').fill('api.local');
+    await card.getByLabel('Порт').fill('70000');
+    await card.getByRole('button', { name: 'Применить' }).click();
+    await expect(card.getByRole('alert')).toHaveText('Порт: не больше 65535');
+    await card.getByLabel('Порт').fill('8080');
+    await card.getByLabel('Прод').check();
+    await card.getByLabel('Перезапустить').check();
+    await card.getByRole('button', { name: 'Применить' }).click();
+    const sent = page.locator('.chat-msg.is-user').last();
+    await expect(sent).toContainText('Настройка сервера:');
+    await expect(sent).toContainText('- Хост: api.local');
+    await expect(sent).toContainText('- Порт: 8080');
+    await expect(sent).toContainText('- Среда: Прод (prod)');
+    await expect(sent).toContainText('- Перезапустить: да');
+    // На карточку уже ответили — только для чтения.
+    await expect(card.getByRole('button', { name: 'Применить' })).toHaveCount(0);
+    await expect(card.getByLabel('Хост')).toBeDisabled();
+    await expect(page.locator('.chat-msg.is-assistant')).toHaveCount(2);
+
+    // Кнопки: нажатие — сообщение со значением кнопки.
+    await input.fill('Теперь КАРТОЧКА_КНОПКИ');
+    await input.press('Enter');
+    const buttons = page.locator('.chat-msg.is-assistant').nth(2).getByRole('region', { name: 'Что дальше' });
+    await expect(buttons.locator('strong')).toHaveText('готова');
+    await buttons.getByRole('button', { name: 'Выпустить' }).click();
+    await expect(page.locator('.chat-msg.is-user').last()).toHaveText('release');
+    await expect(buttons.getByRole('button', { name: 'Позже' })).toBeDisabled();
+
+    // Плашка, файл, картинка и варианты с пояснением.
+    await input.fill('И КАРТОЧКА_ФАЙЛЫ');
+    await input.press('Enter');
+    const fix = page.locator('.chat-msg.is-assistant').nth(4).getByRole('region', { name: 'Как чиним' });
+    await expect(fix.locator('.chat-ui-note.is-warning')).toContainText('Тесты упали: 2 из 40.');
+    const shot = fix.getByRole('img', { name: 'Скриншот страницы' });
+    await expect(shot).toBeVisible();
+    expect(await shot.evaluate((i: HTMLImageElement) => i.naturalWidth)).toBe(1);
+    if (process.env.PURPLEFLOW_SHOTS) await fix.screenshot({ path: path.join(box.root, '..', 'pf-chat-ui-files.png') });
+    // Ссылка на файл — вкладка «Файлы» с этим файлом.
+    await fix.getByRole('button', { name: /notes\.md:2/ }).click();
+    await expect(page.locator('.chat-file-path')).toHaveText('notes.md');
+    await expect(page.locator('.chat-file-view')).toContainText('вторая строка');
+    await fix.getByRole('button', { name: /Правильно/ }).click();
+    await expect(page.locator('.chat-msg.is-user').last()).toHaveText('proper');
+    await expect(fix.getByRole('button', { name: /Быстро/ })).toBeDisabled();
+
+    // Кольцо долей, столбцы друг на друге и лёжа.
+    await input.fill('И КАРТОЧКА_ГРАФИКИ');
+    await input.press('Enter');
+    const costs = page.locator('.chat-msg.is-assistant').nth(6).getByRole('region', { name: 'Расходы' });
+    await expect(costs.getByRole('img', { name: /По моделям: opus 42 \$ \(51%\)/ })).toBeVisible();
+    await expect(costs.locator('.chat-ui-donut-list')).toContainText('gpt-6-luna');
+    await expect(costs.getByRole('img', { name: /Токены по дням: вход — пн 120 тыс/ })).toBeVisible();
+    await expect(
+      costs.getByRole('img', { name: /Самые медленные тесты: Время — e2e\/chat\.spec\.ts › карточка агента 4,2 с/ }),
+    ).toBeVisible();
+    if (process.env.PURPLEFLOW_SHOTS) await costs.screenshot({ path: path.join(box.root, '..', 'pf-chat-ui-charts.png') });
+    expect(l.errors).toEqual([]);
+  } finally {
+    await quit(l);
+  }
+});
+
+test('чат: браузер открыт только в своём чате — в других сам не открывается', async () => {
+  const box = makeSandbox();
+  const l = await launch(box);
+  const { page } = l;
+  try {
+    const newChat = async (text: string) => {
+      await page.getByRole('button', { name: 'Создать', exact: true }).first().click();
+      await page.getByRole('menuitem', { name: /Чат/ }).click();
+      await page.locator('.chat-compose textarea').fill(text);
+      await page.keyboard.press('Enter');
+      await expect(page.locator('.chat-msg.is-assistant')).toBeVisible({ timeout: 30_000 });
+    };
+    // Прежние версии помнили браузер для всех чатов, а «Код» в чате без проекта подменяли браузером.
+    await page.evaluate(() => localStorage.setItem('purpleflow.chatPane', 'browser'));
+    await newChat('первый чат');
+    const side = page.locator('.chat-side:not(.is-collapsed)');
+    await expect(side).toHaveCount(0);
+    const rail = page.getByRole('navigation', { name: 'Вкладки панели' });
+    await rail.getByRole('button', { name: 'Браузер' }).click();
+    await expect(side.getByLabel('Адрес')).toBeVisible();
+    await page.evaluate(() => localStorage.setItem('purpleflow.chatPane', 'code'));
+    await newChat('второй чат');
+    await expect(side).toHaveCount(0);
+    // Вернулись в первый — браузер там, где его оставили.
+    await page.getByRole('navigation', { name: 'История' }).getByText('первый чат').first().click();
+    await expect(page.locator('.chat-msg.is-user').first()).toContainText('первый чат');
+    await expect(side.getByLabel('Адрес')).toBeVisible();
+    expect(l.errors).toEqual([]);
+  } finally {
+    await quit(l);
+  }
+});
+
 test('свёрнутая панель: внизу — сколько в работе; клик раскрывает панель', async () => {
   const box = makeSandbox();
   const l = await launch(box);
@@ -1455,6 +1576,18 @@ test('чат: фоновая команда агента — полоска «В
     await expect(bar).toContainText('Сборка APK для stage2');
     await expect(bar).toContainText(/\d:\d\d/);
     await expect(bar.getByRole('button', { name: 'Вывод команды' })).toBeVisible();
+    if (process.env.PURPLEFLOW_SHOTS) {
+      await page.locator('.chat-compose textarea').fill('Пока идёт сборка — сообщение в очередь');
+      await page.locator('.chat-compose textarea').press('Enter');
+      await expect(page.getByRole('group', { name: 'Очередь сообщений' })).toBeVisible();
+      await page.waitForTimeout(400);
+      const r = (await page.locator('.chat-compose-wrap').boundingBox())!;
+      await page.screenshot({
+        path: path.join(box.root, '..', 'pf-chat-bg.png'),
+        clip: { x: r.x - 40, y: r.y - 60, width: r.width + 80, height: r.height + 80 },
+      });
+      await page.getByRole('group', { name: 'Очередь сообщений' }).getByRole('button', { name: 'Убрать из очереди' }).click();
+    }
     await expect(page.locator('.chat-msg.is-assistant').last()).toContainText('Сборка запущена');
     await expect(page.locator('.chat-tool-bg')).toHaveText('в фоне');
     await expect(page.getByRole('button', { name: 'Остановить ответ' })).toBeVisible();

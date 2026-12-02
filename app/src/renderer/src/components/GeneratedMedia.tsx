@@ -116,7 +116,19 @@ function fileName(prompt: string, mime: string): string {
 }
 
 /** Картинка во весь экран поверх приложения: Esc или клик по фону закрывают. */
-function Lightbox({ src, alt, url, onClose, onSave }: { src: string; alt: string; url: string; onClose: () => void; onSave: () => void }) {
+export function Lightbox({
+  src,
+  alt,
+  url,
+  onClose,
+  onSave,
+}: {
+  src: string;
+  alt: string;
+  url?: string;
+  onClose: () => void;
+  onSave?: () => void;
+}) {
   useEffect(() => {
     const key = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
     window.addEventListener('keydown', key);
@@ -126,12 +138,16 @@ function Lightbox({ src, alt, url, onClose, onSave }: { src: string; alt: string
     <div className="lightbox" role="dialog" aria-modal aria-label="Картинка" onClick={onClose}>
       <img src={src} alt={alt} />
       <div className="lightbox-tools" onClick={(e) => e.stopPropagation()}>
-        <button type="button" onClick={onSave}>
-          <Download size={15} /> Скачать
-        </button>
-        <button type="button" onClick={() => void window.open(url, '_blank')}>
-          <ExternalLink size={15} /> Оригинал
-        </button>
+        {onSave && (
+          <button type="button" onClick={onSave}>
+            <Download size={15} /> Скачать
+          </button>
+        )}
+        {url && (
+          <button type="button" onClick={() => void window.open(url, '_blank')}>
+            <ExternalLink size={15} /> Оригинал
+          </button>
+        )}
         <button type="button" aria-label="Закрыть" title="Закрыть (Esc)" onClick={onClose}>
           <X size={16} />
         </button>

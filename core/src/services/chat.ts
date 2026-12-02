@@ -6,7 +6,7 @@ import path from 'node:path';
 import { emptyUsage, type AgentResult, type AgentStep } from '../agents/common.js';
 import { isImageFile } from '../files.js';
 import { Git } from '../git.js';
-import { writeFiles } from './attachments.js';
+import { imageDataUrl, writeFiles } from './attachments.js';
 import { mockupBlock, mockupMcp, mockupsIn } from './mockups.js';
 import type { Kernel } from '../kernel.js';
 import { resolveForge } from '../forge.js';
@@ -35,6 +35,7 @@ import { findMentions, listSkills, mentionsBlock, walkFiles } from './mentions.j
 import { launchPreview, stopPreview } from './preview.js';
 import { chatBrowser, closeChatBrowser } from './chatbrowser.js';
 import { appMcp } from './appmcp.js';
+import { UI_IMAGE_NAME, uiMcp, uiTurns } from './uimcp.js';
 import type { ExtraMcp } from '../agents/common.js';
 import { DESIGN_MCP_NAME, designEndpoint } from '../designbridge.js';
 import { getProjectConfig, knowledgeOf } from './projects.js';
@@ -53,6 +54,8 @@ const chatsDir = (k: Kernel) => path.join(k.opts.dataDir, 'chats');
 const chatFile = (k: Kernel, id: string) => path.join(chatsDir(k), `${id}.json`);
 /** Вложения и рабочая папка чата без проекта. */
 const chatFilesDir = (k: Kernel, id: string) => path.join(chatsDir(k), id);
+/** Копии картинок из карточек ui_show. */
+const chatUiImagesDir = (k: Kernel, id: string) => path.join(chatFilesDir(k, id), 'ui');
 const group = (id: string) => `chat:${id}`;
 
 /** Запросы разрешений agy, которые ждут ответа человека: чат → id запроса → ответ (expired — ход кончился без ответа). */
@@ -386,16 +389,20 @@ export async function sendChat(k: Kernel, id: string, text: string, files: { nam
     attachments: attachments.length ? attachments : undefined,
     queued: true,
   });
+  let naming = false;
   if (chat.title === 'Новый чат' && text.trim()) {
     chat.title = text.trim().replace(/\s+/g, ' ').slice(0, 60);
     chat.autoTitle = true;
-    // Название от модели придёт после ответа — заглушка на его месте сразу, без мелькания текста.
+    // Название — сразу, отдельным быстрым запросом по первому сообщению, параллельно с ответом агента.
+    // Пока модель думает, на месте названия заглушка, без мелькания текста.
     if (k.opts.chatTitles !== false) {
       chat.titling = true;
       titlingNow.add(id);
+      naming = true;
     }
   }
   save(k, chat);
+  if (naming) void nameChat(k, id, chat.title).catch(() => undefined);
   if (k.chatBusy.has(id)) return;
   await drive(k, chat);
 }
@@ -564,6 +571,17 @@ async function turn(k: Kernel, chat: ChatFile, batch: ChatMessage[], compact = f
     if (!compact && !media && s.mediaOffer && wantsImage(said)) offer = s.mediaOffer;
     // Приложение проекта: агент поднимает его инструментами (сам — нет: песочница не даст занять порт).
     const app = !compact && chat.projectPath ? await appMcp(k, id).catch(() => null) : null;
+    // Карточки интерфейса (кнопки, формы, графики): ядро кладёт их в этот ответ.
+    const ui = compact ? null : await uiMcp(k, id).catch(() => null);
+    if (ui)
+      uiTurns.set(id, {
+        cwd,
+        images: chatUiImagesDir(k, id),
+        put: (surface, uid) => {
+          onStep({ kind: 'ui', id: uid, surface });
+          flushNow();
+        },
+      });
     const sys =
       systemPrompt(k, chat, cwd) +
       (browser ? `\n${browser.block}` : '') +
@@ -606,6 +624,7 @@ async function turn(k: Kernel, chat: ChatFile, batch: ChatMessage[], compact = f
           ? mockupMcp(chat.id, answer.id, mockups)
           : []),
       ...(app ? [app] : []),
+      ...(ui ? [ui] : []),
     ];
     const denyEdit = designUrl ? [chat.design!.file] : mockups;
     const common = {
@@ -734,6 +753,7 @@ async function turn(k: Kernel, chat: ChatFile, batch: ChatMessage[], compact = f
     res = { ok: false, text: '', usage: emptyUsage(), error: (e as Error).message };
   } finally {
     if (timer) clearTimeout(timer);
+    uiTurns.delete(id);
   }
 
   // Сжатие прошло, но CLI не сообщил о нём (старая версия) — всё равно говорим, что сделано.
@@ -756,9 +776,10 @@ async function turn(k: Kernel, chat: ChatFile, batch: ChatMessage[], compact = f
   if (res.stopped) answer.stopped = true;
   else if (!res.ok) answer.error = res.error ?? 'Агент не ответил';
   save(k, chat);
-  // Первый удачный ответ — название от модели, в фоне: ход и очередь его не ждут.
-  if (chat.autoTitle && res.ok && answer.text.trim() && k.opts.chatTitles !== false) {
-    chat.autoTitle = undefined;
+  // Название ещё не придумано (ранний запрос не удался) — ещё раз после первого удачного ответа, уже с ним.
+  if (titlingNow.has(chat.id)) {
+    // Ранний запрос ещё думает — он и поставит название.
+  } else if (chat.autoTitle && res.ok && answer.text.trim() && k.opts.chatTitles !== false) {
     void nameChat(k, chat.id, chat.title).catch(() => undefined);
   } else if (chat.autoTitle && chat.titling) {
     // Ответ не удался — заглушка уходит, остаётся название из сообщения; попробуем после следующего ответа.
@@ -770,6 +791,15 @@ async function turn(k: Kernel, chat: ChatFile, batch: ChatMessage[], compact = f
 
 /** Промпт названия чата: начало переписки. По нему же фейковый claude в e2e узнаёт этот запрос. */
 export const TITLE_PROMPT = 'Придумай короткое название для чата по началу переписки';
+/**
+ * Модель названия чата — самая младшая у агента чата: название — пара слов, важна скорость.
+ * Те же, что «быстрая и дешёвая» в списке моделей окна. У opencode модели свои у каждого — берём его модель по умолчанию.
+ */
+export const TITLE_MODELS: Partial<Record<AgentKind, string>> = {
+  claude: 'haiku',
+  codex: 'gpt-6-luna',
+  agy: 'gemini-3.8-flash',
+};
 
 /** Ответ модели → название: первая строка, без кавычек, разметки и точки в конце. */
 export function cleanTitle(text: string): string {
@@ -816,8 +846,13 @@ async function nameChat(k: Kernel, id: string, was: string): Promise<void> {
   save(k, first);
   let title = '';
   try {
-    const prompt = `${TITLE_PROMPT}: 2–6 слов, на языке переписки, без кавычек и точки в конце. Верни только название.\n\nЧеловек: ${user}\n\nАссистент: ${reply}`;
-    const res = await service(k, { prompt, group: `${group(id)}:title`, timeoutMs: 60_000 });
+    const prompt = `${TITLE_PROMPT}: 2–6 слов, на языке переписки, без кавычек и точки в конце. Верни только название.\n\nЧеловек: ${user}${reply ? `\n\nАссистент: ${reply}` : ''}`;
+    // Агент чата, его самая младшая модель; не ответила (нет её в прокси или в аккаунте) — модель по умолчанию.
+    const agent = enabledAgent(k.opts.getSettings(), first.agent);
+    const o = { prompt, agent, group: `${group(id)}:title`, timeoutMs: 60_000 };
+    const fast = TITLE_MODELS[agent];
+    let res = fast ? await service(k, { ...o, model: fast }) : null;
+    if (!res?.ok || !cleanTitle(res.text)) res = await service(k, o);
     title = res.ok ? cleanTitle(res.text) : '';
   } finally {
     titlingNow.delete(id);
@@ -827,6 +862,7 @@ async function nameChat(k: Kernel, id: string, was: string): Promise<void> {
       delete chat.titling;
       // Человек успел переименовать — его название остаётся.
       if (title && chat.title === was) chat.title = title;
+      if (title) chat.autoTitle = undefined;
       save(k, chat);
     }
   }
@@ -1190,6 +1226,13 @@ export function readChatFile(projectPath: string, rel: string): ChatFileContent 
   } finally {
     fs.closeSync(fd);
   }
+}
+
+/** Картинка карточки ui_show: data URL копии в папке чата; null — нет такой. */
+export function getChatUiImage(k: Kernel, id: string, file: string): string | null {
+  if (!UI_IMAGE_NAME.test(file)) return null;
+  const full = path.join(chatUiImagesDir(k, id), file);
+  return fs.existsSync(full) ? imageDataUrl(full) : null;
 }
 
 /** Модель чата по умолчанию для агента: та, что в настройках у роли конвейера с этим агентом. Пусто — решает сам CLI. */

@@ -28,6 +28,7 @@ import { GeneratedMedia } from '../components/GeneratedMedia';
 import { MediaOfferCard } from '../components/MediaOfferCard';
 import { Markdown } from '../components/Markdown';
 import { Button } from '../components/ui';
+import { ChatUiCard } from '../components/ChatUiCard';
 import { cleanErr } from '../lib/api';
 import { answerFooter, answerText, chatBlocks, shownTools } from '../lib/chatBlocks';
 
@@ -42,9 +43,15 @@ export function AssistantMessage({
   onAllowMcp,
   onGrantFull,
   onPermission,
+  chatId,
+  onOpenFile,
 }: {
   m: ChatMessage;
   answerable: boolean;
+  /** Для картинок карточек ui_show. */
+  chatId?: string;
+  /** Ссылка на файл в карточке — во вкладку «Файлы»; нет — ссылки внутри проекта не открываются. */
+  onOpenFile?: (path: string, line?: number) => void;
   onAnswer: (text: string) => void;
   onAllowMcp?: (t: McpApproval, always: boolean) => void;
   /** Чат в режиме правок: отказ песочницы можно снять полным доступом. */
@@ -84,11 +91,25 @@ export function AssistantMessage({
             return <QuestionCard key={i} questions={b.questions} answerable={answerable} onAnswer={onAnswer} />;
           case 'permission':
             return <PermissionCard key={b.id} p={b} live={live} onAnswer={onPermission} />;
+          case 'ui':
+            return (
+              <ChatUiCard
+                key={b.id}
+                surface={b.surface}
+                chatId={chatId}
+                answerable={answerable}
+                onAnswer={onAnswer}
+                onOpenFile={onOpenFile}
+              />
+            );
           // Предложения (подписка, вход, включить картинки) — в конце ответа, ниже текста.
           case 'offer':
             return null;
-          default:
+          case 'text':
             return <Markdown key={i} className="md chat-md" source={b.text} />;
+          // Часть из версии новее этой (чат открыт после отката) — пропустить, а не уронить ответ.
+          default:
+            return null;
         }
       })}
       {!live &&

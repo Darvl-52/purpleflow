@@ -8,6 +8,7 @@ import {
   deleteToken,
   freeName,
   renameToken,
+  repairRefs,
   styleFromText,
   textStyles,
   tokensOf,
@@ -155,4 +156,38 @@ test('detachLibrary: ссылки «$ds:…» — значениями (по у�
     { op: 'set', path: 'f', props: { theme: null } },
     { op: 'imports', value: null },
   ]);
+});
+
+test('перенос, переименование и отключение: несколько токенов в одном свойстве — переписываются все', () => {
+  const make = (): RawPen => ({
+    variables: { a: { type: 'number', value: 28 }, b: { type: 'number', value: 32 } },
+    children: [{ id: 'x', type: 'frame', padding: ['$a', '$b', '$a', 4] }],
+  });
+  const mock = make();
+  const lib: RawPen = { children: [] };
+  const r = extractToLibrary(mock, lib, 'ds');
+  applyOps(lib, r.libOps);
+  applyOps(mock, r.mockOps);
+  assert.deepEqual(mock.children[0].padding, ['$ds:a', '$ds:b', '$ds:a', 4]);
+  applyOps(mock, detachLibrary(mock, lib, 'ds'));
+  assert.deepEqual(mock.children[0].padding, [28, 32, 28, 4]);
+  const m2 = make();
+  applyOps(m2, renameToken(m2, tokensOf(m2)[0], 'top'));
+  assert.deepEqual(m2.children[0].padding, ['$top', '$b', '$top', 4]);
+});
+
+test('repairRefs: потерянные при переносе ссылки — снова на систему; свои токены и неизвестные имена не трогает', () => {
+  const lib: RawPen = {
+    variables: { a: { type: 'number', value: 28 }, b: { type: 'number', value: 32 }, own: { type: 'number', value: 1 } },
+    children: [],
+  };
+  const mock: RawPen = {
+    variables: { own: { type: 'number', value: 2 } },
+    children: [{ id: 'x', type: 'frame', padding: ['$ds:a', '$b'], gap: '$own', cornerRadius: '$nope' }],
+  };
+  const r = repairRefs(mock, lib, 'ds');
+  assert.equal(r.count, 1);
+  applyOps(mock, r.ops);
+  assert.deepEqual(mock.children[0], { id: 'x', type: 'frame', padding: ['$ds:a', '$ds:b'], gap: '$own', cornerRadius: '$nope' });
+  assert.deepEqual(repairRefs(mock, lib, 'ds'), { ops: [], count: 0 });
 });
