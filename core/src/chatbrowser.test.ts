@@ -24,7 +24,14 @@ test('pw чата: сессия Playwright умерла — скрипт сам 
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const cli = path.join(dir, 'fake cli.js');
   fs.writeFileSync(cli, FAKE);
-  writeSandboxPw(dir, { session: 'pf-x', node: process.execPath, cli, tmp: '/tmp/t', endpoint: 'ws://127.0.0.1:1/chat/x?key=k', socketsDir: '/tmp/s' });
+  writeSandboxPw(dir, {
+    session: 'pf-x',
+    node: process.execPath,
+    cli,
+    tmp: '/tmp/t',
+    endpoint: 'ws://127.0.0.1:1/chat/x?key=k',
+    socketsDir: '/tmp/s',
+  });
   const pw = (...a: string[]) => {
     try {
       return { out: execFileSync(path.join(dir, 'pw'), a, { encoding: 'utf8', stdio: 'pipe' }), code: 0 };

@@ -149,9 +149,26 @@ if (/ФОНОВАЯ_КОМАНДА/.test(prompt)) {
   say({ type: 'system', subtype: 'init', model: 'fake', cwd: process.cwd() });
   say({
     type: 'assistant',
-    message: { content: [{ type: 'tool_use', id: 'bg-tool', name: 'Bash', input: { command: 'npm run android:build:stage2', description: 'Сборка APK для stage2', run_in_background: true } }] },
+    message: {
+      content: [
+        {
+          type: 'tool_use',
+          id: 'bg-tool',
+          name: 'Bash',
+          input: { command: 'npm run android:build:stage2', description: 'Сборка APK для stage2', run_in_background: true },
+        },
+      ],
+    },
   });
-  say({ type: 'system', subtype: 'task_started', task_id: 'bgtask1', tool_use_id: 'bg-tool', description: 'Сборка APK для stage2', is_backgrounded: true, task_type: 'local_bash' });
+  say({
+    type: 'system',
+    subtype: 'task_started',
+    task_id: 'bgtask1',
+    tool_use_id: 'bg-tool',
+    description: 'Сборка APK для stage2',
+    is_backgrounded: true,
+    task_type: 'local_bash',
+  });
   say({
     type: 'user',
     message: {
@@ -165,7 +182,13 @@ if (/ФОНОВАЯ_КОМАНДА/.test(prompt)) {
     },
   });
   speak('Сборка запущена — займёт пару минут.');
-  say({ type: 'result', subtype: 'success', is_error: false, result: 'Сборка запущена — займёт пару минут.', usage: { input_tokens: 1, output_tokens: 1 } });
+  say({
+    type: 'result',
+    subtype: 'success',
+    is_error: false,
+    result: 'Сборка запущена — займёт пару минут.',
+    usage: { input_tokens: 1, output_tokens: 1 },
+  });
   const done = path.join(os.tmpdir(), `fake-bg-${/ФОНОВАЯ_КОМАНДА (\w+)/.exec(prompt)?.[1] ?? 'x'}.done`);
   const t0 = Date.now();
   while (!fs.existsSync(done) && Date.now() - t0 < 60_000) await new Promise((r) => setTimeout(r, 200));

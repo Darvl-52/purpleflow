@@ -1057,7 +1057,9 @@ test('чат: очередь — тонкие полоски над полем: 
     await expect(queue).toBeHidden({ timeout: 15_000 });
     await expect(users).toHaveCount(3);
     await expect(users.last()).toContainText('Первое в очереди');
-    const order = await page.locator('.chat-msg').evaluateAll((els) => els.map((e) => (e.classList.contains('is-user') ? 'u' : 'a')).join(''));
+    const order = await page
+      .locator('.chat-msg')
+      .evaluateAll((els) => els.map((e) => (e.classList.contains('is-user') ? 'u' : 'a')).join(''));
     expect(order).toMatch(/^uauau/);
     await expect(page.locator('.chat-msg.is-user')).not.toContainText(['Второе в очереди']);
     expect(l.errors).toEqual([]);
@@ -1197,7 +1199,10 @@ test('чат: «Изменения» — коммит с сообщением о
     // В индексе один файл — коммитится только он.
     const notes = code.locator('.diff-files').getByRole('button', { name: /notes\.md/ });
     await notes.click({ button: 'right' });
-    await page.getByRole('menu', { name: 'notes.md' }).getByRole('menuitem', { name: /Добавить в индекс/ }).click();
+    await page
+      .getByRole('menu', { name: 'notes.md' })
+      .getByRole('menuitem', { name: /Добавить в индекс/ })
+      .click();
     await msg.fill('Заметки');
     await box2.getByRole('button', { name: /Закоммитить 1 из индекса/ }).click();
     await expect(code.getByRole('status')).toContainText(/Коммит [0-9a-f]{7,} сделан/);
@@ -1261,7 +1266,10 @@ test('чат: «Изменения» — кусок файла в индекс, 
     await rail.getByRole('button', { name: /^Изменения/ }).click();
     await page.getByRole('button', { name: 'Обновить' }).click();
     const code = page.locator('.chat-code');
-    await code.locator('.diff-files').getByRole('button', { name: /long\.js/ }).click();
+    await code
+      .locator('.diff-files')
+      .getByRole('button', { name: /long\.js/ })
+      .click();
 
     // Кусок в индекс: только он, вторая правка — вне индекса. Строки Monaco прячет от дерева доступности — ищем по классам.
     const bars = code.locator('.hunk-bar');
@@ -1284,7 +1292,10 @@ test('чат: «Изменения» — кусок файла в индекс, 
     // Markdown — свёрстанным по «Просмотр»; у кода такой кнопки нет. Выбор держится при переходе между .md.
     const preview = code.getByRole('button', { name: 'Просмотр', exact: true });
     await expect(preview).toHaveCount(0);
-    await code.locator('.diff-files').getByRole('button', { name: /notes\.md/ }).click();
+    await code
+      .locator('.diff-files')
+      .getByRole('button', { name: /notes\.md/ })
+      .click();
     await preview.click();
     await expect(preview).toHaveAttribute('aria-pressed', 'true');
     const rendered = code.getByLabel('Просмотр Markdown');
@@ -1294,7 +1305,10 @@ test('чат: «Изменения» — кусок файла в индекс, 
     await preview.click();
     await expect(rendered).toHaveCount(0);
     await expect(code.locator('.monaco-diff-editor')).toBeVisible();
-    await code.locator('.diff-files').getByRole('button', { name: /long\.js/ }).click();
+    await code
+      .locator('.diff-files')
+      .getByRole('button', { name: /long\.js/ })
+      .click();
     await expect(bars).toHaveCount(2);
 
     // Всё в индекс и обратно — из меню «Ещё».
@@ -1313,15 +1327,24 @@ test('чат: «Изменения» — кусок файла в индекс, 
     await expect(code.getByText('Изменений нет')).toBeVisible();
     expect(box.git('status', '--porcelain')).toBe('');
     await code.getByRole('button', { name: 'Отложенные изменения' }).click();
-    await page.getByRole('menu', { name: 'Отложенные изменения' }).getByRole('menuitem', { name: /Вернуть/ }).click();
+    await page
+      .getByRole('menu', { name: 'Отложенные изменения' })
+      .getByRole('menuitem', { name: /Вернуть/ })
+      .click();
     await expect(code.locator('.diff-files').getByRole('button', { name: /notes\.md/ })).toBeVisible();
     await expect(code.getByRole('button', { name: 'Отложенные изменения' })).toHaveCount(0);
 
     // Коммит, потом дополнить его: сообщение подставляется, коммит один.
     const form = code.getByRole('form', { name: 'Коммит' });
     const msg = form.getByRole('textbox', { name: 'Сообщение коммита' });
-    await code.locator('.diff-files').getByRole('button', { name: /notes\.md/ }).click({ button: 'right' });
-    await page.getByRole('menu', { name: 'notes.md' }).getByRole('menuitem', { name: /Добавить в индекс/ }).click();
+    await code
+      .locator('.diff-files')
+      .getByRole('button', { name: /notes\.md/ })
+      .click({ button: 'right' });
+    await page
+      .getByRole('menu', { name: 'notes.md' })
+      .getByRole('menuitem', { name: /Добавить в индекс/ })
+      .click();
     await msg.fill('Заметки');
     await form.getByRole('button', { name: /Закоммитить 1 из индекса/ }).click();
     await expect(code.getByRole('status')).toContainText('сделан');

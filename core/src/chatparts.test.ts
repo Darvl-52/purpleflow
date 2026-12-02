@@ -191,7 +191,8 @@ test('фоновая команда: запуск и итог от claude — в
     kind: 'tool_result',
     id: 'tu1',
     ok: true,
-    output: 'Command running in background with ID: b7f8. Output is being written to: /tmp/my dir/tasks/b7f8.output. You will be notified when it completes.',
+    output:
+      'Command running in background with ID: b7f8. Output is being written to: /tmp/my dir/tasks/b7f8.output. You will be notified when it completes.',
   });
   assert.equal(a.bg?.length, 1);
   const t = a.bg![0];
@@ -214,7 +215,8 @@ test('фоновая команда: запуск и итог от claude — в
   assert.ok(t.endedAt);
   assert.match(t.summary ?? '', /exit code 1/);
   // Ещё одна, которую агент не дождался: конец хода — «прервана».
-  for (const st of claudeNotice({ type: 'system', subtype: 'task_started', task_id: 'b9', description: 'Сервер', task_type: 'local_bash' })) run(st);
+  for (const st of claudeNotice({ type: 'system', subtype: 'task_started', task_id: 'b9', description: 'Сервер', task_type: 'local_bash' }))
+    run(st);
   settleParts(a.parts, a.bg);
   assert.deepEqual(
     a.bg!.map((x) => x.state),

@@ -285,7 +285,8 @@ export async function stopChat(k: Kernel, id: string, first?: string): Promise<v
   // «Отправить сейчас» у сообщения из очереди: оно уходит следующим, остальные ждут своей очереди за ним.
   const chat = first ? liveOf(k).get(id) : undefined;
   const m = chat?.messages.find((x) => x.id === first && x.queued);
-  if (chat && m) chat.messages = [...chat.messages.filter((x) => x !== m && !x.queued), m, ...chat.messages.filter((x) => x !== m && x.queued)];
+  if (chat && m)
+    chat.messages = [...chat.messages.filter((x) => x !== m && !x.queued), m, ...chat.messages.filter((x) => x !== m && x.queued)];
   await killGroup(group(id));
 }
 
@@ -910,7 +911,7 @@ export async function chatCommit(
     try {
       await r.git.push(r.repo);
     } catch (e) {
-      throw new Error(`Коммит ${hash} сделан, но не отправлен: ${(e as Error).message}`);
+      throw new Error(`Коммит ${hash} сделан, но не отправлен: ${(e as Error).message}`, { cause: e });
     }
   }
   return hash;
@@ -944,13 +945,23 @@ export async function chatGitMore(
 }
 
 /** Куски файла в индексе и вне его — кнопки «В индекс» и «Из индекса» у изменений в диффе. */
-export async function chatHunks(k: Kernel, id: string, file: string): Promise<{ staged: [number, number][]; unstaged: [number, number][] }> {
+export async function chatHunks(
+  k: Kernel,
+  id: string,
+  file: string,
+): Promise<{ staged: [number, number][]; unstaged: [number, number][] }> {
   const r = await chatRepo(k, id);
   if (!r) return { staged: [], unstaged: [] };
   return r.git.hunkRanges(r.repo, file);
 }
 
-export async function chatHunkAction(k: Kernel, id: string, file: string, action: 'stage' | 'unstage', range: [number, number]): Promise<void> {
+export async function chatHunkAction(
+  k: Kernel,
+  id: string,
+  file: string,
+  action: 'stage' | 'unstage',
+  range: [number, number],
+): Promise<void> {
   if (k.chatBusy.has(id)) throw new Error('Агент сейчас отвечает — дождитесь конца ответа.');
   const r = await chatRepo(k, id);
   if (!r) throw new Error('У чата нет git-репозитория.');
@@ -984,12 +995,19 @@ export async function chatPrDraft(k: Kernel, id: string): Promise<ChatPrDraft> {
 
 /** feature/user-login → «User login». */
 function humanBranch(b: string): string {
-  const s = b.replace(/^[^/]+\//, '').replace(/[-_]+/g, ' ').trim();
+  const s = b
+    .replace(/^[^/]+\//, '')
+    .replace(/[-_]+/g, ' ')
+    .trim();
   return s ? s[0].toUpperCase() + s.slice(1) : b;
 }
 
 /** Открыть PR текущей ветки: отправить её, создать PR у провайдера, запомнить в чате. */
-export async function chatOpenPr(k: Kernel, id: string, o: { base: string; title: string; body: string }): Promise<{ url: string; number: number }> {
+export async function chatOpenPr(
+  k: Kernel,
+  id: string,
+  o: { base: string; title: string; body: string },
+): Promise<{ url: string; number: number }> {
   if (k.chatBusy.has(id)) throw new Error('Агент сейчас отвечает — дождитесь конца ответа.');
   const r = await chatRepo(k, id);
   if (!r) throw new Error('У чата нет git-репозитория.');
@@ -1025,7 +1043,9 @@ export async function chatSuggestCommit(k: Kernel, id: string): Promise<string> 
   const diff = (await r.git.commitDiffText(r.repo)).trim();
   if (!diff) throw new Error('Нечего коммитить — изменений нет');
   const recent = await r.git.recentSubjects(r.repo, 8).catch(() => [] as string[]);
-  const style = recent.length ? `\n\nПоследние коммиты репозитория — пиши в том же стиле и на том же языке:\n${recent.map((x) => `- ${x}`).join('\n')}` : '';
+  const style = recent.length
+    ? `\n\nПоследние коммиты репозитория — пиши в том же стиле и на том же языке:\n${recent.map((x) => `- ${x}`).join('\n')}`
+    : '';
   const prompt = `${COMMIT_PROMPT}: первая строка до 72 символов — что и зачем; если нужно, после пустой строки 1–4 коротких пункта. Без кавычек, без Markdown-заголовков, без подписи. Верни только сообщение.${style}\n\nДифф:\n${diff.slice(0, 24_000)}`;
   const res = await service(k, { prompt, group: `${group(id)}:commit`, timeoutMs: 90_000 });
   const text = res.ok ? cleanCommit(res.text) : '';

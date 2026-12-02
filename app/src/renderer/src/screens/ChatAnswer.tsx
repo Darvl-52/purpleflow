@@ -198,13 +198,7 @@ function ToolRow({ t, bg }: { t: ChatToolPart; bg?: ChatBgTask }) {
   const [open, setOpen] = useState(false);
   const more = Boolean(t.detail || t.output || t.sub?.length);
   // Команда в фоне: вызов вернулся сразу, а сама она идёт, — значок по ней, а не по вызову.
-  const status: ToolStatus | undefined = bg
-    ? bg.state === 'running'
-      ? 'running'
-      : bg.state === 'completed'
-        ? 'ok'
-        : 'error'
-    : t.status;
+  const status: ToolStatus | undefined = bg ? (bg.state === 'running' ? 'running' : bg.state === 'completed' ? 'ok' : 'error') : t.status;
   return (
     <div className={`chat-tool-wrap ${status ? `is-${status}` : ''}`}>
       <button type="button" className="chat-tool" disabled={!more} aria-expanded={more ? open : undefined} onClick={() => setOpen(!open)}>

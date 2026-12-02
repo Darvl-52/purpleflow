@@ -416,7 +416,10 @@ test('ветки: переключение, origin/x — на локальную
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const remote = path.join(root, 'remote');
   const dir = path.join(root, 'work');
-  const g = (cwd: string, ...a: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd }).toString().trim();
+  const g = (cwd: string, ...a: string[]) =>
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd })
+      .toString()
+      .trim();
   fs.mkdirSync(remote);
   g(remote, 'init', '-q', '-b', 'main');
   fs.writeFileSync(path.join(remote, 'a.txt'), 'a\n');
@@ -486,7 +489,10 @@ test('коммит из «Изменений»: индекс или всё, пу
   const bare = path.join(root, 'origin.git');
   const dir = path.join(root, 'work');
   const other = path.join(root, 'other');
-  const g = (cwd: string, ...a: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd }).toString().trim();
+  const g = (cwd: string, ...a: string[]) =>
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd })
+      .toString()
+      .trim();
   fs.mkdirSync(bare);
   g(bare, 'init', '-q', '--bare', '-b', 'main');
   g(root, 'clone', '-q', bare, dir);
@@ -558,7 +564,10 @@ test('git из «Изменений»: дополнить и отменить к
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const bare = path.join(root, 'origin.git');
   const dir = path.join(root, 'work');
-  const g = (...a: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd: dir }).toString().trim();
+  const g = (...a: string[]) =>
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd: dir })
+      .toString()
+      .trim();
   fs.mkdirSync(bare);
   execFileSync('git', ['init', '-q', '--bare', '-b', 'main', bare]);
   execFileSync('git', ['clone', '-q', bare, dir], { stdio: 'ignore' });
@@ -608,7 +617,13 @@ test('git из «Изменений»: дополнить и отменить к
   next[24] = 'строка 25 — правка';
   fs.writeFileSync(path.join(dir, 'a.txt'), next.join('\n') + '\n');
   let h = await git.hunkRanges(dir, 'a.txt');
-  assert.deepEqual(h, { staged: [], unstaged: [[3, 3], [25, 25]] });
+  assert.deepEqual(h, {
+    staged: [],
+    unstaged: [
+      [3, 3],
+      [25, 25],
+    ],
+  });
   await git.applyHunk(dir, 'a.txt', 'stage', [25, 25]);
   h = await git.hunkRanges(dir, 'a.txt');
   assert.deepEqual(h, { staged: [[25, 25]], unstaged: [[3, 3]] });

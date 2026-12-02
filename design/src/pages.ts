@@ -52,7 +52,10 @@ export function normalizePen<T extends object>(raw: T): T {
 }
 
 /** Страницы документа; у файла без страниц — одна неявная со всеми фреймами (id ''). */
-export function pagesOf(raw: { children?: readonly { id?: string }[]; $pages?: PenPage[] }): { id: string; name: string; frames: string[] }[] {
+export function pagesOf(raw: {
+  children?: readonly { id?: string }[];
+  $pages?: PenPage[];
+}): { id: string; name: string; frames: string[] }[] {
   const all = (raw.children ?? []).map((n) => n?.id).filter((x): x is string => typeof x === 'string');
   const list = raw.$pages;
   if (!list?.length) return [{ id: '', name: 'Страница 1', frames: all }];

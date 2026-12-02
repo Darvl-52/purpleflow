@@ -1217,14 +1217,23 @@ function BgBar({ messages, inFeed }: { messages: ChatMessage[]; inFeed?: boolean
         : 'фоновых задач';
   const row = (t: ChatBgTask, head?: string) => (
     <>
-      {head ? <span className="chat-queue-count">{head}</span> : <LoaderCircle size={12} className="chat-tool-spin chat-queue-ico" aria-hidden />}
+      {head ? (
+        <span className="chat-queue-count">{head}</span>
+      ) : (
+        <LoaderCircle size={12} className="chat-tool-spin chat-queue-ico" aria-hidden />
+      )}
       <span className="chat-queue-text" title={t.command ?? t.text}>
         {t.text}
       </span>
       <span className="chat-bg-time">{elapsed(t.startedAt, now)}</span>
       {t.output && (
         <span className="chat-queue-acts">
-          <button type="button" aria-label="Вывод команды" title={`Открыть вывод: ${t.output}`} onClick={() => void bridge.openPath(t.output!)}>
+          <button
+            type="button"
+            aria-label="Вывод команды"
+            title={`Открыть вывод: ${t.output}`}
+            onClick={() => void bridge.openPath(t.output!)}
+          >
             <FileOutput size={13} />
           </button>
         </span>

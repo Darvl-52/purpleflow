@@ -481,7 +481,9 @@ function ChatCode({ chat, busy, onGit }: { chat: ChatFile; busy: boolean; onGit:
     setMenu({ kind, at: { x: kind === 'more' ? r.right - 260 : r.left, y: r.bottom + 6 } });
   };
   const allPaths = (diff ?? []).flatMap((f) => (f.from ? [f.path, f.from] : [f.path]));
-  const stagedPaths = (diff ?? []).filter((f) => staged.has(f.path) || (f.from && staged.has(f.from))).flatMap((f) => (f.from ? [f.path, f.from] : [f.path]));
+  const stagedPaths = (diff ?? [])
+    .filter((f) => staged.has(f.path) || (f.from && staged.has(f.from)))
+    .flatMap((f) => (f.from ? [f.path, f.from] : [f.path]));
   const agentHint = busy ? 'Агент отвечает — после ответа' : undefined;
   const moreItems = (): FileMenuItem[] => [
     {
@@ -585,7 +587,10 @@ function ChatCode({ chat, busy, onGit }: { chat: ChatFile; busy: boolean; onGit:
       }}
     >
       <small className="commit-scope muted">
-        В коммит: {stagedN ? `${stagedN} ${stagedN === 1 ? 'файл' : stagedN < 5 ? 'файла' : 'файлов'} из индекса` : `все изменения (${diff?.length ?? 0})`}
+        В коммит:{' '}
+        {stagedN
+          ? `${stagedN} ${stagedN === 1 ? 'файл' : stagedN < 5 ? 'файла' : 'файлов'} из индекса`
+          : `все изменения (${diff?.length ?? 0})`}
       </small>
       <div className="commit-input">
         <textarea
@@ -616,7 +621,12 @@ function ChatCode({ chat, busy, onGit }: { chat: ChatFile; busy: boolean; onGit:
       </div>
       {sync?.lastCommit && (
         <label className="commit-amend" title={sync.rewrite ?? `Добавить к «${sync.lastCommit.subject}» вместо нового коммита`}>
-          <input type="checkbox" checked={amend} disabled={Boolean(sync.rewrite) || blocked} onChange={(e) => toggleAmend(e.target.checked)} />
+          <input
+            type="checkbox"
+            checked={amend}
+            disabled={Boolean(sync.rewrite) || blocked}
+            onChange={(e) => toggleAmend(e.target.checked)}
+          />
           <span>Дополнить последний коммит</span>
         </label>
       )}
@@ -696,41 +706,76 @@ function ChatCode({ chat, busy, onGit }: { chat: ChatFile; busy: boolean; onGit:
             <button className="git-sync-branch" onClick={onGit} title="Ветки и история — вкладка «Git»">
               <GitBranch size={14} />
               <span className="mono">{sync.branch ?? 'detached HEAD'}</span>
-              {sync.upstream ? (
-                (sync.ahead > 0 || sync.behind > 0) && (
-                  <span className="muted git-sync-ab" title={`Относительно ${sync.upstream}: впереди на ${sync.ahead}, позади на ${sync.behind}`}>
-                    ↑{sync.ahead} ↓{sync.behind}
-                  </span>
-                )
-              ) : (
-                sync.branch && sync.remote && <span className="git-chip" title="Ветки ещё нет на удалённом">не отправлена</span>
-              )}
+              {sync.upstream
+                ? (sync.ahead > 0 || sync.behind > 0) && (
+                    <span
+                      className="muted git-sync-ab"
+                      title={`Относительно ${sync.upstream}: впереди на ${sync.ahead}, позади на ${sync.behind}`}
+                    >
+                      ↑{sync.ahead} ↓{sync.behind}
+                    </span>
+                  )
+                : sync.branch &&
+                  sync.remote && (
+                    <span className="git-chip" title="Ветки ещё нет на удалённом">
+                      не отправлена
+                    </span>
+                  )}
             </button>
             {sync.upstream && sync.behind > 0 && (
-              <Button tone="quiet" icon={<ArrowDown size={14} />} busy={working === 'pull'} disabled={blocked} onClick={() => void act('pull', async () => {
-                await bridge.core.chatGitSync(chat.id, 'pull');
-                return 'Коммиты получены';
-              })} title={`Получить ${sync.behind} из ${sync.upstream} (git pull --ff-only)`}>
+              <Button
+                tone="quiet"
+                icon={<ArrowDown size={14} />}
+                busy={working === 'pull'}
+                disabled={blocked}
+                onClick={() =>
+                  void act('pull', async () => {
+                    await bridge.core.chatGitSync(chat.id, 'pull');
+                    return 'Коммиты получены';
+                  })
+                }
+                title={`Получить ${sync.behind} из ${sync.upstream} (git pull --ff-only)`}
+              >
                 Получить {sync.behind}
               </Button>
             )}
             {Boolean(sync.stashes?.length) && (
-              <button className="git-sync-chip" onClick={openMenu('stash')} aria-label="Отложенные изменения" title="Отложенные изменения (git stash)">
+              <button
+                className="git-sync-chip"
+                onClick={openMenu('stash')}
+                aria-label="Отложенные изменения"
+                title="Отложенные изменения (git stash)"
+              >
                 <Archive size={13} />
                 <span>Отложено {sync.stashes!.length}</span>
               </button>
             )}
             {sync.pr && (
-              <a className="git-sync-chip is-pr" href={sync.pr.url} target="_blank" rel="noreferrer" title={`Открыть PR #${sync.pr.number}`}>
+              <a
+                className="git-sync-chip is-pr"
+                href={sync.pr.url}
+                target="_blank"
+                rel="noreferrer"
+                title={`Открыть PR #${sync.pr.number}`}
+              >
                 <GitPullRequest size={13} />
                 <span>PR #{sync.pr.number}</span>
               </a>
             )}
             {canPush && (
-              <Button tone="quiet" icon={<ArrowUp size={14} />} busy={working === 'push'} disabled={working !== null} onClick={() => void act('push', async () => {
-                await bridge.core.chatGitSync(chat.id, 'push');
-                return 'Отправлено';
-              })} title={sync.upstream ? `Отправить в ${sync.upstream}` : 'Отправить ветку на origin'}>
+              <Button
+                tone="quiet"
+                icon={<ArrowUp size={14} />}
+                busy={working === 'push'}
+                disabled={working !== null}
+                onClick={() =>
+                  void act('push', async () => {
+                    await bridge.core.chatGitSync(chat.id, 'push');
+                    return 'Отправлено';
+                  })
+                }
+                title={sync.upstream ? `Отправить в ${sync.upstream}` : 'Отправить ветку на origin'}
+              >
                 Отправить{toPush ? ` ${toPush}` : ''}
               </Button>
             )}
@@ -741,11 +786,22 @@ function ChatCode({ chat, busy, onGit }: { chat: ChatFile; busy: boolean; onGit:
         <span className="grow" />
         {busy && <span className="muted code-at">агент работает — обновится после ответа</span>}
         {at && !busy && <span className="code-at">в {time(at)}</span>}
-        <Button tone="quiet" icon={<RefreshCw size={14} />} busy={loading} onClick={() => void load(true)} title="Перечитать изменения и удалённые ветки (git fetch)">
+        <Button
+          tone="quiet"
+          icon={<RefreshCw size={14} />}
+          busy={loading}
+          onClick={() => void load(true)}
+          title="Перечитать изменения и удалённые ветки (git fetch)"
+        >
           Обновить
         </Button>
         {sync && (
-          <button className="git-sync-more" onClick={openMenu('more')} aria-label="Ещё действия git" title="Ещё: всё в индекс, отложить, отменить коммит, PR">
+          <button
+            className="git-sync-more"
+            onClick={openMenu('more')}
+            aria-label="Ещё действия git"
+            title="Ещё: всё в индекс, отложить, отменить коммит, PR"
+          >
             {working === 'more' ? <span className="spinner" /> : <MoreHorizontal size={16} />}
           </button>
         )}
@@ -830,7 +886,15 @@ function ChatCode({ chat, busy, onGit }: { chat: ChatFile; busy: boolean; onGit:
 }
 
 /** PR из «Изменений»: ветка уходит на origin, PR открывается у провайдера (GitHub или GitLab из настроек проекта). */
-function PrDialog({ chatId, onClose, onOpened }: { chatId: string; onClose: () => void; onOpened: (pr: { url: string; number: number }) => void }) {
+function PrDialog({
+  chatId,
+  onClose,
+  onOpened,
+}: {
+  chatId: string;
+  onClose: () => void;
+  onOpened: (pr: { url: string; number: number }) => void;
+}) {
   const [draft, setDraft] = useState<ChatPrDraft | null>(null);
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');

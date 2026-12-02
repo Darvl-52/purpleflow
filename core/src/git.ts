@@ -5,7 +5,13 @@ import path from 'node:path';
 import { exec, run } from './proc.js';
 
 /** Последние строки вывода git — суть ошибки без простыни. */
-const tail = (t: string) => t.trim().split('\n').filter((l) => l.trim()).slice(-3).join(' ');
+const tail = (t: string) =>
+  t
+    .trim()
+    .split('\n')
+    .filter((l) => l.trim())
+    .slice(-3)
+    .join(' ');
 
 interface Hunk {
   old: [number, number];
@@ -571,7 +577,10 @@ export class Git {
   switchBranch(repo: string, name: string, create = false, carry = false): Promise<string> {
     return serialized(repo, async () => {
       name = name.trim();
-      const bad = !name || name.startsWith('-') || (await run(this.bin, ['check-ref-format', '--branch', name], { cwd: repo, env: this.env, timeoutMs: 10_000 })).code !== 0;
+      const bad =
+        !name ||
+        name.startsWith('-') ||
+        (await run(this.bin, ['check-ref-format', '--branch', name], { cwd: repo, env: this.env, timeoutMs: 10_000 })).code !== 0;
       if (bad) throw new Error(`Недопустимое имя ветки: ${name || '(пусто)'}`);
       const has = async (ref: string) =>
         (await run(this.bin, ['rev-parse', '--verify', '--quiet', ref], { cwd: repo, env: this.env, timeoutMs: 10_000 })).code === 0;
@@ -589,7 +598,8 @@ export class Git {
       const explain = (e: unknown): Error => {
         const msg = String((e as Error).message);
         if (/would be overwritten|overwritten by checkout/.test(msg)) return new Error(SWITCH_DIRTY);
-        if (/already (checked out|used by worktree)/.test(msg)) return new Error(`Ветка ${target} уже открыта в другой рабочей копии (прогон PurpleFlow или git worktree).`);
+        if (/already (checked out|used by worktree)/.test(msg))
+          return new Error(`Ветка ${target} уже открыта в другой рабочей копии (прогон PurpleFlow или git worktree).`);
         return e as Error;
       };
       try {
@@ -604,11 +614,19 @@ export class Git {
         const from = (await this.git(repo, ['symbolic-ref', '--short', '-q', 'HEAD']).catch(() => '')).trim() || 'HEAD';
         const before = (await this.git(repo, ['stash', 'list', '--format=%H']).catch(() => '')).trim().split('\n')[0] ?? '';
         const identity = await this.identity(repo);
-        await this.git(repo, [...identity, 'stash', 'push', '--include-untracked', '-m', `PurpleFlow: перенос правок с ${from} на ${target}`], 60_000);
+        await this.git(
+          repo,
+          [...identity, 'stash', 'push', '--include-untracked', '-m', `PurpleFlow: перенос правок с ${from} на ${target}`],
+          60_000,
+        );
         const sha = (await this.git(repo, ['stash', 'list', '--format=%H'])).trim().split('\n')[0] ?? '';
         if (!sha || sha === before) throw new Error('Не удалось отложить правки — переключение отменено.');
         const drop = async () => {
-          const ref = (await this.git(repo, ['stash', 'list', '--format=%gd %H'])).trim().split('\n').find((l) => l.endsWith(` ${sha}`))?.split(' ')[0];
+          const ref = (await this.git(repo, ['stash', 'list', '--format=%gd %H']))
+            .trim()
+            .split('\n')
+            .find((l) => l.endsWith(` ${sha}`))
+            ?.split(' ')[0];
           if (ref) await this.git(repo, ['stash', 'drop', ref]);
         };
         try {
@@ -634,11 +652,18 @@ export class Git {
   /** Заголовки последних коммитов — образец стиля для сообщения коммита. */
   async recentSubjects(repo: string, n: number): Promise<string[]> {
     const r = await run(this.bin, ['log', `-${n}`, '--no-merges', '--format=%s'], { cwd: repo, env: this.env, timeoutMs: 10_000 });
-    return r.code === 0 ? r.stdout.split('\n').map((l) => l.trim()).filter(Boolean) : [];
+    return r.code === 0
+      ? r.stdout
+          .split('\n')
+          .map((l) => l.trim())
+          .filter(Boolean)
+      : [];
   }
 
   /** Ветка и её связь с удалённой: на сколько коммитов впереди и позади upstream; upstream нет — null. */
-  async syncInfo(repo: string): Promise<{ branch: string | null; upstream: string | null; ahead: number; behind: number; remote: boolean }> {
+  async syncInfo(
+    repo: string,
+  ): Promise<{ branch: string | null; upstream: string | null; ahead: number; behind: number; remote: boolean }> {
     const q = (args: string[]) => run(this.bin, args, { cwd: repo, env: this.env, timeoutMs: 15_000 });
     const [b, u, remotes] = await Promise.all([
       q(['symbolic-ref', '--short', '-q', 'HEAD']),
@@ -651,7 +676,11 @@ export class Git {
     let behind = 0;
     if (upstream) {
       const c = await q(['rev-list', '--left-right', '--count', 'HEAD...@{u}']);
-      if (c.code === 0) [ahead, behind] = c.stdout.trim().split(/\s+/).map((n) => Number(n) || 0);
+      if (c.code === 0)
+        [ahead, behind] = c.stdout
+          .trim()
+          .split(/\s+/)
+          .map((n) => Number(n) || 0);
     } else if (branch && (await this.hasHead(repo))) {
       // Ветки нет на удалённом — «впереди» все её коммиты, которых нет ни в одной удалённой ветке.
       const c = await q(['rev-list', '--count', 'HEAD', '--not', '--remotes']);
@@ -697,14 +726,27 @@ export class Git {
 
   /** Основная ветка удалённого (origin/HEAD → main); null — не задана. */
   async originHead(repo: string): Promise<string | null> {
-    const r = await run(this.bin, ['symbolic-ref', '--short', '-q', 'refs/remotes/origin/HEAD'], { cwd: repo, env: this.env, timeoutMs: 10_000 });
+    const r = await run(this.bin, ['symbolic-ref', '--short', '-q', 'refs/remotes/origin/HEAD'], {
+      cwd: repo,
+      env: this.env,
+      timeoutMs: 10_000,
+    });
     return r.code === 0 && r.stdout.trim() ? r.stdout.trim().replace(/^origin\//, '') : null;
   }
 
   /** Заголовки коммитов HEAD, которых нет в base (старые сверху); base нет — пусто. */
   async subjectsSince(repo: string, base: string): Promise<string[]> {
-    const r = await run(this.bin, ['log', '--reverse', '--no-merges', '--format=%s', `${base}..HEAD`], { cwd: repo, env: this.env, timeoutMs: 15_000 });
-    return r.code === 0 ? r.stdout.split('\n').map((l) => l.trim()).filter(Boolean) : [];
+    const r = await run(this.bin, ['log', '--reverse', '--no-merges', '--format=%s', `${base}..HEAD`], {
+      cwd: repo,
+      env: this.env,
+      timeoutMs: 15_000,
+    });
+    return r.code === 0
+      ? r.stdout
+          .split('\n')
+          .map((l) => l.trim())
+          .filter(Boolean)
+      : [];
   }
 
   /** Последний коммит: хеш, заголовок, сообщение целиком; null — коммитов нет. */
@@ -781,7 +823,9 @@ export class Git {
       if (r.code !== 0) {
         const msg = r.stderr || r.stdout;
         if (/would be overwritten|already exists|conflict/i.test(msg))
-          throw new Error('Отложенное пересекается с текущими правками: закоммитьте или отложите их, потом возвращайте. Запись осталась в списке.');
+          throw new Error(
+            'Отложенное пересекается с текущими правками: закоммитьте или отложите их, потом возвращайте. Запись осталась в списке.',
+          );
         throw new Error(`Не получилось вернуть: ${tail(msg)}`);
       }
       await this.git(repo, ['stash', 'drop', await this.stashRef(repo, hash)]);
@@ -814,17 +858,29 @@ export class Git {
   applyHunk(repo: string, file: string, action: 'stage' | 'unstage', range: [number, number]): Promise<number> {
     return serialized(repo, async () => {
       const [spec] = this.safeSpec(repo, [file]);
-      const out = await this.git(repo, ['diff', ...(action === 'unstage' ? ['--cached'] : []), '-U0', '--no-color', '--no-ext-diff', '--', spec]);
+      const out = await this.git(repo, [
+        'diff',
+        ...(action === 'unstage' ? ['--cached'] : []),
+        '-U0',
+        '--no-color',
+        '--no-ext-diff',
+        '--',
+        spec,
+      ]);
       const { header, hunks } = parseHunks(out);
       const pick = hunks.filter((h) => overlaps(action === 'stage' ? h.new : h.old, range));
       if (!pick.length) throw new Error(action === 'stage' ? 'Этот кусок уже в индексе' : 'Этого куска нет в индексе');
       const patch = [...header, ...pick.flatMap((h) => h.lines)].join('\n') + '\n';
-      const r = await run(this.bin, ['apply', '--cached', '--unidiff-zero', '--whitespace=nowarn', ...(action === 'unstage' ? ['-R'] : []), '-'], {
-        cwd: repo,
-        env: this.env,
-        timeoutMs: 30_000,
-        input: patch,
-      });
+      const r = await run(
+        this.bin,
+        ['apply', '--cached', '--unidiff-zero', '--whitespace=nowarn', ...(action === 'unstage' ? ['-R'] : []), '-'],
+        {
+          cwd: repo,
+          env: this.env,
+          timeoutMs: 30_000,
+          input: patch,
+        },
+      );
       if (r.code !== 0) throw new Error(`git apply не прошёл: ${tail(r.stderr || r.stdout)}`);
       return pick.length;
     });
@@ -852,12 +908,19 @@ export class Git {
     return serialized(repo, async () => {
       const info = await this.syncInfo(repo);
       if (!info.upstream) throw new Error('У ветки нет удалённой пары — получать неоткуда. Сначала отправьте её.');
-      const r = await run(this.bin, ['pull', '--ff-only', '-q'], { cwd: repo, env: { ...this.env, GIT_TERMINAL_PROMPT: '0' }, timeoutMs: 180_000 });
+      const r = await run(this.bin, ['pull', '--ff-only', '-q'], {
+        cwd: repo,
+        env: { ...this.env, GIT_TERMINAL_PROMPT: '0' },
+        timeoutMs: 180_000,
+      });
       if (r.code !== 0) {
         const msg = r.stderr || r.stdout;
         if (/Not possible to fast-forward|diverg/i.test(msg))
-          throw new Error('Ветки разошлись: и у вас, и на удалённом есть свои коммиты. Сведите их в терминале (git pull --rebase или merge).');
-        if (/would be overwritten/.test(msg)) throw new Error('Незакоммиченные правки мешают получить коммиты: закоммитьте или отмените их.');
+          throw new Error(
+            'Ветки разошлись: и у вас, и на удалённом есть свои коммиты. Сведите их в терминале (git pull --rebase или merge).',
+          );
+        if (/would be overwritten/.test(msg))
+          throw new Error('Незакоммиченные правки мешают получить коммиты: закоммитьте или отмените их.');
         throw new Error(`git pull не прошёл: ${tail(msg)}`);
       }
     });
@@ -865,7 +928,11 @@ export class Git {
 
   /** Обновить сведения об удалённых ветках (git fetch) — без изменений в рабочей копии. */
   async fetchRemote(repo: string): Promise<void> {
-    const r = await run(this.bin, ['fetch', '-q', '--prune'], { cwd: repo, env: { ...this.env, GIT_TERMINAL_PROMPT: '0' }, timeoutMs: 60_000 });
+    const r = await run(this.bin, ['fetch', '-q', '--prune'], {
+      cwd: repo,
+      env: { ...this.env, GIT_TERMINAL_PROMPT: '0' },
+      timeoutMs: 60_000,
+    });
     if (r.code !== 0) throw new Error(`git fetch не прошёл: ${tail(r.stderr || r.stdout)}`);
   }
 

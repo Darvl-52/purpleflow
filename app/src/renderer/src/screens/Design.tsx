@@ -25,7 +25,17 @@ import {
   Undo2,
   X,
 } from 'lucide-react';
-import { affectedRoots, applyOps, pageOfNode, pageView, type DesignOp, type PenDocument, type PenNode, type RawNode, type RawPen } from '@purpleflow/design';
+import {
+  affectedRoots,
+  applyOps,
+  pageOfNode,
+  pageView,
+  type DesignOp,
+  type PenDocument,
+  type PenNode,
+  type RawNode,
+  type RawPen,
+} from '@purpleflow/design';
 import type { DesignOpWire, DesignRaw } from '../../../shared/ipc';
 import type { AgentKind, ChatFile, ChatMessage, ProjectListItem } from '@purpleflow/core';
 import { useStore } from '../lib/store';

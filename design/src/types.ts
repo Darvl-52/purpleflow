@@ -1,5 +1,7 @@
 // Типы формата .pen и вычисляемых данных движка
 
+import type { PenPage } from './pages';
+
 // ---- Формат .pen ----
 
 export interface ColorStop {
@@ -104,7 +106,7 @@ export interface PenFile {
   children?: PenNode[];
   variables?: Record<string, { type?: string; value: unknown } | unknown>;
   /** Страницы (формат 2.26+), после normalizePen; фреймы всех страниц — в children. */
-  $pages?: import('./pages').PenPage[];
+  $pages?: PenPage[];
 }
 
 // ---- Вычисляемые данные ----

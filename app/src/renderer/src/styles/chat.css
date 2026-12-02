@@ -2583,7 +2583,10 @@ body.is-side-resizing webview {
   color: var(--text-2);
   font-size: 11px;
   opacity: 0;
-  transition: opacity 0.12s, background 0.12s, color 0.12s;
+  transition:
+    opacity 0.12s,
+    background 0.12s,
+    color 0.12s;
 }
 .git-branch:hover .git-branch-switch,
 .git-branch-switch:focus-visible,
@@ -3515,7 +3518,9 @@ html {
   height: 24px;
   border-radius: 7px;
   color: var(--text-3);
-  transition: background 0.12s, color 0.12s;
+  transition:
+    background 0.12s,
+    color 0.12s;
 }
 .commit-suggest:hover:not(:disabled) {
   background: var(--accent-wash);
@@ -3666,7 +3671,9 @@ html {
   font: inherit;
   white-space: nowrap;
   cursor: pointer;
-  transition: background 0.12s, color 0.12s;
+  transition:
+    background 0.12s,
+    color 0.12s;
 }
 .hunk-btn.is-stage {
   background: var(--accent-wash);
