@@ -102,6 +102,9 @@ function serialized<T>(key: string, fn: () => Promise<T>): Promise<T> {
   return next;
 }
 
+/** Ошибка переключения, когда незакоммиченные правки мешают: интерфейс по ней предлагает перенести их. */
+export const SWITCH_DIRTY = 'Незакоммиченные правки помешают переключению: закоммитьте их или отмените, потом переключайтесь.';
+
 export class Git {
   constructor(
     private bin: string,
@@ -562,9 +565,10 @@ export class Git {
 
   /**
    * Переключить рабочую копию на ветку. origin/x — на локальную x (нет её — создаётся и отслеживает origin/x).
-   * create — новая ветка от текущего коммита. Незакоммиченные правки git переносит сам; если они мешают — ошибка, ничего не меняется.
+   * create — новая ветка от текущего коммита. Незакоммиченные правки git переносит сам; если они мешают — ошибка SWITCH_DIRTY,
+   * ничего не меняется. carry — тогда отложить их в stash, переключиться и вернуть на новой ветке.
    */
-  switchBranch(repo: string, name: string, create = false): Promise<string> {
+  switchBranch(repo: string, name: string, create = false, carry = false): Promise<string> {
     return serialized(repo, async () => {
       name = name.trim();
       const bad = !name || name.startsWith('-') || (await run(this.bin, ['check-ref-format', '--branch', name], { cwd: repo, env: this.env, timeoutMs: 10_000 })).code !== 0;
@@ -582,16 +586,48 @@ export class Git {
         target = name.slice(7);
         args = (await has(`refs/heads/${target}`)) ? ['switch', target] : ['switch', '--track', name];
       } else throw new Error(`Ветка ${name} не найдена`);
+      const explain = (e: unknown): Error => {
+        const msg = String((e as Error).message);
+        if (/would be overwritten|overwritten by checkout/.test(msg)) return new Error(SWITCH_DIRTY);
+        if (/already (checked out|used by worktree)/.test(msg)) return new Error(`Ветка ${target} уже открыта в другой рабочей копии (прогон PurpleFlow или git worktree).`);
+        return e as Error;
+      };
       try {
         await this.git(repo, args, 60_000);
+        return target;
       } catch (e) {
-        const msg = String((e as Error).message);
-        if (/would be overwritten|overwritten by checkout/.test(msg))
-          throw new Error('Незакоммиченные правки помешают переключению: закоммитьте их или отмените, потом переключайтесь.');
-        if (/already (checked out|used by worktree)/.test(msg)) throw new Error(`Ветка ${target} уже открыта в другой рабочей копии (прогон PurpleFlow или git worktree).`);
-        throw e;
+        const err = explain(e);
+        if (!carry || err.message !== SWITCH_DIRTY) throw err;
       }
-      return target;
+      // Перенос правок: отложить всё (и новые файлы), переключиться, вернуть на новой ветке.
+      return serialized(await this.stashLock(repo), async () => {
+        const from = (await this.git(repo, ['symbolic-ref', '--short', '-q', 'HEAD']).catch(() => '')).trim() || 'HEAD';
+        const before = (await this.git(repo, ['stash', 'list', '--format=%H']).catch(() => '')).trim().split('\n')[0] ?? '';
+        const identity = await this.identity(repo);
+        await this.git(repo, [...identity, 'stash', 'push', '--include-untracked', '-m', `PurpleFlow: перенос правок с ${from} на ${target}`], 60_000);
+        const sha = (await this.git(repo, ['stash', 'list', '--format=%H'])).trim().split('\n')[0] ?? '';
+        if (!sha || sha === before) throw new Error('Не удалось отложить правки — переключение отменено.');
+        const drop = async () => {
+          const ref = (await this.git(repo, ['stash', 'list', '--format=%gd %H'])).trim().split('\n').find((l) => l.endsWith(` ${sha}`))?.split(' ')[0];
+          if (ref) await this.git(repo, ['stash', 'drop', ref]);
+        };
+        try {
+          await this.git(repo, args, 60_000);
+        } catch (e) {
+          // Не переключились — правки обратно, как были.
+          await this.git(repo, ['stash', 'apply', '--index', sha], 60_000).then(drop, () => {});
+          throw explain(e);
+        }
+        const r = await run(this.bin, ['stash', 'apply', sha], { cwd: repo, env: this.env, timeoutMs: 60_000 });
+        if (r.code === 0) {
+          await drop();
+          return target;
+        }
+        // Правки спорят с новой веткой: конфликтные места помечены в файлах, копия правок остаётся в «Отложено».
+        throw new Error(
+          `Переключились на ${target}, но правки конфликтуют с ней: спорные места помечены в файлах. Копия правок сохранена в «Отложено».`,
+        );
+      });
     });
   }
 

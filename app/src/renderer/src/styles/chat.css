@@ -1863,6 +1863,33 @@ body.is-side-resizing webview {
 .chat-queue.is-open .chat-queue-chev {
   transform: rotate(180deg);
 }
+/* Фоновые команды агента: таймер моноширинным, чтобы не прыгал */
+.chat-bg-time {
+  flex: none;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+.chat-bg .chat-queue-row,
+.chat-bg .chat-queue-head {
+  padding-right: 8px;
+}
+.chat-bg .chat-tool-spin {
+  flex: none;
+  color: var(--accent-hi);
+}
+/* Метка «в фоне» у вызова в ответе */
+.chat-tool-bg {
+  flex: none;
+  padding: 0 6px;
+  border-radius: var(--r-pill);
+  background: var(--accent-wash);
+  color: var(--accent-hi);
+  font-size: var(--fs-12);
+}
+.chat-tool-bg:not(.is-running) {
+  background: var(--bg-4);
+  color: var(--text-3);
+}
 .chat-queue-list {
   margin: 0;
   padding: 0;
@@ -3652,4 +3679,16 @@ html {
 .hunk-btn:disabled {
   opacity: 0.5;
   cursor: default;
+}
+/* Окно «перенести правки» при переключении ветки: по центру окна, фон притемнён. */
+.git-carry-scrim {
+  background: rgba(0, 0, 0, 0.45);
+}
+.pop.git-carry {
+  position: fixed;
+  top: 28vh;
+  left: 0;
+  right: 0;
+  margin: 0 auto;
+  width: min(420px, calc(100vw - 32px));
 }

@@ -186,7 +186,8 @@ export interface CoreApi {
   /** Вкладка «Git»: ветки и история с графом (только просмотр). */
   getGitGraph(projectPath: string, limit?: number): Promise<GitGraph>;
   /** Переключить рабочую копию на ветку (origin/x — на локальную x) или создать новую; вернуть открытую ветку. */
-  switchGitBranch(projectPath: string, name: string, create?: boolean): Promise<string>;
+  /** carry — правки мешают переключению: отложить их, переключиться и вернуть на новой ветке. */
+  switchGitBranch(projectPath: string, name: string, create?: boolean, carry?: boolean): Promise<string>;
   /** Дифф коммита относительно первого родителя. */
   getGitCommitDiff(projectPath: string, hash: string): Promise<DiffFile[]>;
   /** Скиллы и команды для «/»: из проекта и, если агенты видят настройки пользователя, из ~/.claude и ~/.codex. */

@@ -209,6 +209,32 @@ export function claudeNotice(ev: Record<string, unknown>): AgentStep[] {
   }
   if (ev.type !== 'system') return [];
   switch (ev.subtype) {
+    // Фоновые задачи (Bash с run_in_background, фоновые субагенты): запуск и итог. Проверено на claude 2.1.331:
+    // task_started → … → task_notification (status completed | failed | killed, output_file, summary).
+    case 'task_started':
+      if (typeof ev.task_id !== 'string' || ev.is_backgrounded === false) return [];
+      return [
+        defined({
+          kind: 'bg' as const,
+          id: ev.task_id,
+          state: 'running' as const,
+          tool: typeof ev.tool_use_id === 'string' ? ev.tool_use_id : undefined,
+          text: typeof ev.description === 'string' ? ev.description : undefined,
+          type: typeof ev.task_type === 'string' ? ev.task_type : undefined,
+        }),
+      ];
+    case 'task_notification':
+      if (typeof ev.task_id !== 'string') return [];
+      return [
+        defined({
+          kind: 'bg' as const,
+          id: ev.task_id,
+          state: ev.status === 'completed' ? ('completed' as const) : ev.status === 'killed' ? ('stopped' as const) : ('failed' as const),
+          tool: typeof ev.tool_use_id === 'string' ? ev.tool_use_id : undefined,
+          output: typeof ev.output_file === 'string' ? ev.output_file : undefined,
+          summary: typeof ev.summary === 'string' ? ev.summary : undefined,
+        }),
+      ];
     case 'init': {
       const out: AgentStep[] = [];
       const servers = ((ev.mcp_servers as { name?: string; status?: string }[] | undefined) ?? []).filter((m) => m?.name);

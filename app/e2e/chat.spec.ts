@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import http from 'node:http';
+import os from 'node:os';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { expect, test } from '@playwright/test';
@@ -418,7 +419,7 @@ test('чат: вкладка «Файлы» — дерево проекта, с�
   }
 });
 
-test('Git: переключение ветки и новая ветка из списка веток; мешающая правка — понятная ошибка', async () => {
+test('Git: переключение ветки и новая ветка из списка веток; мешающая правка — окно «Отмена» / «Перенести правки»', async () => {
   const box = makeSandbox();
   box.git('checkout', '-qb', 'feature');
   fs.writeFileSync(path.join(box.repo, 'src/math.js'), 'export const add = (a, b) => b + a;\n');
@@ -448,17 +449,29 @@ test('Git: переключение ветки и новая ветка из с�
     expect(box.git('branch', '--show-current').toString().trim()).toBe('hotfix/login');
     await expect(branches.getByRole('textbox', { name: 'Имя новой ветки' })).toHaveValue('');
 
-    // Правка, которую переключение на main затёрло бы, — ошибка, ветка не меняется.
+    // Правка, которую переключение на main затёрло бы, — окно: «Отмена» ничего не меняет, «Перенести правки» —
+    // stash, переключение и правка обратно уже на main.
     fs.writeFileSync(path.join(box.repo, 'src/math.js'), 'export const add = 0;\n');
     const main = branches.getByRole('listitem').filter({ hasText: /^main/ });
     await main.hover();
     await main.getByRole('button', { name: 'Переключиться на main' }).click();
-    await expect(branches.getByRole('alert')).toContainText('Незакоммиченные правки');
-    if (process.env.PURPLEFLOW_SHOTS) {
-      await main.hover();
-      await page.screenshot({ path: path.join(box.root, '..', 'pf-git-switch.png') });
-    }
+    const dialog = page.getByRole('dialog', { name: 'Незакоммиченные правки' });
+    await expect(dialog).toContainText('Переключиться на main?');
+    if (process.env.PURPLEFLOW_SHOTS) await page.screenshot({ path: path.join(box.root, '..', 'pf-git-switch.png') });
+    await dialog.getByRole('button', { name: 'Отмена' }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(branches.getByRole('alert')).toHaveCount(0);
     expect(box.git('branch', '--show-current').toString().trim()).toBe('hotfix/login');
+    await main.hover();
+    await main.getByRole('button', { name: 'Переключиться на main' }).click();
+    await dialog.getByRole('button', { name: 'Перенести правки' }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /main · веток: 3/ })).toBeVisible();
+    expect(box.git('branch', '--show-current').toString().trim()).toBe('main');
+    // Правка задевает ту же строку, что отличает ветки: переключились, спорное место помечено, копия — в «Отложено».
+    await expect(branches.getByRole('alert')).toContainText('правки конфликтуют');
+    expect(fs.readFileSync(path.join(box.repo, 'src/math.js'), 'utf8')).toMatch(/<<<<<<<[\s\S]*export const add = 0;/);
+    expect(box.git('stash', 'list').toString()).toContain('перенос правок с hotfix/login на main');
     expect(l.errors).toEqual([]);
   } finally {
     await quit(l);
@@ -1243,7 +1256,7 @@ test('чат: «Изменения» — кусок файла в индекс, 
     next[2] = 'export const v3 = 300;';
     next[34] = 'export const v35 = 3500;';
     fs.writeFileSync(path.join(box.repo, 'src/long.js'), next.join('\n') + '\n');
-    fs.writeFileSync(path.join(box.repo, 'notes.md'), 'черновик\n');
+    fs.writeFileSync(path.join(box.repo, 'notes.md'), '# Заметки\n\nчерновик с **важным**\n');
     const rail = page.getByRole('complementary', { name: 'Панель чата' });
     await rail.getByRole('button', { name: /^Изменения/ }).click();
     await page.getByRole('button', { name: 'Обновить' }).click();
@@ -1267,6 +1280,22 @@ test('чат: «Изменения» — кусок файла в индекс, 
     await unstageBtn(0).click();
     await expect(stageBtn(0)).toBeVisible();
     expect(cached()).toBe('');
+
+    // Markdown — свёрстанным по «Просмотр»; у кода такой кнопки нет. Выбор держится при переходе между .md.
+    const preview = code.getByRole('button', { name: 'Просмотр', exact: true });
+    await expect(preview).toHaveCount(0);
+    await code.locator('.diff-files').getByRole('button', { name: /notes\.md/ }).click();
+    await preview.click();
+    await expect(preview).toHaveAttribute('aria-pressed', 'true');
+    const rendered = code.getByLabel('Просмотр Markdown');
+    await expect(rendered.getByRole('heading', { name: 'Заметки' })).toBeVisible();
+    await expect(rendered.locator('strong')).toHaveText('важным');
+    await expect(code.locator('.monaco-diff-editor')).toBeHidden();
+    await preview.click();
+    await expect(rendered).toHaveCount(0);
+    await expect(code.locator('.monaco-diff-editor')).toBeVisible();
+    await code.locator('.diff-files').getByRole('button', { name: /long\.js/ }).click();
+    await expect(bars).toHaveCount(2);
 
     // Всё в индекс и обратно — из меню «Ещё».
     const moreBtn = code.getByRole('button', { name: 'Ещё действия git' });
@@ -1382,5 +1411,97 @@ test('чат: «Изменения» — правая кнопка по файл
     expect(l.errors).toEqual([]);
   } finally {
     await quit(l);
+  }
+});
+
+test('чат: фоновая команда агента — полоска «Выполняется» с таймером и выводом, метка «в фоне» у вызова', async () => {
+  const box = makeSandbox();
+  const l = await launch(box);
+  const { page } = l;
+  const mark = `t${Date.now()}`;
+  const done = path.join(os.tmpdir(), `fake-bg-${mark}.done`);
+  try {
+    await page.getByRole('button', { name: 'Создать', exact: true }).click();
+    await page.getByRole('menuitem', { name: /Чат/ }).click();
+    const input = page.locator('.chat-compose textarea');
+    await input.fill(`Собери ФОНОВАЯ_КОМАНДА ${mark}`);
+    await input.press('Enter');
+    // Агент запустил сборку в фоне и сказал об этом — ход ещё идёт, над полем видно, что выполняется и сколько.
+    const bar = page.getByRole('group', { name: 'Выполняется в фоне' });
+    await expect(bar).toContainText('Выполняется', { timeout: 30_000 });
+    await expect(bar).toContainText('Сборка APK для stage2');
+    await expect(bar).toContainText(/\d:\d\d/);
+    await expect(bar.getByRole('button', { name: 'Вывод команды' })).toBeVisible();
+    await expect(page.locator('.chat-msg.is-assistant').last()).toContainText('Сборка запущена');
+    await expect(page.locator('.chat-tool-bg')).toHaveText('в фоне');
+    await expect(page.getByRole('button', { name: 'Остановить ответ' })).toBeVisible();
+    // Команда кончилась — полоска уходит, агент отвечает на итог, у вызова — «готово».
+    fs.writeFileSync(done, '');
+    await expect(bar).toBeHidden({ timeout: 30_000 });
+    await expect(page.locator('.chat-msg.is-assistant').last()).toContainText('APK собран.');
+    await expect(page.locator('.chat-tool-bg')).toHaveText('в фоне · готово');
+    expect(l.errors).toEqual([]);
+  } finally {
+    fs.rmSync(done, { force: true });
+    await quit(l);
+    box.cleanup();
+  }
+});
+
+test('чат: несказанное в поле — у каждого чата своё: текст и вложения на месте после перехода в другой чат', async () => {
+  const box = makeSandbox();
+  const l = await launch(box);
+  const { page } = l;
+  const history = page.getByRole('navigation', { name: 'История' });
+  const input = page.locator('.chat-compose textarea');
+  const files = page.locator('.chat-compose .chat-file');
+  const newChat = async (say: string) => {
+    await page.getByRole('button', { name: 'Создать', exact: true }).first().click();
+    await page.getByRole('menuitem', { name: /Чат/ }).click();
+    await input.fill(say);
+    await input.press('Enter');
+    await expect(page.locator('.chat-msg.is-assistant').last()).not.toBeEmpty({ timeout: 30_000 });
+  };
+  try {
+    await newChat('Первый чат');
+    await newChat('Второй чат');
+    // Во втором набрали и приложили файл — и ушли в первый.
+    await input.fill('Недописанное во втором');
+    const note = path.join(box.root, 'заметка.txt');
+    fs.writeFileSync(note, 'привет');
+    await page.locator('.chat-compose input[type="file"]').setInputFiles(note);
+    await expect(files).toContainText('заметка.txt');
+    await history.getByText('Первый чат').first().click();
+    await expect(page.locator('.chat-msg.is-user').first()).toContainText('Первый чат');
+    // Первый — со своим (пустым) полем, а не с чужим черновиком.
+    await expect(input).toHaveValue('');
+    await expect(files).toHaveCount(0);
+    await input.fill('Своё в первом');
+    // Вернулись во второй — текст и вложение на месте; в первом — его текст.
+    await history.getByText('Второй чат').first().click();
+    await expect(page.locator('.chat-msg.is-user').first()).toContainText('Второй чат');
+    await expect(input).toHaveValue('Недописанное во втором');
+    await expect(files).toContainText('заметка.txt');
+    await history.getByText('Первый чат').first().click();
+    await expect(input).toHaveValue('Своё в первом');
+    // Новый чат: набранное ждёт и там; после отправки следующий новый — чистый.
+    await page.getByRole('button', { name: 'Создать', exact: true }).first().click();
+    await page.getByRole('menuitem', { name: /Чат/ }).click();
+    await expect(input).toHaveValue('');
+    await input.fill('Черновик нового');
+    await history.getByText('Второй чат').first().click();
+    await expect(input).toHaveValue('Недописанное во втором');
+    await page.getByRole('button', { name: 'Создать', exact: true }).first().click();
+    await page.getByRole('menuitem', { name: /Чат/ }).click();
+    await expect(input).toHaveValue('Черновик нового');
+    await input.press('Enter');
+    await expect(page.locator('.chat-msg.is-user').first()).toContainText('Черновик нового');
+    await page.getByRole('button', { name: 'Создать', exact: true }).first().click();
+    await page.getByRole('menuitem', { name: /Чат/ }).click();
+    await expect(input).toHaveValue('');
+    expect(l.errors).toEqual([]);
+  } finally {
+    await quit(l);
+    box.cleanup();
   }
 });

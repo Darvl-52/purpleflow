@@ -88,7 +88,13 @@ function read(k: Kernel, id: string): ChatFile | null {
   try {
     const chat = JSON.parse(fs.readFileSync(chatFile(k, id), 'utf8')) as ChatFile;
     // Ответ, который писался при закрытии приложения, уже не допишется.
-    if (!k.chatBusy.has(id)) for (const m of chat.messages) if (m.pending) Object.assign(m, { pending: false, stopped: true });
+    if (!k.chatBusy.has(id))
+      for (const m of chat.messages)
+        if (m.pending) {
+          Object.assign(m, { pending: false, stopped: true });
+          // Приложение закрыли посреди хода — фоновые задачи того агента уже не идут.
+          for (const t of m.bg ?? []) if (t.state === 'running') t.state = 'stopped';
+        }
     // Название придумывалось, когда приложение закрыли, — заглушка не должна висеть вечно.
     if (chat.titling && !titlingNow.has(id)) delete chat.titling;
     return chat;
@@ -513,6 +519,7 @@ async function turn(k: Kernel, chat: ChatFile, batch: ChatMessage[], compact = f
     if (acc.turns != null) answer.turns = acc.turns;
     if (acc.durationMs != null) answer.durationMs = acc.durationMs;
     if (acc.info) answer.info = structuredClone(acc.info);
+    if (acc.bg) answer.bg = structuredClone(acc.bg);
   };
   const flush = () => {
     timer = null;
@@ -739,7 +746,7 @@ async function turn(k: Kernel, chat: ChatFile, batch: ChatMessage[], compact = f
   // Финальный ответ: если текста не было (ошибка до старта или codex без событий), берём итоговый текст.
   if (!parts.some((p) => p.kind === 'text') && res.text.trim()) parts.push({ kind: 'text', text: res.text.trim() });
   if (offer && !res.stopped) parts.push({ kind: 'offer', offer });
-  settleParts(parts);
+  settleParts(parts, acc.bg);
   sync();
   answer.pending = false;
   answer.usage = res.usage;

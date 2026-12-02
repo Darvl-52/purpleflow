@@ -170,3 +170,56 @@ test('applyStep: генерация упала из-за баланса или �
   ]);
   assert.equal(b.parts.filter((p) => p.kind === 'offer').length, 0);
 });
+
+test('фоновая команда: запуск и итог от claude — в ответе, с командой и файлом вывода; конец хода снимает «идёт»', async () => {
+  const { claudeNotice } = await import('./agents/claude.js');
+  const a: ChatAnswer = { parts: [] };
+  const run = (st: AgentStep) => applyStep(a, st);
+  run({ kind: 'tool', id: 'tu1', text: 'Bash npm run android:build', detail: 'npm run android:build > /tmp/b.log' });
+  // Как пишет claude 2.1.331: task_started раньше результата вызова.
+  for (const st of claudeNotice({
+    type: 'system',
+    subtype: 'task_started',
+    task_id: 'b7f8',
+    tool_use_id: 'tu1',
+    description: 'Сборка APK для stage2',
+    is_backgrounded: true,
+    task_type: 'local_bash',
+  }))
+    run(st);
+  run({
+    kind: 'tool_result',
+    id: 'tu1',
+    ok: true,
+    output: 'Command running in background with ID: b7f8. Output is being written to: /tmp/my dir/tasks/b7f8.output. You will be notified when it completes.',
+  });
+  assert.equal(a.bg?.length, 1);
+  const t = a.bg![0];
+  assert.equal(t.state, 'running');
+  assert.equal(t.text, 'Сборка APK для stage2');
+  assert.equal(t.command, 'npm run android:build > /tmp/b.log');
+  assert.equal(t.output, '/tmp/my dir/tasks/b7f8.output');
+  assert.equal(t.type, 'local_bash');
+  for (const st of claudeNotice({
+    type: 'system',
+    subtype: 'task_notification',
+    task_id: 'b7f8',
+    tool_use_id: 'tu1',
+    status: 'failed',
+    output_file: '/tmp/my dir/tasks/b7f8.output',
+    summary: 'Background command "Сборка APK" failed (exit code 1)',
+  }))
+    run(st);
+  assert.equal(t.state, 'failed');
+  assert.ok(t.endedAt);
+  assert.match(t.summary ?? '', /exit code 1/);
+  // Ещё одна, которую агент не дождался: конец хода — «прервана».
+  for (const st of claudeNotice({ type: 'system', subtype: 'task_started', task_id: 'b9', description: 'Сервер', task_type: 'local_bash' })) run(st);
+  settleParts(a.parts, a.bg);
+  assert.deepEqual(
+    a.bg!.map((x) => x.state),
+    ['failed', 'stopped'],
+  );
+  // Задача, которая не в фоне (обычный вызов субагента), — не фоновая.
+  assert.deepEqual(claudeNotice({ type: 'system', subtype: 'task_started', task_id: 'x', is_backgrounded: false }), []);
+});

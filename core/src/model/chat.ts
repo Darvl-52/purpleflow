@@ -93,6 +93,27 @@ export interface ChatMcpServer {
 }
 
 /** Что агент сообщил о сессии за ход: контекст, окружение. */
+/** Фоновая задача агента в ответе: команда (local_bash) или субагент, пока выполняется и чем кончилась. */
+export interface ChatBgTask {
+  /** id задачи у агента. */
+  id: string;
+  /** Вызов, который её запустил (строка инструмента в ответе). */
+  tool?: string;
+  /** Описание от агента: «Сборка APK для stage2». */
+  text: string;
+  /** Команда целиком, если это команда. */
+  command?: string;
+  /** local_bash, local_agent… */
+  type?: string;
+  state: 'running' | 'completed' | 'failed' | 'stopped';
+  startedAt: string;
+  endedAt?: string;
+  /** Файл с выводом. */
+  output?: string;
+  /** Итог одной строкой («… completed (exit code 0)»). */
+  summary?: string;
+}
+
 export interface ChatTurnInfo {
   /** Токенов контекста занято к концу хода. */
   context?: number;
@@ -132,6 +153,8 @@ export interface ChatMessage {
   turns?: number;
   durationMs?: number;
   info?: ChatTurnInfo;
+  /** Фоновые задачи агента за ход: что ещё выполняется и чем кончилось. */
+  bg?: ChatBgTask[];
 }
 
 /** Скилл или команда для «/» в чате. */

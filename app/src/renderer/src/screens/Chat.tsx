@@ -8,11 +8,13 @@ import {
   Clock,
   Eye,
   FileText,
+  FileOutput,
   Folder,
   FolderOpen,
   FolderPlus,
   ImagePlus,
   ListTodo,
+  LoaderCircle,
   Lock,
   Paperclip,
   Pencil,
@@ -22,7 +24,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import type { AgentKind, ChatFile, ChatMessage, ProjectListItem } from '@purpleflow/core';
+import type { AgentKind, ChatBgTask, ChatFile, ChatMessage, ProjectListItem } from '@purpleflow/core';
 import { AssistantMessage } from './ChatAnswer';
 import { useMentions } from './ChatMentions';
 import { Button } from '../components/ui';
@@ -63,6 +65,47 @@ interface Picked {
   url: string | null;
 }
 
+/**
+ * Несказанное в поле ввода — у каждого чата своё: ушёл в другой чат (или в дизайн, проекты) и вернулся — текст,
+ * вложения, режим «Создать», а у нового чата ещё проект, агент и папки на месте. Ключ — id чата, у нового — 'new'.
+ * Живёт, пока открыто окно: вложения — это файлы в памяти. Текст ещё и в localStorage — переживает перезапуск.
+ */
+interface ComposeDraft {
+  text: string;
+  files: Picked[];
+  gen: GenMode | null;
+  draft?: NewChatDraft;
+  dirs?: string[];
+}
+const composeDrafts = new Map<string, ComposeDraft>();
+const DRAFT_TEXT_KEY = 'purpleflow.chatDraftText';
+function storedTexts(): Record<string, string> {
+  try {
+    return JSON.parse(localStorage.getItem(DRAFT_TEXT_KEY) ?? '{}') as Record<string, string>;
+  } catch {
+    return {};
+  }
+}
+function storeText(key: string, text: string) {
+  try {
+    const all = storedTexts();
+    if (text.trim()) all[key] = text;
+    else delete all[key];
+    localStorage.setItem(DRAFT_TEXT_KEY, JSON.stringify(all));
+  } catch {
+    /* хранилище недоступно — черновик живёт только в памяти */
+  }
+}
+
+type NewChatDraft = {
+  projectPath?: string;
+  agent: AgentKind;
+  model: string;
+  effort?: string;
+  edits: boolean;
+  fullAccess?: boolean;
+};
+
 /** Чат с агентом вне конвейера: вопросы по проекту и небольшие правки без плана и ревью. */
 export function ChatScreen({
   chatId,
@@ -94,14 +137,7 @@ export function ChatScreen({
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(Boolean(chatId));
   // Черновик нового чата: проект, агент, модель и правки до первого сообщения.
-  const [draft, setDraft] = useState<{
-    projectPath?: string;
-    agent: AgentKind;
-    model: string;
-    effort?: string;
-    edits: boolean;
-    fullAccess?: boolean;
-  }>(() => ({
+  const [draft, setDraft] = useState<NewChatDraft>(() => ({
     projectPath: initialProject,
     agent: settings?.agents.executor ?? 'claude',
     model: '',
@@ -110,6 +146,7 @@ export function ChatScreen({
   const [projects, setProjects] = useState<ProjectListItem[]>([]);
   const [text, setText] = useState(initialText ?? '');
   const [files, setFiles] = useState<Picked[]>([]);
+  const sentNew = useRef(false);
   /** Папки для контекста нового чата — до первого сообщения чата ещё нет, они уйдут в createChat. */
   const [draftDirs, setDraftDirs] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -405,7 +442,10 @@ export function ChatScreen({
       const said = expandPicks(body);
       await bridge.core.sendChat(id, mode ? genPrompt(mode, said) : said, attachments);
       for (const f of sentFiles) if (f.url) URL.revokeObjectURL(f.url);
-      if (!chat) go({ name: 'chat', chatId: id });
+      if (!chat) {
+        sentNew.current = true;
+        go({ name: 'chat', chatId: id });
+      }
     } catch (e) {
       setError(cleanErr(e));
       if (override === undefined) {
@@ -495,6 +535,7 @@ export function ChatScreen({
       }}
     />
   ) : null;
+  const bgBar = <BgBar messages={messages} inFeed={layout === 'feed'} />;
   const onMessagesRef = useRef(onMessages);
   onMessagesRef.current = onMessages;
   useEffect(() => onMessagesRef.current?.(chat?.messages ?? []), [chat?.messages]);
@@ -516,6 +557,44 @@ export function ChatScreen({
     setGen({ kind, model: '', ratio: '' });
     requestAnimationFrame(() => input.current?.focus());
   };
+  // Черновик поля — свой у каждого чата (см. composeDrafts). Лента без поля («Дизайн» слева) его не трогает.
+  const draftKey = chatId ?? 'new';
+  const liveDraft = useRef<ComposeDraft>({ text, files, gen });
+  liveDraft.current = { text, files, gen, ...(chatId ? {} : { draft, dirs: draftDirs }) };
+  const firstDraft = useRef(true);
+  /** Набранное — в localStorage сразу (переживает перезапуск, а не только переход в другой чат). */
+  useEffect(() => {
+    if (layout !== 'feed') storeText(draftKey, text);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [text]);
+  useLayoutEffect(() => {
+    if (layout === 'feed') return;
+    const first = firstDraft.current;
+    firstDraft.current = false;
+    if (draftKey === 'new') sentNew.current = false;
+    const saved = composeDrafts.get(draftKey);
+    const storedText = storedTexts()[draftKey];
+    // Текст, с которым чат открыли нарочно (initialText), важнее отложенного.
+    if (!(first && initialText)) {
+      setText(saved?.text ?? storedText ?? '');
+      setFiles(saved?.files ?? []);
+      setGen(saved?.gen ?? null);
+      // Новый чат открыли из проекта — его проект важнее отложенного черновика.
+      if (saved?.draft && !(first && initialProject && saved.draft.projectPath !== initialProject)) {
+        setDraft(saved.draft);
+        if (saved.dirs) setDraftDirs(saved.dirs);
+      }
+    }
+    return () => {
+      const d = liveDraft.current;
+      const empty = !d.text.trim() && !d.files.length && !d.gen;
+      // Новый чат только что ушёл первым сообщением — следующий новый начинается с чистого листа.
+      if ((empty && !d.draft) || (draftKey === 'new' && sentNew.current)) composeDrafts.delete(draftKey);
+      else composeDrafts.set(draftKey, d);
+      storeText(draftKey, d.text);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftKey]);
   const mention = useMentions({ text, setText, input, projectPath, onCommand: startGen });
 
   /** Элемент, указанный во вкладке «Браузер»: описание — в поле ввода, курсор — после него, чтобы дописать просьбу. */
@@ -693,6 +772,7 @@ export function ChatScreen({
                 ),
               )}
               {/* Поле ввода отдельно (чат «Дизайна»: лента слева, поле — на холсте) — очередь в ленте, под ответом. */}
+              {layout === 'feed' && bgBar}
               {layout === 'feed' && queueBar}
             </div>
           </div>
@@ -700,6 +780,7 @@ export function ChatScreen({
           <div className="chat-compose-wrap" ref={composeWrap} hidden={layout === 'feed'}>
             {error && <p className="chat-error">{error}</p>}
             {loginHint > 0 && <GenLoginHint key={loginHint} onClose={() => setLoginHint(0)} />}
+            {layout === 'full' && bgBar}
             {layout === 'full' && queueBar}
             <form
               className={`chat-compose ${pill ? 'is-pill' : ''} ${pill && tall ? 'is-tall' : ''}`}
@@ -1086,6 +1167,98 @@ function QueueBar({
               <Clock size={12} className="chat-queue-ico" aria-hidden />
               {text(m)}
               {acts(m)}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+/** Сколько идёт: 0:42, 12:05, 1:02:13. */
+function elapsed(from: string, now: number): string {
+  const s = Math.max(0, Math.floor((now - Date.parse(from)) / 1000));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const ss = String(s % 60).padStart(2, '0');
+  return h ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`;
+}
+
+/**
+ * Что агент запустил в фоне и что ещё идёт (сборка, тесты, сервер): полоской рядом с очередью, с таймером.
+ * Одна — строкой; несколько — «Выполняется 2 команды», по нажатию список. «Вывод» открывает файл, куда пишет команда.
+ */
+function BgBar({ messages, inFeed }: { messages: ChatMessage[]; inFeed?: boolean }) {
+  const [open, setOpen] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
+  const running = messages.filter((m) => m.pending).flatMap((m) => (m.bg ?? []).filter((t) => t.state === 'running'));
+  const many = running.length > 1;
+  useEffect(() => {
+    if (!running.length) return;
+    const t = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(t);
+  }, [running.length]);
+  useEffect(() => {
+    if (!many) setOpen(false);
+  }, [many]);
+  if (!running.length) return null;
+  const commands = running.every((t) => t.type === 'local_bash' || !t.type);
+  const n = running.length;
+  const noun = commands
+    ? n % 10 === 1 && n % 100 !== 11
+      ? 'команда'
+      : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100)
+        ? 'команды'
+        : 'команд'
+    : n % 10 === 1 && n % 100 !== 11
+      ? 'фоновая задача'
+      : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100)
+        ? 'фоновые задачи'
+        : 'фоновых задач';
+  const row = (t: ChatBgTask, head?: string) => (
+    <>
+      {head ? <span className="chat-queue-count">{head}</span> : <LoaderCircle size={12} className="chat-tool-spin chat-queue-ico" aria-hidden />}
+      <span className="chat-queue-text" title={t.command ?? t.text}>
+        {t.text}
+      </span>
+      <span className="chat-bg-time">{elapsed(t.startedAt, now)}</span>
+      {t.output && (
+        <span className="chat-queue-acts">
+          <button type="button" aria-label="Вывод команды" title={`Открыть вывод: ${t.output}`} onClick={() => void bridge.openPath(t.output!)}>
+            <FileOutput size={13} />
+          </button>
+        </span>
+      )}
+    </>
+  );
+  return (
+    <div className={`chat-queue chat-bg ${inFeed ? 'is-feed' : ''} ${open ? 'is-open' : ''}`} role="group" aria-label="Выполняется в фоне">
+      {many ? (
+        <button
+          type="button"
+          className="chat-queue-head"
+          aria-expanded={open}
+          title={open ? 'Свернуть' : 'Показать всё, что выполняется'}
+          onClick={() => setOpen((v) => !v)}
+        >
+          <LoaderCircle size={13} className="chat-tool-spin" aria-hidden />
+          <span className="chat-queue-count">
+            Выполняется {n} {noun}
+          </span>
+          {!open && <span className="chat-queue-text">{running[0].text}</span>}
+          <ChevronDown size={15} className="chat-queue-chev" aria-hidden />
+        </button>
+      ) : (
+        <div className="chat-queue-row">
+          <LoaderCircle size={13} className="chat-tool-spin" aria-hidden />
+          {row(running[0], commands ? 'Выполняется' : 'В фоне')}
+        </div>
+      )}
+      {many && open && (
+        <ul className="chat-queue-list" aria-label="Фоновые задачи">
+          {running.map((t) => (
+            <li key={t.id} className="chat-queue-row">
+              {row(t)}
             </li>
           ))}
         </ul>

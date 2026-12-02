@@ -2,7 +2,7 @@
 import { defined, type AgentStep } from './agents/common.js';
 import type { ChatMessage, ChatPart, ChatToolPart } from './types.js';
 
-export type ChatAnswer = Pick<ChatMessage, 'model' | 'turns' | 'durationMs' | 'info'> & { parts: ChatPart[] };
+export type ChatAnswer = Pick<ChatMessage, 'model' | 'turns' | 'durationMs' | 'info' | 'bg'> & { parts: ChatPart[] };
 
 /**
  * Отказ ограничений режима правок: так отвечает песочница codex и Claude Code (seatbelt, bubblewrap) на запись в .git,
@@ -70,6 +70,9 @@ export function applyStep(a: ChatAnswer, st: AgentStep): void {
       if (!st.ok && st.output && mediaNeedsPlan(t.text, st.output) && !a.parts.some((p) => p.kind === 'offer' && p.offer === 'subscribe'))
         a.parts.push({ kind: 'offer', offer: 'subscribe' });
       if (st.approval) t.approval = st.approval;
+      // Команда ушла в фон: вызов вернул, куда пишется её вывод, — его можно открыть, пока она идёт.
+      const out = st.output && /Output is being written to: (.+?\.output)\b/.exec(st.output)?.[1];
+      if (out) for (const b of a.bg ?? []) if (b.tool === st.id && !b.output) b.output = out;
       if (!st.ok && st.output && SANDBOX_DENIED.test(st.output)) t.sandboxDenied = true;
       return;
     }
@@ -97,6 +100,34 @@ export function applyStep(a: ChatAnswer, st: AgentStep): void {
       else parts.push(next);
       return;
     }
+    case 'bg': {
+      const list = (a.bg ??= []);
+      let t = list.find((x) => x.id === st.id);
+      if (!t) {
+        // Команда целиком — из вызова, который её запустил.
+        const call = st.tool ? findTool(parts, st.tool) : undefined;
+        const out = call?.output && /Output is being written to: (.+?\.output)\b/.exec(call.output)?.[1];
+        t = defined({
+          id: st.id,
+          tool: st.tool,
+          output: out || undefined,
+          text: st.text || call?.text || 'Фоновая задача',
+          command: call?.detail,
+          type: st.type,
+          state: 'running' as const,
+          startedAt: new Date().toISOString(),
+        });
+        list.push(t);
+      }
+      if (st.text) t.text = st.text;
+      if (st.output) t.output = st.output;
+      if (st.summary) t.summary = st.summary;
+      if (st.state !== 'running' && t.state === 'running') {
+        t.state = st.state;
+        t.endedAt = new Date().toISOString();
+      }
+      return;
+    }
     case 'meta':
       if (st.model) a.model = st.model;
       if (st.turns != null) a.turns = st.turns;
@@ -112,7 +143,13 @@ export function applyStep(a: ChatAnswer, st: AgentStep): void {
 }
 
 /** Конец хода: вызовы без итога больше не выполняются — снимаем с них «выполняется». */
-export function settleParts(parts: ChatPart[]): void {
+export function settleParts(parts: ChatPart[], bg?: ChatMessage['bg']): void {
+  // Агент закончил (или его остановили) — его фоновые задачи кончились вместе с ним.
+  for (const t of bg ?? [])
+    if (t.state === 'running') {
+      t.state = 'stopped';
+      t.endedAt = new Date().toISOString();
+    }
   for (const p of parts) {
     if (p.kind !== 'tool') continue;
     if (p.status === 'running') delete p.status;

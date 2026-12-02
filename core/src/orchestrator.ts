@@ -389,8 +389,8 @@ export class Orchestrator implements CoreApi {
   getGitGraph(projectPath: string, limit?: number) {
     return gitGraph(this.kernel, projectPath, limit);
   }
-  switchGitBranch(projectPath: string, name: string, create?: boolean) {
-    return gitSwitchBranch(this.kernel, projectPath, name, create);
+  switchGitBranch(projectPath: string, name: string, create?: boolean, carry?: boolean) {
+    return gitSwitchBranch(this.kernel, projectPath, name, create, carry);
   }
   getGitCommitDiff(projectPath: string, hash: string) {
     return gitCommitDiff(this.kernel, projectPath, hash);

@@ -23,7 +23,7 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
-import type { ChatMessage, ChatPart, ChatPermissionPart, ChatQuestion, ChatToolPart, ToolStatus } from '@purpleflow/core';
+import type { ChatBgTask, ChatMessage, ChatPart, ChatPermissionPart, ChatQuestion, ChatToolPart, ToolStatus } from '@purpleflow/core';
 import { GeneratedMedia } from '../components/GeneratedMedia';
 import { MediaOfferCard } from '../components/MediaOfferCard';
 import { Markdown } from '../components/Markdown';
@@ -69,7 +69,7 @@ export function AssistantMessage({
           case 'tools':
             return (
               <Fragment key={i}>
-                <ToolSteps items={b.items} live={live && isLast} />
+                <ToolSteps items={b.items} live={live && isLast} bg={m.bg} />
                 {/* Нарисованные картинки — сразу видно, не в свёрнутом списке вызовов. */}
                 <GeneratedMedia items={b.items} />
               </Fragment>
@@ -169,7 +169,7 @@ function StatusIcon({ status }: { status?: ToolStatus }) {
 }
 
 /** Группа вызовов: свёрнута до последнего и упавших; строку с подробностями можно раскрыть. */
-function ToolSteps({ items, live }: { items: ChatToolPart[]; live: boolean }) {
+function ToolSteps({ items, live, bg }: { items: ChatToolPart[]; live: boolean; bg?: ChatBgTask[] }) {
   const [open, setOpen] = useState(false);
   const shown = shownTools(items, open);
   const failed = items.filter((t) => t.status === 'error').length;
@@ -181,20 +181,36 @@ function ToolSteps({ items, live }: { items: ChatToolPart[]; live: boolean }) {
         {open ? ' · скрыть' : items.length > shown.length ? ' · показать все' : ''}
       </button>
       {shown.map((t, i) => (
-        <ToolRow key={t.id ?? i} t={t} />
+        <ToolRow key={t.id ?? i} t={t} bg={t.id ? bg?.find((x) => x.tool === t.id) : undefined} />
       ))}
     </div>
   );
 }
 
-function ToolRow({ t }: { t: ChatToolPart }) {
+const BG_STATE: Record<ChatBgTask['state'], string> = {
+  running: 'в фоне',
+  completed: 'в фоне · готово',
+  failed: 'в фоне · с ошибкой',
+  stopped: 'в фоне · прервана',
+};
+
+function ToolRow({ t, bg }: { t: ChatToolPart; bg?: ChatBgTask }) {
   const [open, setOpen] = useState(false);
   const more = Boolean(t.detail || t.output || t.sub?.length);
+  // Команда в фоне: вызов вернулся сразу, а сама она идёт, — значок по ней, а не по вызову.
+  const status: ToolStatus | undefined = bg
+    ? bg.state === 'running'
+      ? 'running'
+      : bg.state === 'completed'
+        ? 'ok'
+        : 'error'
+    : t.status;
   return (
-    <div className={`chat-tool-wrap ${t.status ? `is-${t.status}` : ''}`}>
+    <div className={`chat-tool-wrap ${status ? `is-${status}` : ''}`}>
       <button type="button" className="chat-tool" disabled={!more} aria-expanded={more ? open : undefined} onClick={() => setOpen(!open)}>
-        <StatusIcon status={t.status} />
+        <StatusIcon status={status} />
         <span>{t.text}</span>
+        {bg && <span className={`chat-tool-bg is-${bg.state}`}>{BG_STATE[bg.state]}</span>}
         {t.sub?.length ? <span className="chat-tool-count">{t.sub.length}</span> : null}
       </button>
       {open && (

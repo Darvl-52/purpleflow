@@ -1,5 +1,6 @@
 // Вкладка «Git»: ветки, история всех веток с графом и дифф коммита. Из изменений — только переключение и создание ветки.
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowLeft,
   ArrowRightLeft,
@@ -187,6 +188,8 @@ function BranchList({
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [name, setName] = useState('');
+  // Правки мешают переключению — спросить: отменить или отложить их и вернуть на новой ветке.
+  const [carry, setCarry] = useState<{ branch: string; create: boolean; error?: string } | null>(null);
   const local = new Set(graph.branches.filter((b) => !b.remote).map((b) => b.name));
   // origin/x, у которой есть локальная x, — переключаться на саму x; на неё кнопки нет.
   const canSwitch = (b: GitBranchInfo) => b.name !== graph.current && !(b.remote && local.has(b.name.replace(/^origin\//, '')));
@@ -198,11 +201,34 @@ function BranchList({
       if (create) setName('');
       onSwitched();
     } catch (e) {
-      setError(cleanErr(e));
+      const msg = cleanErr(e);
+      if (/помешают переключению/.test(msg)) setCarry({ branch, create });
+      else setError(msg);
     } finally {
       setBusy(null);
     }
   };
+  const carryOver = async () => {
+    if (!carry) return;
+    setBusy('carry');
+    try {
+      await bridge.core.switchGitBranch(projectPath, carry.branch, carry.create, true);
+      if (carry.create) setName('');
+      setCarry(null);
+      onSwitched();
+    } catch (e) {
+      const msg = cleanErr(e);
+      // Переключились, но правки вернулись с конфликтами — окно закрыть, ветку обновить, объяснение — над списком.
+      if (/^Переключились на/.test(msg)) {
+        setCarry(null);
+        setError(msg);
+        onSwitched();
+      } else setCarry({ ...carry, error: msg });
+    } finally {
+      setBusy(null);
+    }
+  };
+  const target = carry ? (carry.create ? carry.branch : carry.branch.replace(/^origin\//, '')) : '';
   return (
     <div className="git-branches" role="list" aria-label="Ветки">
       <form
@@ -224,6 +250,32 @@ function BranchList({
           Создать
         </Button>
       </form>
+      {carry &&
+        createPortal(
+          <>
+            <div className="pop-backdrop git-carry-scrim" onClick={() => busy !== 'carry' && setCarry(null)} />
+            <div className="pop git-carry" role="dialog" aria-modal aria-label="Незакоммиченные правки">
+              <strong>
+                Переключиться на <code>{target}</code>?
+              </strong>
+              <p>
+                Незакоммиченные правки мешают переключению. Их можно отложить (git stash), переключиться и вернуть уже на{' '}
+                <code>{target}</code>. Если правки заденут те же строки, спорные места будут помечены в файлах, а копия останется в
+                «Отложено».
+              </p>
+              {carry.error && <p className="pop-error">{carry.error}</p>}
+              <div className="pop-actions">
+                <Button tone="quiet" disabled={busy === 'carry'} onClick={() => setCarry(null)}>
+                  Отмена
+                </Button>
+                <Button tone="primary" icon={<ArrowRightLeft size={14} />} busy={busy === 'carry'} onClick={() => void carryOver()}>
+                  Перенести правки
+                </Button>
+              </div>
+            </div>
+          </>,
+          document.body,
+        )}
       {error && (
         <div className="chat-code-error git-branch-error" role="alert">
           <CircleAlert size={14} />
@@ -265,7 +317,11 @@ function BranchList({
           {canSwitch(b) ? (
             <button
               className="git-branch-switch"
-              title={b.remote ? `Создать локальную ${b.name.replace(/^origin\//, '')} от ${b.name} и переключиться` : `Переключить рабочую копию на ${b.name}`}
+              title={
+                b.remote
+                  ? `Создать локальную ${b.name.replace(/^origin\//, '')} от ${b.name} и переключиться`
+                  : `Переключить рабочую копию на ${b.name}`
+              }
               aria-label={`Переключиться на ${b.name}`}
               disabled={!!busy}
               onClick={() => void switchTo(b.name)}

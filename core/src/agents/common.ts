@@ -77,6 +77,8 @@ export interface AgentRunOptions {
  * tool: повтор с тем же id обновляет вызов (сначала имя, потом аргументы); parent — вызов субагента внутри Task/Agent.
  * tool_result: итог вызова по id. notice: key — следующее уведомление с тем же ключом заменяет предыдущее.
  */
+export type BgState = 'running' | 'completed' | 'failed' | 'stopped';
+
 export type AgentStep =
   | { kind: 'text'; text: string; delta?: boolean; fresh?: boolean }
   | { kind: 'thinking'; text: string; delta?: boolean }
@@ -86,6 +88,11 @@ export type AgentStep =
   | { kind: 'question'; id?: string; questions: ChatQuestion[] }
   | { kind: 'permission'; id: string; text: string; detail?: string; reason: string; state: PermissionState }
   | { kind: 'notice'; level: 'info' | 'warn' | 'error'; text: string; key?: string }
+  /**
+   * Фоновая задача агента (команда с run_in_background, фоновый субагент): запустилась или закончилась.
+   * Ход идёт, пока она не кончится и агент не ответит на её итог, — в чате видно, что сейчас выполняется.
+   */
+  | { kind: 'bg'; id: string; state: BgState; tool?: string; text?: string; type?: string; output?: string; summary?: string }
   /** Лимит агента (окно, статус, израсходовано) — ядро запоминает для подвала боковой панели. */
   | { kind: 'limit'; window: string; status: 'allowed' | 'allowed_warning' | 'rejected'; pct?: number; resetsAt?: number }
   | {

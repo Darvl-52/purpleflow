@@ -68,9 +68,9 @@ export async function gitCommitDiff(k: Kernel, dir: string, hash: string): Promi
 }
 
 /** Переключить рабочую копию проекта на ветку или создать новую от текущего коммита; вернуть открытую ветку. */
-export async function gitSwitchBranch(k: Kernel, dir: string, name: string, create = false): Promise<string> {
+export async function gitSwitchBranch(k: Kernel, dir: string, name: string, create = false, carry = false): Promise<string> {
   const git = await gitFor(k, dir);
   // Агент сейчас правит эту папку в чате — переключение ветки выдернет почву из-под его хода.
   if (chatBusyIn(k, dir)) throw new Error('В этом проекте агент сейчас отвечает в чате — дождитесь конца ответа или остановите его.');
-  return git.switchBranch(dir, name, create);
+  return git.switchBranch(dir, name, create, carry);
 }

@@ -450,6 +450,34 @@ test('ветки: переключение, origin/x — на локальную
   await assert.rejects(git.switchBranch(dir, 'shared'), /Незакоммиченные правки/);
   assert.equal(g(dir, 'branch', '--show-current'), 'feature/new');
   assert.equal(fs.readFileSync(path.join(dir, 'a.txt'), 'utf8'), 'моя правка\n');
+
+  // С переносом: правка уезжает в stash, ветка меняется, правка возвращается — stash пуст.
+  fs.writeFileSync(path.join(dir, 'a.txt'), 'a\n');
+  fs.writeFileSync(path.join(dir, 'b.txt'), '1\n2\n3\n4\n5\n6\n');
+  g(dir, 'add', '-A');
+  g(dir, 'commit', '-qm', 'b');
+  g(dir, 'checkout', '-qb', 'side');
+  fs.writeFileSync(path.join(dir, 'b.txt'), 'один\n2\n3\n4\n5\n6\n');
+  g(dir, 'commit', '-qam', 'side');
+  g(dir, 'checkout', '-q', 'feature/new');
+  fs.writeFileSync(path.join(dir, 'b.txt'), '1\n2\n3\n4\n5\nшесть\n');
+  fs.writeFileSync(path.join(dir, 'new.txt'), 'новый\n');
+  await assert.rejects(git.switchBranch(dir, 'side'), /Незакоммиченные правки/);
+  assert.equal(await git.switchBranch(dir, 'side', false, true), 'side');
+  assert.equal(g(dir, 'branch', '--show-current'), 'side');
+  assert.equal(fs.readFileSync(path.join(dir, 'b.txt'), 'utf8'), 'один\n2\n3\n4\n5\nшесть\n');
+  assert.equal(fs.readFileSync(path.join(dir, 'new.txt'), 'utf8'), 'новый\n');
+  assert.equal(g(dir, 'stash', 'list'), '');
+
+  // Правка спорит с веткой: переключились, спорное место помечено, копия — в stash.
+  g(dir, 'checkout', '-q', '--', 'b.txt');
+  fs.rmSync(path.join(dir, 'new.txt'));
+  g(dir, 'checkout', '-q', 'feature/new');
+  fs.writeFileSync(path.join(dir, 'b.txt'), 'спор\n2\n3\n4\n5\n6\n');
+  await assert.rejects(git.switchBranch(dir, 'side', false, true), /правки конфликтуют/);
+  assert.equal(g(dir, 'branch', '--show-current'), 'side');
+  assert.match(fs.readFileSync(path.join(dir, 'b.txt'), 'utf8'), /<<<<<<<[\s\S]*спор/);
+  assert.match(g(dir, 'stash', 'list'), /перенос правок с feature\/new на side/);
 });
 
 test('коммит из «Изменений»: индекс или всё, пустое сообщение; ветка без пары — push -u; отставание — pull только перемоткой', async (t) => {

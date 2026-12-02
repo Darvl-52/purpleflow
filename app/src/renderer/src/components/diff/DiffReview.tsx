@@ -1,7 +1,7 @@
 // Дифф прогона или чата: дерево файлов, Monaco, комментарии к строкам и замечания ревью.
 import { DiffEditor, type DiffOnMount } from '@monaco-editor/react';
 import type { DiffFile, LineComment, PlanCoverage, ReviewItem, ReviewResult } from '@purpleflow/core';
-import { Check, MessageSquarePlus, Sparkles, Trash2 } from 'lucide-react';
+import { Check, Eye, MessageSquarePlus, Sparkles, Trash2 } from 'lucide-react';
 import * as monaco from 'monaco-editor';
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { isShortcutInput } from '../../lib/keyboard';
@@ -191,6 +191,10 @@ export function DiffReview({
   }, [ordered, current]);
 
   const file = sorted.find((f) => f.path === current) ?? null;
+  // Markdown можно посмотреть свёрстанным; выбор держится при переходе между файлами.
+  const [mdPreview, setMdPreview] = useState(false);
+  const canPreview = !!file && !file.binary && !file.media && /\.(md|mdx|markdown)$/i.test(file.path);
+  const previewing = canPreview && mdPreview;
 
   const viewed = useViewed(viewedKey);
   const prints = useMemo(() => new Map(files.map((f) => [f.path, fingerprint(f)])), [files]);
@@ -477,20 +481,38 @@ export function DiffReview({
         />
         {menu && fileMenu && <FileMenu at={menu.at} title={menu.file.path} items={fileMenu(menu.file)} onClose={() => setMenu(null)} />}
 
-        <div className={`diff-main ${viewed.enabled && file ? 'has-head' : ''}`}>
-          {viewed.enabled && file && (
+        <div className={`diff-main ${(viewed.enabled || canPreview) && file ? 'has-head' : ''} ${previewing ? 'is-preview' : ''}`}>
+          {(viewed.enabled || canPreview) && file && (
             <div className="diff-file-head">
               <span className="diff-file-path" title={file.path}>
                 {file.path}
               </span>
-              <button
-                className={`viewed-toggle ${isViewed(file.path) ? 'is-on' : ''}`}
-                onClick={() => toggleViewed(file.path)}
-                title={isViewed(file.path) ? 'Снять отметку' : 'Отметить просмотренным и перейти к следующему (V)'}
-              >
-                <span className="viewed-box">{isViewed(file.path) && <Check size={12} />}</span>
-                Просмотрено
-              </button>
+              {canPreview && (
+                <button
+                  className={`viewed-toggle md-preview-toggle ${previewing ? 'is-active' : ''}`}
+                  aria-pressed={previewing}
+                  onClick={() => setMdPreview((v) => !v)}
+                  title={previewing ? 'Вернуться к изменениям' : 'Показать файл свёрстанным'}
+                >
+                  <Eye size={14} />
+                  Просмотр
+                </button>
+              )}
+              {viewed.enabled && (
+                <button
+                  className={`viewed-toggle ${isViewed(file.path) ? 'is-on' : ''}`}
+                  onClick={() => toggleViewed(file.path)}
+                  title={isViewed(file.path) ? 'Снять отметку' : 'Отметить просмотренным и перейти к следующему (V)'}
+                >
+                  <span className="viewed-box">{isViewed(file.path) && <Check size={12} />}</span>
+                  Просмотрено
+                </button>
+              )}
+            </div>
+          )}
+          {previewing && file && (
+            <div className="diff-md-preview" aria-label="Просмотр Markdown">
+              <Markdown source={file.status === 'D' ? file.original : file.modified} />
             </div>
           )}
           {file ? (

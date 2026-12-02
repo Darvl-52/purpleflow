@@ -135,6 +135,55 @@ if (/ПОДНИМИ_ПРИЛОЖЕНИЕ/.test(prompt)) {
     ].join('\n'),
   );
 }
+// ФОНОВАЯ_КОМАНДА: как claude 2.1.331 — Bash с run_in_background, task_started, итог первого хода; процесс живёт,
+// пока команда идёт (тест кладёт файл <tmp>/fake-bg-<метка из запроса>.done), потом task_notification и второй ход с ответом на итог.
+if (/ФОНОВАЯ_КОМАНДА/.test(prompt)) {
+  // Чат берёт текст из частичных сообщений (stream_event), как у настоящего claude с --include-partial-messages.
+  const speak = (text) => {
+    say({ type: 'stream_event', event: { type: 'content_block_start', content_block: { type: 'text', text: '' } } });
+    say({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text } } });
+    say({ type: 'assistant', message: { content: [{ type: 'text', text }] } });
+  };
+  const out = path.join(os.tmpdir(), `fake-bg-${process.pid}.output`);
+  fs.writeFileSync(out, 'BUILD SUCCESSFUL\n');
+  say({ type: 'system', subtype: 'init', model: 'fake', cwd: process.cwd() });
+  say({
+    type: 'assistant',
+    message: { content: [{ type: 'tool_use', id: 'bg-tool', name: 'Bash', input: { command: 'npm run android:build:stage2', description: 'Сборка APK для stage2', run_in_background: true } }] },
+  });
+  say({ type: 'system', subtype: 'task_started', task_id: 'bgtask1', tool_use_id: 'bg-tool', description: 'Сборка APK для stage2', is_backgrounded: true, task_type: 'local_bash' });
+  say({
+    type: 'user',
+    message: {
+      content: [
+        {
+          type: 'tool_result',
+          tool_use_id: 'bg-tool',
+          content: `Command running in background with ID: bgtask1. Output is being written to: ${out}. You will be notified when it completes.`,
+        },
+      ],
+    },
+  });
+  speak('Сборка запущена — займёт пару минут.');
+  say({ type: 'result', subtype: 'success', is_error: false, result: 'Сборка запущена — займёт пару минут.', usage: { input_tokens: 1, output_tokens: 1 } });
+  const done = path.join(os.tmpdir(), `fake-bg-${/ФОНОВАЯ_КОМАНДА (\w+)/.exec(prompt)?.[1] ?? 'x'}.done`);
+  const t0 = Date.now();
+  while (!fs.existsSync(done) && Date.now() - t0 < 60_000) await new Promise((r) => setTimeout(r, 200));
+  say({
+    type: 'system',
+    subtype: 'task_notification',
+    task_id: 'bgtask1',
+    tool_use_id: 'bg-tool',
+    status: 'completed',
+    output_file: out,
+    summary: 'Background command "Сборка APK для stage2" completed (exit code 0)',
+  });
+  say({ type: 'system', subtype: 'init', model: 'fake', cwd: process.cwd() });
+  speak('APK собран.');
+  say({ type: 'result', subtype: 'success', is_error: false, result: 'APK собран.', usage: { input_tokens: 1, output_tokens: 1 } });
+  process.exit(0);
+}
+
 // ДОЛГИЙ_ОТВЕТ: ответ идёт, пока тест его не прервёт («Остановить», «Отправить сейчас»). 8 секунд на медленном
 // раннере CI не хватало: ответ приходил посреди теста, очередь уходила сама, кнопка «Остановить» пропадала.
 if (/ДОЛГИЙ_ОТВЕТ/.test(prompt)) {
