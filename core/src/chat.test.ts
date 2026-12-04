@@ -915,7 +915,10 @@ test('чат: название — сразу по первому сообщен
   const failing = makeCore({ claude: async () => ({ ok: false, text: '', usage: emptyUsage(), error: 'нет сети' }) }, { chatTitles: true });
   const broken = await failing.createChat({ agent: 'claude' });
   await failing.sendChat(broken.id, 'упадёт');
-  const after = await untilIdle(failing, broken.id);
+  await untilIdle(failing, broken.id);
+  // Ранний запрос названия идёт параллельно с ходом и может закончиться позже него.
+  for (let i = 0; i < 100 && (await failing.getChat(broken.id))!.chat.titling; i++) await new Promise((r) => setTimeout(r, 20));
+  const after = (await failing.getChat(broken.id))!.chat;
   assert.equal(after.titling, undefined);
   assert.equal(after.title, 'упадёт');
 
