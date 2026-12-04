@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { claudeArgs, claudeEnv, claudeInput, claudeNotice, runClaude } from './agents/claude.js';
+import { claudeArgs, claudeEnv, claudeInput, claudeNotice, claudeSettings, runClaude } from './agents/claude.js';
 import { codexArgs, codexItemSteps, codexProxyBase, runCodex, type CodexOptions } from './agents/codex.js';
 import { questionsOf, todosOf, toolName, toolView } from './agents/tools.js';
 import { addUsage, clip, emptyUsage, explainError, type AgentRunOptions, type AgentStep } from './agents/common.js';
@@ -235,6 +235,42 @@ test('runClaude: события потока — итог, токены, шаг�
     { kind: 'tool', text: 'Read /a.ts' },
   ]);
   assert.equal(cli.stdin(), 'задача');
+});
+
+test('галочка прокси: адрес и ключ PurpleSchool — в настройках запуска, они старше ~/.claude/settings.json; ключа нет в аргументах', () => {
+  const env = claudeSettings({ proxy: PROXY, userConfig: true }).env as Record<string, string>;
+  assert.equal(env.ANTHROPIC_BASE_URL, PROXY.baseUrl);
+  assert.equal(env.ANTHROPIC_API_KEY, 'key');
+  // Пустые значения гасят то же из настроек пользователя: свой токен, сторонние заголовки, облака.
+  for (const k of [
+    'ANTHROPIC_AUTH_TOKEN',
+    'ANTHROPIC_CUSTOM_HEADERS',
+    'CLAUDE_CODE_USE_BEDROCK',
+    'CLAUDE_CODE_USE_VERTEX',
+    'CLAUDE_CODE_USE_FOUNDRY',
+  ])
+    assert.equal(env[k], '', k);
+  assert.equal(claudeSettings({ proxy: PROXY }).apiKeyHelper, '');
+  assert.equal(claudeSettings({}).env, undefined);
+  assert.throws(() => claudeArgs({ proxy: PROXY }), /файлом настроек/);
+  const args = claudeArgs({ proxy: PROXY, userConfig: true }, '/tmp/s.json');
+  assert.equal(args[args.indexOf('--settings') + 1], '/tmp/s.json');
+  assert.ok(!args.some((a) => a.includes('key') && a !== '/tmp/s.json'));
+});
+
+test('runClaude с прокси: файл настроек с ключом есть только на время запуска и закрыт от других', unix, async (t) => {
+  const cli = fakeCli(t, [{ type: 'result', subtype: 'success', result: 'ок', usage: {} }], {
+    tail: 'f=$(grep -A1 -- --settings "$(dirname "$0")/args" | tail -1); cp "$f" "$(dirname "$0")/seen.json"; ls -l "$f" | cut -c1-10 > "$(dirname "$0")/mode"',
+  });
+  const { opts } = options(cli.bin, cli.dir, { proxy: PROXY });
+  assert.equal((await runClaude(opts)).ok, true);
+  const seen = JSON.parse(fs.readFileSync(path.join(cli.dir, 'seen.json'), 'utf8'));
+  assert.deepEqual([seen.env.ANTHROPIC_BASE_URL, seen.env.ANTHROPIC_API_KEY], [PROXY.baseUrl, 'key']);
+  assert.equal(fs.readFileSync(path.join(cli.dir, 'mode'), 'utf8').trim(), '-rw-------');
+  const file = fs.readFileSync(path.join(cli.dir, 'args'), 'utf8').split('\n')[
+    fs.readFileSync(path.join(cli.dir, 'args'), 'utf8').split('\n').indexOf('--settings') + 1
+  ];
+  assert.ok(!fs.existsSync(file), 'файл с ключом удалён');
 });
 
 test('runClaude: с partial текст приходит кусками и не дублируется целым сообщением', unix, async (t) => {

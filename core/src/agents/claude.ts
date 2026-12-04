@@ -1,3 +1,6 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { run } from '../proc.js';
 import {
@@ -39,17 +42,51 @@ export function claudeArgs(
     | 'media'
     | 'mcp'
     | 'denyEdit'
+    | 'proxy'
   >,
+  /** Файл с настройками запуска: с прокси в них ключ, а аргументы процесса видны всем в списке процессов. */
+  settingsFile?: string,
 ): string[] {
   const args = ['-p', '--output-format', 'stream-json', '--verbose', '--permission-mode', 'bypassPermissions'];
+  const settings = claudeSettings(o);
+  if (!o.userConfig) {
+    // Только настройки проекта: пользовательские хуки, плагины, MCP и env из ~/.claude не вмешиваются в прогон.
+    args.push('--setting-sources', 'project,local', '--strict-mcp-config');
+  }
+  if (o.proxy?.baseUrl) {
+    if (!settingsFile) throw new Error('claude через прокси запускается только с файлом настроек');
+    args.push('--settings', settingsFile);
+  } else if (Object.keys(settings).length) args.push('--settings', JSON.stringify(settings));
+  return [...args, ...claudeTailArgs(o)];
+}
+
+/**
+ * Настройки запуска (--settings) — старше всех файлов настроек пользователя и проекта.
+ * С прокси PurpleSchool в них адрес и ключ: блок env в ~/.claude/settings.json перекрывает окружение процесса
+ * (сторонний провайдер, Bedrock, свой токен) — а галочка прокси должна вести через нас при любых настройках.
+ */
+export function claudeSettings(
+  o: Pick<AgentRunOptions, 'userConfig' | 'sandbox' | 'sandboxSockets' | 'denyEdit' | 'proxy'>,
+): Record<string, unknown> {
   const settings: Record<string, unknown> = {};
+  if (o.proxy?.baseUrl) {
+    settings.env = {
+      ANTHROPIC_BASE_URL: o.proxy.baseUrl,
+      ANTHROPIC_API_KEY: o.proxy.apiKey,
+      // Пустое значение гасит то же из настроек пользователя: токен ушёл бы вместо ключа, облака — мимо прокси.
+      ANTHROPIC_AUTH_TOKEN: '',
+      ANTHROPIC_CUSTOM_HEADERS: '',
+      CLAUDE_CODE_USE_BEDROCK: '',
+      CLAUDE_CODE_USE_VERTEX: '',
+      CLAUDE_CODE_USE_FOUNDRY: '',
+      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
+    };
+    settings.apiKeyHelper = '';
+  }
   if (o.userConfig) {
     // Настройки пользователя (MCP, скиллы, плагины) — как в его обычном claude; только хуки выключены,
     // чтобы уведомления, логгеры и проверки из ~/.claude не срабатывали на каждом шаге прогона.
     settings.disableAllHooks = true;
-  } else {
-    // Только настройки проекта: пользовательские хуки, плагины, MCP и env из ~/.claude не вмешиваются в прогон.
-    args.push('--setting-sources', 'project,local', '--strict-mcp-config');
   }
   if (o.sandbox) {
     // Песочница bash Claude Code (macOS, Linux): запись — только в проект, сигналы чужим процессам запрещены.
@@ -71,7 +108,17 @@ export function claudeArgs(
     const perms = (settings.permissions ?? {}) as { deny?: string[] };
     settings.permissions = { ...perms, deny: [...(perms.deny ?? []), ...deny] };
   }
-  if (Object.keys(settings).length) args.push('--settings', JSON.stringify(settings));
+  return settings;
+}
+
+/** Аргументы после настроек: MCP, сессия, модель, промпт. */
+function claudeTailArgs(
+  o: Pick<
+    AgentRunOptions,
+    'media' | 'mcp' | 'resume' | 'sessionId' | 'model' | 'effort' | 'systemPrompt' | 'addDirs' | 'tools' | 'partial'
+  >,
+): string[] {
+  const args: string[] = [];
   // MCP PurpleSchool (картинки): ключ — не в аргументах (их видно в списке процессов), а в окружении: claude подставит его сам.
   const servers: Record<string, unknown> = {};
   if (o.media?.url) servers[MEDIA_MCP_NAME] = { type: 'http', url: o.media.url, headers: { Authorization: `Bearer \${${MEDIA_KEY_ENV}}` } };
@@ -342,6 +389,22 @@ function readableTail(stdout: string): string {
 }
 
 export async function runClaude(o: AgentRunOptions): Promise<AgentResult> {
+  const input = claudeInput(o);
+  // С прокси настройки запуска несут ключ — в файл, читаемый только владельцем, и сразу после запуска удаляем.
+  const settingsFile = o.proxy?.baseUrl ? path.join(os.tmpdir(), `purpleflow-claude-${crypto.randomUUID()}.json`) : undefined;
+  if (settingsFile) fs.writeFileSync(settingsFile, JSON.stringify(claudeSettings(o)), { mode: 0o600 });
+  try {
+    return await runClaudeWith(o, input, settingsFile);
+  } finally {
+    if (settingsFile) fs.rmSync(settingsFile, { force: true });
+  }
+}
+
+async function runClaudeWith(
+  o: AgentRunOptions,
+  input: ReturnType<typeof claudeInput>,
+  settingsFile: string | undefined,
+): Promise<AgentResult> {
   let usage = emptyUsage();
   let finalText = '';
   let resultError: string | undefined;
@@ -350,9 +413,7 @@ export async function runClaude(o: AgentRunOptions): Promise<AgentResult> {
   let freshText = false;
   const out = (s: string) => o.onOutput(crlf(s));
   const step = (st: AgentStep) => o.onStep?.(st);
-
-  const input = claudeInput(o);
-  const r = await run(o.bin, claudeArgs({ ...o, systemPrompt: input.systemPrompt }), {
+  const r = await run(o.bin, claudeArgs({ ...o, systemPrompt: input.systemPrompt }, settingsFile), {
     cwd: o.cwd,
     env: claudeEnv(o),
     input: input.prompt,
