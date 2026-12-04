@@ -48,7 +48,7 @@ function proxyModelName(model: string | undefined): string | undefined {
 
 /**
  * Модель для -m: у opencode она всегда «провайдер/модель». С AI-прокси имя без провайдера
- * (gpt-6-sol, как у codex) и пустое уходят в провайдер прокси; с префиксом — как есть, в провайдер пользователя.
+ * (gpt-6.2-sol, как у codex) и пустое уходят в провайдер прокси; с префиксом — как есть, в провайдер пользователя.
  */
 export function opencodeModel(model: string | undefined, proxy: AgentRunOptions['proxy']): string | undefined {
   if (proxy?.baseUrl) {

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { CoreCommand, CoreEvent, RunFile } from '@purpleflow/core';
-import { presetOf } from './presets';
+import { codexNeeds, presetOf } from './presets';
 import {
   UsageQueue,
   downgradeUsage,
@@ -222,4 +222,13 @@ test('одновременные отправки не дублируют соб
   const stuck = new UsageQueue(async () => 'failed');
   for (let i = 0; i < 501; i += 1) stuck.push(event(`e${i}`));
   assert.equal(stuck.size, 500);
+});
+
+test('codexNeeds: GPT-6.2 на codex старше 0.166 — предупреждение; свежий, старая модель или неизвестная версия — нет', () => {
+  assert.equal(codexNeeds('gpt-6.2-sol', '0.150.3'), '0.166.0');
+  assert.equal(codexNeeds('purpleflow/gpt-6.2-astra', 'codex-cli 0.165.0'), '0.166.0');
+  assert.equal(codexNeeds('gpt-6.2-sol', '0.166.0'), null);
+  assert.equal(codexNeeds('gpt-6.2-sol', '0.172.0'), null);
+  assert.equal(codexNeeds('gpt-6-sol', '0.100.0'), null);
+  assert.equal(codexNeeds('gpt-6.2-sol', null), null);
 });

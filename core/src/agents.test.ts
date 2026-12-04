@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { claudeArgs, claudeEnv, claudeInput, claudeNotice, claudeSettings, runClaude } from './agents/claude.js';
-import { codexArgs, codexItemSteps, codexProxyBase, runCodex, type CodexOptions } from './agents/codex.js';
+import { codexArgs, codexItemSteps, codexMinFor, codexProxyBase, runCodex, versionBelow, type CodexOptions } from './agents/codex.js';
 import { questionsOf, todosOf, toolName, toolView } from './agents/tools.js';
 import { addUsage, clip, emptyUsage, explainError, type AgentRunOptions, type AgentStep } from './agents/common.js';
 import { killGroup } from './proc.js';
@@ -689,6 +689,25 @@ test('runCodex: события потока — ответ, токены, шаг
     { kind: 'text', text: 'готово' },
   ]);
   assert.match(cli.stdin(), /^СИСТЕМА\n\n---\n\nзадача$/);
+});
+
+test('codex: GPT-6.2 на старом CLI — понятная причина и как обновить', unix, async (t) => {
+  assert.equal(codexMinFor('gpt-6.2-sol'), '0.166.0');
+  assert.equal(codexMinFor('purpleflow/gpt-6.2-astra'), '0.166.0');
+  assert.equal(codexMinFor('gpt-6-sol'), null);
+  assert.equal(codexMinFor('gpt-6.20-x'), null);
+  assert.ok(versionBelow('0.165.9', '0.166.0'));
+  assert.ok(!versionBelow('0.172.0', '0.166.0'));
+  assert.ok(!versionBelow('0.166.0', '0.166.0'));
+
+  // Фейк печатает одно и то же и на --version, и на запуск: строка версии + сбой.
+  const old = fakeCli(t, ['codex-cli 0.150.0', { type: 'turn.failed', error: { message: 'model not found' } }], { code: 1 });
+  const a = await runCodex({ ...codexOpts(old.bin, old.dir).opts, model: 'gpt-6.2-sol' });
+  assert.match(a.error ?? '', /codex 0\.150\.0 не знает модель gpt-6\.2-sol — нужен 0\.166\.0[\s\S]*npm i -g @openai\/codex/);
+  // Свежий codex или старая модель — обычное объяснение сбоя.
+  const fresh = fakeCli(t, ['codex-cli 0.172.0', { type: 'turn.failed', error: { message: 'model not found' } }], { code: 1 });
+  assert.match((await runCodex({ ...codexOpts(fresh.bin, fresh.dir).opts, model: 'gpt-6.2-sol' })).error ?? '', /модель недоступна/);
+  assert.match((await runCodex({ ...codexOpts(old.bin, old.dir).opts, model: 'gpt-6-sol' })).error ?? '', /модель недоступна/);
 });
 
 test('runCodex: сбои — turn.failed без ответа, ненулевой код, не запустился', unix, async (t) => {

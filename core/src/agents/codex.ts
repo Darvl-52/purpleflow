@@ -312,7 +312,37 @@ export async function runCodex(o: CodexOptions): Promise<AgentResult> {
   if (r.spawnError) return { ok: false, text: '', usage, error: `codex не запустился: ${r.spawnError}` };
   if (r.code !== 0 || (errors.length && !text.trim())) {
     const auth = o.proxy?.baseUrl ? 'proxy' : 'login';
+    // Новая модель на старом codex падает невнятно — проверяем версию только при сбое, запуск не замедляется.
+    const old = await codexTooOld(o.bin, o.env, o.model);
+    if (old) return { ok: false, text, usage, error: old };
     return { ok: false, text, usage, error: explainError('codex', [...errors, r.stderr].join('\n') || `код выхода ${r.code}`, auth) };
   }
   return { ok: true, text, usage };
+}
+
+/** Модели, которым нужен свежий Codex CLI: GPT-6.2 — с 0.166.0 (справка OpenAI). Та же таблица — в app/src/shared/presets.ts. */
+const CODEX_MIN_VERSION: { model: RegExp; min: string }[] = [{ model: /^(?:purpleflow\/)?gpt-6\.2(?:-|$)/i, min: '0.166.0' }];
+
+/** Какая версия codex нужна модели; null — подойдёт любая. */
+export function codexMinFor(model: string | undefined): string | null {
+  const m = (model ?? '').trim();
+  return CODEX_MIN_VERSION.find((x) => x.model.test(m))?.min ?? null;
+}
+
+/** a < b по числам версии (0.165.2 < 0.166.0). */
+export function versionBelow(a: string, b: string): boolean {
+  const x = a.split(/[.-]/).map((n) => Number.parseInt(n, 10) || 0);
+  const y = b.split(/[.-]/).map((n) => Number.parseInt(n, 10) || 0);
+  for (let i = 0; i < 3; i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) < (y[i] ?? 0);
+  return false;
+}
+
+/** Сбой из-за слишком старого codex для выбранной модели — понятное объяснение, иначе null. */
+async function codexTooOld(bin: string, env: NodeJS.ProcessEnv, model: string | undefined): Promise<string | null> {
+  const min = codexMinFor(model);
+  if (!min) return null;
+  const r = await run(bin, ['--version'], { cwd: os.homedir(), env, timeoutMs: 15_000 }).catch(() => null);
+  const version = r ? /\d+\.\d+\.\d+/.exec(`${r.stdout}\n${r.stderr}`)?.[0] : undefined;
+  if (!version || !versionBelow(version, min)) return null;
+  return `codex ${version} не знает модель ${model!.trim().replace(/^purpleflow\//, '')} — нужен ${min} или новее. Обновите: npm i -g @openai/codex — или выберите в настройках модель постарше (gpt-6-sol).`;
 }

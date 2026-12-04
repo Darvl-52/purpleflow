@@ -45,22 +45,26 @@ export function FileMenu({
     const r = el.getBoundingClientRect();
     setPos({ x: Math.max(8, Math.min(at.x, innerWidth - r.width - 8)), y: Math.max(8, Math.min(at.y, innerHeight - r.height - 8)) });
   }, [at.x, at.y]);
+  // Подписки — один раз на открытие меню; свежие обработчики берутся из ссылки, а не переподписываются на каждой отрисовке.
+  const latest = useRef({ close, onClose });
+  latest.current = { close, onClose };
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' || (e.key === 'Tab' && returnFocus)) close();
+      if (e.key === 'Escape' || (e.key === 'Tab' && returnFocus)) latest.current.close();
     };
     const focus = (e: FocusEvent) => {
-      if (e.target instanceof Node && !box.current?.contains(e.target)) onClose();
+      if (e.target instanceof Node && !box.current?.contains(e.target)) latest.current.onClose();
     };
+    const blur = () => latest.current.onClose();
     window.addEventListener('keydown', key);
-    window.addEventListener('blur', onClose);
+    window.addEventListener('blur', blur);
     if (returnFocus) document.addEventListener('focusin', focus);
     return () => {
       window.removeEventListener('keydown', key);
-      window.removeEventListener('blur', onClose);
+      window.removeEventListener('blur', blur);
       if (returnFocus) document.removeEventListener('focusin', focus);
     };
-  });
+  }, [returnFocus]);
   useEffect(() => box.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus(), []);
 
   const press = async (it: FileMenuItem) => {

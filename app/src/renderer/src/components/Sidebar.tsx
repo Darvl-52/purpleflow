@@ -57,7 +57,7 @@ const EMPTY: Record<Filter, string> = {
 
 type Item = { kind: 'run'; at: string; run: RunSummary } | { kind: 'chat'; at: string; chat: ChatSummary };
 
-type HistoryTarget = { kind: Item['kind']; id: string; title: string };
+type HistoryTarget = { kind: Item['kind']; id: string; title: string; design?: boolean };
 type HistoryMenu = HistoryTarget & { at: { x: number; y: number }; trigger: HTMLButtonElement };
 type HistoryOverlay = { menu: HistoryMenu; menuKey: number } | { run: RunFile; trigger: HTMLButtonElement } | { error: string };
 type OpenHistoryMenu = (menu: HistoryMenu) => void;
@@ -575,8 +575,16 @@ export function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle:
       </div>
 
       {historyOverlay && 'error' in historyOverlay && (
-        <p className="side-empty pop-error" role="alert">
-          {historyOverlay.error}
+        <p className="side-empty pop-error side-error" role="alert">
+          <span>{historyOverlay.error}</span>
+          <button
+            type="button"
+            className="side-error-close"
+            aria-label="Закрыть сообщение об ошибке"
+            onClick={() => setHistoryOverlay((current) => (current === historyOverlay ? null : current))}
+          >
+            <X size={13} />
+          </button>
         </p>
       )}
       <nav className="side-list tab-enter" key={filter} aria-label="История">
@@ -645,7 +653,12 @@ export function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle:
               label: 'Удалить',
               danger: true,
               icon: <Trash2 size={15} />,
-              confirm: historyOverlay.menu.kind === 'chat' ? 'Удалить чат?' : undefined,
+              confirm:
+                historyOverlay.menu.kind === 'chat'
+                  ? historyOverlay.menu.design
+                    ? 'Удалить сессию? Файл макета останется'
+                    : 'Удалить чат?'
+                  : undefined,
               run: async () => {
                 const { kind, id, trigger } = historyOverlay.menu;
                 try {
@@ -762,7 +775,7 @@ const ChatRow = memo(function ChatRow({ c, on, sub, openMenu }: { c: ChatSummary
       className={`side-run side-chat-row ${c.design ? 'is-design' : ''} ${c.busy ? 'st-running' : c.last === 'error' ? 'st-stopped' : c.last === 'ok' ? 'st-finished' : 'st-new'} ${on ? 'is-on' : ''}`}
       title={`${kind} · ${c.title}\n${c.design ? shortPath(c.design.file) : c.projectPath ? shortPath(c.projectPath) : 'без проекта'}`}
       onClick={() => go(c.design ? { name: 'design', chatId: c.id } : { name: 'chat', chatId: c.id })}
-      {...(!c.design && historyMenuHandlers({ kind: 'chat', id: c.id, title: c.title }, openMenu))}
+      {...historyMenuHandlers({ kind: 'chat', id: c.id, title: c.title, design: Boolean(c.design) }, openMenu)}
     >
       <span
         className="side-kind is-chat"

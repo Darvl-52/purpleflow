@@ -82,3 +82,20 @@ export function presetOf(agents: Partial<Record<Role, AgentKind>>, models: Parti
   );
   return found ?? 'custom';
 }
+
+/**
+ * Модели, которым нужен свежий Codex CLI: GPT-6.2 — с 0.166.0 (справка OpenAI).
+ * Та же таблица — в core/src/agents/codex.ts: там объясняется сбой запуска, здесь — предупреждение в настройках.
+ */
+const CODEX_MIN_VERSION: { model: RegExp; min: string }[] = [{ model: /^(?:purpleflow\/)?gpt-6\.2(?:-|$)/i, min: '0.166.0' }];
+
+/** Установленный codex слишком стар для модели — какая версия нужна; иначе null (и когда версия неизвестна). */
+export function codexNeeds(model: string | undefined, installed: string | null | undefined): string | null {
+  const min = CODEX_MIN_VERSION.find((x) => x.model.test((model ?? '').trim()))?.min;
+  const have = /\d+\.\d+\.\d+/.exec(installed ?? '')?.[0];
+  if (!min || !have) return null;
+  const x = have.split('.').map(Number);
+  const y = min.split('.').map(Number);
+  for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] < y[i] ? min : null;
+  return null;
+}

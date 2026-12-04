@@ -6,6 +6,7 @@ import { useEffect, useState, type ComponentProps } from 'react';
 import { createPortal } from 'react-dom';
 import { cleanErr } from '../lib/api';
 import { PROXY_ONLY_BADGE, PROXY_ONLY_TITLE, proxyOnly } from '../lib/models';
+import { codexNeeds } from '../../../shared/presets';
 import { useStore } from '../lib/store';
 import { ComboInput } from './Dropdown';
 import { Button } from './ui';
@@ -25,6 +26,10 @@ export function ModelInput({ agent, ...props }: ComponentProps<typeof ComboInput
     else available.push({ ...option, group: availableGroup });
   }
 
+  // Новая модель Codex на старом CLI не запустится — предупреждаем сразу, а не на первом прогоне.
+  const codexVersion = state.tools?.codex?.version;
+  const needs = agent === 'codex' ? codexNeeds(props.value, codexVersion) : null;
+
   const apply = (v: string) => {
     props.onChange(v);
     props.onCommit?.(v);
@@ -43,6 +48,11 @@ export function ModelInput({ agent, ...props }: ComponentProps<typeof ComboInput
           if (!blocked(v)) props.onCommit?.(v);
         }}
       />
+      {needs && (
+        <p className="role-warn" role="status">
+          Для {props.value.trim()} нужен Codex CLI {needs} или новее, у вас {codexVersion}. Обновите: <code>npm i -g @openai/codex</code>
+        </p>
+      )}
       {gate && <SubscriptionGate model={gate} onClose={() => setGate(null)} onEnabled={() => apply(gate)} />}
     </>
   );
