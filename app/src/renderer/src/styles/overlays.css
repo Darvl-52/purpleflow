@@ -349,3 +349,153 @@
 }
 
 /* Предложение обновиться: сверху окна. Фон задан цветом: --bg-3 в режиме стекла полупрозрачный, и сквозь плашку читался экран. */
+
+/* ——— Палитра команд (⌘K) и справка по клавишам (⌘/) ——— */
+.qs-scrim.palette-scrim {
+  place-items: start center;
+  padding-top: min(16vh, 140px);
+}
+.qs.palette {
+  width: min(620px, 100%);
+  max-height: min(560px, calc(100vh - 180px));
+  gap: 0;
+  padding: 0;
+  overflow: hidden;
+  border-radius: 18px;
+}
+.palette-search {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  padding: var(--s-4) var(--s-5);
+  border-bottom: 1px solid var(--line-2);
+  color: var(--text-3);
+}
+.palette-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--text-1);
+  font-size: var(--fs-14);
+}
+.palette-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 6px;
+}
+.palette-group {
+  padding: 10px 10px 4px;
+  color: var(--text-3);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.palette-item {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  padding: 8px 10px;
+  border-radius: 10px;
+  cursor: pointer;
+}
+.palette-item.is-active {
+  background: var(--accent-wash);
+  box-shadow: inset 0 0 0 1px var(--accent-line);
+}
+.palette-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  color: var(--text-3);
+}
+.palette-item.is-active .palette-icon {
+  color: var(--accent-hi);
+}
+.palette-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.palette-title,
+.palette-hint {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.palette-title {
+  color: var(--text-1);
+  font-size: var(--fs-13);
+}
+.palette-hint {
+  color: var(--text-3);
+  font-size: 11.5px;
+}
+.palette-empty {
+  margin: 0;
+  padding: var(--s-6);
+  text-align: center;
+  color: var(--text-3);
+}
+.palette-foot {
+  display: flex;
+  gap: var(--s-5);
+  padding: 10px var(--s-5);
+  border-top: 1px solid var(--line-2);
+  color: var(--text-3);
+  font-size: 11.5px;
+}
+.palette-foot kbd {
+  margin-right: 3px;
+  padding: 2px 5px;
+}
+.qs.keys-help {
+  width: min(720px, 100%);
+}
+.keys-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: var(--s-5) var(--s-8);
+}
+.keys-section h3 {
+  margin: 0 0 var(--s-2);
+  color: var(--text-3);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.keys-section dl {
+  margin: 0;
+}
+.keys-context {
+  grid-column: 1 / -1;
+}
+.keys-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s-4);
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line);
+}
+.keys-row dt {
+  color: var(--text-2);
+  font-size: var(--fs-13);
+}
+.keys-row dd {
+  flex: none;
+  display: flex;
+  gap: 4px;
+  margin: 0;
+}
+.keys-foot {
+  margin: 0;
+  font-size: 12px;
+}
+.side-create-menu .side-menu-kbd {
+  margin-left: auto;
+  flex: none;
+  padding: 2px 6px;
+  font-size: 10.5px;
+}

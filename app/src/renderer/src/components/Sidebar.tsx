@@ -6,6 +6,7 @@ import {
   FolderGit2,
   FolderPlus,
   Gift,
+  Keyboard,
   House,
   LayoutGrid,
   LayoutList,
@@ -36,6 +37,9 @@ import { ChatTitleText } from './ChatTitle';
 import { Select } from './Dropdown';
 import { FileMenu } from './diff/FileMenu';
 import { DeleteRunPrompt } from './DeleteRunPrompt';
+import { onHistorySearch } from '../lib/historySearch';
+import { triggerShortcut } from '../lib/shortcutBus';
+import { shortcutLabel, withShortcut, type ShortcutId } from '../lib/shortcuts';
 
 const STATUS_WORD: Record<RunSummary['status'], string> = {
   queued: 'в очереди',
@@ -240,18 +244,15 @@ export function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle:
     setQuery('');
     setSearching(false);
   };
-  // ⌘K / Ctrl+K — открыть поиск (или вернуть в него фокус).
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
+  // ⌘⇧F и «Поиск по истории» в палитре — открыть поиск (или вернуть в него фокус).
+  useEffect(
+    () =>
+      onHistorySearch(() => {
         setSearching(true);
         requestAnimationFrame(() => searchRef.current?.focus());
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, []);
+      }),
+    [],
+  );
   const searchRef = useRef<HTMLInputElement>(null);
   // Группировать по дате или по проектам — выбор справа от первого заголовка, запоминается.
   const [groupBy, setGroupByState] = useState<GroupBy>(() => {
@@ -324,7 +325,8 @@ export function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle:
     ].filter(Boolean);
     return { total: runs.length + chats.length, waiting, title: `В работе — ${parts.join(', ')}. Нажмите, чтобы раскрыть список` };
   }, [state.runs, state.chats, waiting]);
-  const toggleTitle = `${collapsed ? 'Показать' : 'Скрыть'} панель (${bridge.platform === 'darwin' ? '⌘' : 'Ctrl+'}B)`;
+  const mac = bridge.platform === 'darwin';
+  const toggleTitle = withShortcut(`${collapsed ? 'Показать' : 'Скрыть'} панель`, 'toggleSidebar', mac);
   const [menu, setMenu] = useState(false);
   const [historyOverlay, setHistoryOverlay] = useState<HistoryOverlay | null>(null);
   const historyMenuKey = useRef(0);
@@ -356,9 +358,19 @@ export function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle:
         )}
         <span className="side-rail-sep" />
         {rail('Главная', <House size={18} />, () => go({ name: 'home' }), v.name === 'home')}
-        {rail('Новый чат', <MessageSquare size={18} />, () => go({ name: 'chat' }), v.name === 'chat' && !v.chatId)}
-        {rail('Новая задача', <Workflow size={18} />, () => go({ name: 'new' }), v.name === 'new')}
-        {rail('Новый дизайн', <PenTool size={18} />, () => go({ name: 'design' }), v.name === 'design' && !v.chatId)}
+        {rail(
+          withShortcut('Новый чат', 'newChat', mac),
+          <MessageSquare size={18} />,
+          () => go({ name: 'chat' }),
+          v.name === 'chat' && !v.chatId,
+        )}
+        {rail(withShortcut('Новая задача', 'newTask', mac), <Workflow size={18} />, () => go({ name: 'new' }), v.name === 'new')}
+        {rail(
+          withShortcut('Новый дизайн', 'newDesign', mac),
+          <PenTool size={18} />,
+          () => go({ name: 'design' }),
+          v.name === 'design' && !v.chatId,
+        )}
         {rail('Проекты', <FolderGit2 size={18} />, () => go({ name: 'projects' }), v.name === 'projects' || v.name === 'project')}
         <span className="grow" />
         {/* Что сейчас в работе: задачи (идут, в очереди, ждут вас) и чаты, где агент отвечает. Клик — раскрыть панель со списком. */}
@@ -384,7 +396,8 @@ export function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle:
             <i className={`side-dot side-rail-dot ${update.kind === 'failed' ? 'is-err' : ''}`} aria-label="Есть обновление" />
           ) : undefined,
         )}
-        {rail('Настройки', <Settings size={18} />, () => go({ name: 'settings' }), v.name === 'settings')}
+        {rail(withShortcut('Горячие клавиши', 'help', mac), <Keyboard size={18} />, () => triggerShortcut('help'))}
+        {rail(withShortcut('Настройки', 'settings', mac), <Settings size={18} />, () => go({ name: 'settings' }), v.name === 'settings')}
       </nav>
     );
   }
@@ -429,6 +442,7 @@ export function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle:
                     <strong>Чат</strong>
                     <small>Вопросы и небольшие правки без конвейера</small>
                   </span>
+                  <MenuKbd id="newChat" />
                 </button>
                 <button role="menuitem" onClick={() => create('design')}>
                   <span className="side-kind is-chat">
@@ -438,6 +452,7 @@ export function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle:
                     <strong>Дизайн</strong>
                     <small>Макет .pen: правите вы и агент</small>
                   </span>
+                  <MenuKbd id="newDesign" />
                 </button>
                 <button role="menuitem" onClick={() => create('task')}>
                   <span className="side-kind is-run">
@@ -447,6 +462,7 @@ export function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle:
                     <strong>Задача</strong>
                     <small>План, реализация, тесты, ревью и приёмка</small>
                   </span>
+                  <MenuKbd id="newTask" />
                 </button>
               </div>
             </>
@@ -565,7 +581,7 @@ export function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle:
               type="button"
               className="side-round"
               aria-label="Поиск по истории"
-              title={`Найти чат или задачу (${bridge.platform === 'darwin' ? '⌘' : 'Ctrl+'}K)`}
+              title={withShortcut('Найти чат или задачу', 'search', mac)}
               onClick={() => setSearching(true)}
             >
               <Search size={15} />
@@ -704,8 +720,21 @@ export function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle:
           </div>
         )}
         <div className="side-settings">
-          <button className={`side-link ${v.name === 'settings' ? 'is-on' : ''}`} onClick={() => go({ name: 'settings' })}>
+          <button
+            className={`side-link ${v.name === 'settings' ? 'is-on' : ''}`}
+            title={withShortcut('Настройки', 'settings', mac)}
+            onClick={() => go({ name: 'settings' })}
+          >
             <Settings size={16} /> Настройки
+          </button>
+          <button className="side-bug" aria-label="Горячие клавиши" onClick={() => triggerShortcut('help')}>
+            <Keyboard size={16} />
+            <span className="side-tip" role="tooltip">
+              <strong>Горячие клавиши</strong>
+              <span>
+                {shortcutLabel('palette', mac)} — команды и поиск, {shortcutLabel('help', mac)} — все клавиши
+              </span>
+            </span>
           </button>
           {/* «Что нового» и «Сообщить о проблеме» — значками справа от настроек. */}
           <button className="side-bug" aria-label="Что нового" onClick={openWhatsNew}>
@@ -809,4 +838,9 @@ export function Mark({ size = 30 }: { size?: number }) {
       />
     </svg>
   );
+}
+
+/** Сочетание клавиш справа в пункте меню «Создать». */
+function MenuKbd({ id }: { id: ShortcutId }) {
+  return <kbd className="side-menu-kbd">{shortcutLabel(id, bridge.platform === 'darwin')}</kbd>;
 }

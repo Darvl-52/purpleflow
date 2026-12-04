@@ -5,6 +5,9 @@ import { when } from '../lib/format';
 import { MODES } from '../lib/stages';
 import { useStore } from '../lib/store';
 import { ChatTitleText } from '../components/ChatTitle';
+import { bridge } from '../lib/api';
+import { shortcutLabel, withShortcut, type ShortcutId } from '../lib/shortcuts';
+import { triggerShortcut } from '../lib/shortcutBus';
 import { projectName } from './projects/common';
 
 /** Карточка — одна большая кнопка: значок, стрелка, название и описание внизу. */
@@ -13,17 +16,23 @@ function Card({
   title,
   desc,
   icon,
+  shortcut,
   onOpen,
 }: {
   kind: 'task' | 'chat' | 'design';
   title: string;
   desc: string;
   icon: ReactNode;
+  shortcut: ShortcutId;
   onOpen: () => void;
 }) {
+  const mac = bridge.platform === 'darwin';
   return (
-    <button type="button" className={`home-card is-${kind}`} onClick={onOpen}>
+    <button type="button" className={`home-card is-${kind}`} title={withShortcut(title, shortcut, mac)} onClick={onOpen}>
       <span className="home-card-icon">{icon}</span>
+      <kbd className="home-card-kbd" aria-hidden>
+        {shortcutLabel(shortcut, mac)}
+      </kbd>
       <ArrowRight size={18} className="home-card-go" />
       <span className="home-card-text">
         <strong>{title}</strong>
@@ -69,6 +78,7 @@ export function HomeScreen() {
             title="Новый чат"
             desc="Вопросы по коду и небольшие правки — без конвейера, сразу с агентом."
             icon={<MessageSquare size={26} />}
+            shortcut="newChat"
             onOpen={() => go({ name: 'chat' })}
           />
           <Card
@@ -76,6 +86,7 @@ export function HomeScreen() {
             title="Создать задачу"
             desc="Агенты ведут задачу до готового результата и показывают каждый шаг."
             icon={<Workflow size={26} />}
+            shortcut="newTask"
             onOpen={() => go({ name: 'new' })}
           />
           <Card
@@ -83,6 +94,7 @@ export function HomeScreen() {
             title="Новый дизайн"
             desc="Макет на холсте: правите сами или вместе с агентом, потом верстаете по нему."
             icon={<PenTool size={26} />}
+            shortcut="newDesign"
             onOpen={() => go({ name: 'design' })}
           />
         </div>
@@ -97,6 +109,14 @@ export function HomeScreen() {
           </span>
           <ArrowRight size={15} className="home-project-go" />
         </button>
+        <p className="home-keys">
+          <button type="button" className="link" onClick={() => triggerShortcut('palette')}>
+            <kbd>{shortcutLabel('palette', bridge.platform === 'darwin')}</kbd> команды и поиск
+          </button>
+          <button type="button" className="link" onClick={() => triggerShortcut('help')}>
+            <kbd>{shortcutLabel('help', bridge.platform === 'darwin')}</kbd> все горячие клавиши
+          </button>
+        </p>
         {waiting.length > 0 && (
           <button type="button" className="home-waiting" onClick={() => go({ name: 'run', runId: waiting[0].id })}>
             <span className="home-waiting-dot" />

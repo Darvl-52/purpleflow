@@ -914,8 +914,8 @@ test('боковая панель: «Все · Чаты · Задачи» фил
     await search.press('Escape');
     await expect(search).toHaveCount(0);
     await expect(history).toContainText('фильтр истории');
-    // ⌘K / Ctrl+K — снова поиск.
-    await page.keyboard.press(process.platform === 'darwin' ? 'Meta+k' : 'Control+k');
+    // ⌘⇧F / Ctrl+Shift+F — снова поиск (⌘K теперь палитра команд).
+    await page.keyboard.press(process.platform === 'darwin' ? 'Meta+Shift+f' : 'Control+Shift+f');
     await expect(search).toBeFocused();
     await search.press('Escape');
     // Ширина панели тянется за край и запоминается.
@@ -984,6 +984,91 @@ test('история: удалить выбранный чат после под
     await expect(keep).toHaveClass(/is-on/);
     expect(fs.existsSync(path.join(dir, 'remove.json'))).toBe(false);
     expect(fs.existsSync(path.join(dir, 'keep.json'))).toBe(true);
+    expect(l.errors).toEqual([]);
+  } finally {
+    await quit(l);
+    box.cleanup();
+  }
+});
+
+test('клавиатура: палитра команд, справка по клавишам, новый чат и поиск по истории', async () => {
+  const box = makeSandbox();
+  const dir = path.join(box.profile, 'data', 'chats');
+  fs.mkdirSync(dir, { recursive: true });
+  const at = new Date().toISOString();
+  const chat = {
+    id: 'kbd',
+    title: 'Разбор миграций',
+    agent: 'claude',
+    model: '',
+    edits: false,
+    createdAt: at,
+    updatedAt: at,
+    messages: [],
+  };
+  fs.writeFileSync(path.join(dir, 'kbd.json'), JSON.stringify(chat));
+  const l = await launch(box);
+  const { page } = l;
+  const mod = process.platform === 'darwin' ? 'Meta' : 'Control';
+  try {
+    const history = page.getByRole('navigation', { name: 'История' });
+    const row = history.getByRole('button', { name: /Разбор миграций/ });
+    await expect(row).toBeVisible();
+
+    // ⌘K — палитра: поле в фокусе, пустой запрос — действия с подсказками клавиш и свежая история.
+    await page.keyboard.press(`${mod}+k`);
+    const palette = page.getByRole('dialog', { name: 'Команды и поиск' });
+    const input = palette.getByRole('combobox', { name: 'Команда или поиск' });
+    await expect(input).toBeFocused();
+    await expect(palette.getByRole('option', { name: /Новый чат/ })).toContainText(process.platform === 'darwin' ? '⌘N' : 'Ctrl+N');
+    await expect(palette.getByRole('option', { name: /Разбор миграций/ })).toBeVisible();
+    if (process.env.PURPLEFLOW_SHOTS) await page.screenshot({ path: path.join(box.root, '..', 'pf-palette.png') });
+    // Поиск и Enter — открыть чат.
+    await input.fill('миграц');
+    await expect(palette.getByRole('option')).toHaveCount(1);
+    await input.press('Enter');
+    await expect(palette).toBeHidden();
+    await expect(row).toHaveClass(/is-on/);
+
+    // Стрелками — к вкладке настроек.
+    await page.keyboard.press(`${mod}+k`);
+    await input.fill('настройки модели');
+    await input.press('ArrowDown');
+    await input.press('ArrowUp');
+    await input.press('Enter');
+    await expect(page.getByRole('tab', { name: 'Модели' })).toHaveAttribute('aria-selected', 'true');
+
+    // Esc закрывает палитру; ⌘K ещё раз — тоже.
+    await page.keyboard.press(`${mod}+k`);
+    await expect(palette).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(palette).toBeHidden();
+    await page.keyboard.press(`${mod}+k`);
+    await page.keyboard.press(`${mod}+k`);
+    await expect(palette).toBeHidden();
+
+    // ⌘/ — справка: все сочетания; из неё же Esc.
+    await page.keyboard.press(`${mod}+Slash`);
+    const help = page.getByRole('dialog', { name: 'Горячие клавиши' });
+    await expect(help).toContainText('Новая задача');
+    await expect(help).toContainText('Отметить файл просмотренным');
+    if (process.env.PURPLEFLOW_SHOTS) await page.screenshot({ path: path.join(box.root, '..', 'pf-keys-help.png') });
+    await page.keyboard.press('Escape');
+    await expect(help).toBeHidden();
+    // Справка открывается и кнопкой в панели.
+    await page.getByRole('button', { name: 'Горячие клавиши' }).click();
+    await expect(help).toBeVisible();
+    await page.keyboard.press('Escape');
+
+    // ⌘N — новый чат, ⌘, — настройки, ⌘⇧F — поиск по истории.
+    await row.click();
+    await page.keyboard.press(`${mod}+n`);
+    await expect(page.locator('.side-new')).toHaveClass(/is-on/);
+    await expect(row).not.toHaveClass(/is-on/);
+    await page.keyboard.press(`${mod}+Comma`);
+    await expect(page.getByRole('tab', { name: 'Модели' })).toBeVisible();
+    await page.keyboard.press(`${mod}+Shift+f`);
+    await expect(page.getByRole('searchbox', { name: 'Поиск по истории' })).toBeFocused();
     expect(l.errors).toEqual([]);
   } finally {
     await quit(l);

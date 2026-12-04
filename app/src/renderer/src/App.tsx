@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { applyTheme } from './lib/theme';
 import { Sidebar } from './components/Sidebar';
 import { WhatsNewHost } from './components/WhatsNew';
@@ -18,6 +18,11 @@ import { bridge } from './lib/api';
 import { ChatWebHost } from './components/ChatWebHost';
 import { dropChat, getAllChatWebIds, isRunOwner } from './lib/chatWeb';
 import { dropChatTerminals, getAllTermChatIds } from './lib/terminals';
+import { CommandPalette } from './components/CommandPalette';
+import { ShortcutsHelp } from './components/ShortcutsHelp';
+import { contextProject, matchShortcut, yieldsTo, type ShortcutId } from './lib/shortcuts';
+import { requestHistorySearch } from './lib/historySearch';
+import { onShortcut } from './lib/shortcutBus';
 
 const SIDEBAR_KEY = 'purpleflow.sidebarCollapsed';
 
@@ -80,16 +85,47 @@ export function App() {
     };
   }, [go]);
 
+  // Горячие клавиши окна (реестр — lib/shortcuts): палитра команд, справка, создание, навигация.
+  const [overlay, setOverlay] = useState<'palette' | 'help' | null>(null);
+  const actions: Record<ShortcutId, () => void> = {
+    palette: () => setOverlay((o) => (o === 'palette' ? null : 'palette')),
+    help: () => setOverlay((o) => (o === 'help' ? null : 'help')),
+    settings: () => go({ name: 'settings' }),
+    newChat: () => go({ name: 'chat', project: contextProject(state.view, state.chats, state.runs) }),
+    newTask: () => go({ name: 'new', project: contextProject(state.view, state.chats, state.runs) }),
+    newDesign: () => go({ name: 'design', project: contextProject(state.view, state.chats, state.runs) }),
+    toggleSidebar: () => toggle(),
+    search: () => {
+      // Поиск живёт в развёрнутой панели: свёрнута — сначала раскрываем.
+      if (collapsed) toggle();
+      requestHistorySearch();
+    },
+  };
+  const overlayRef = useRef(overlay);
+  overlayRef.current = overlay;
+  const actionsRef = useRef(actions);
+  actionsRef.current = actions;
+  useEffect(() => onShortcut((id) => actionsRef.current[id]()), []);
+  const onboarding = v.name === 'welcome' || v.name === 'start';
   useEffect(() => {
+    if (onboarding) return;
+    const mac = bridge.platform === 'darwin';
     const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'b') {
-        e.preventDefault();
-        toggle();
-      }
+      const id = matchShortcut(e);
+      if (!id || yieldsTo(e.target instanceof Element ? e.target : null, id, mac, e.ctrlKey)) return;
+      // Чужое модальное окно (диалог подписки, подтверждение) — клавиши окна не уводят из-под него.
+      // ⌘B работает и над ним, как раньше: диалог из боковой панели закрывается вместе с ней.
+      const modal = document.querySelector('[aria-modal]:not(.palette):not(.keys-help), dialog[open]');
+      if (modal && id !== 'help' && id !== 'toggleSidebar') return;
+      e.preventDefault();
+      // Палитра и справка закрываются, когда действие уводит на другой экран.
+      if (id !== 'palette' && id !== 'help') setOverlay(null);
+      else if (overlayRef.current && overlayRef.current !== id) setOverlay(null);
+      actionsRef.current[id]();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, []);
+  }, [onboarding]);
 
   // Экран входа при первом запуске — на всё окно, без боковой панели.
   // Онбординг первого проекта — так же на всё окно: при первом запуске это главный шаг.
@@ -129,6 +165,8 @@ export function App() {
         </div>
       </main>
       <WhatsNewHost />
+      {overlay === 'palette' && <CommandPalette actions={actions} onClose={() => setOverlay(null)} />}
+      {overlay === 'help' && <ShortcutsHelp onClose={() => setOverlay(null)} />}
     </div>
   );
 }
