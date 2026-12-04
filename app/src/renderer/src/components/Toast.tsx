@@ -142,11 +142,20 @@ function ToastCard({
       remove(revision);
     };
     // Без анимации (в том числе при reduced motion) карточку можно убрать сразу.
-    const transitions = card.getAnimations();
-    if (transitions.length) void Promise.allSettled(transitions.map((animation) => animation.finished)).then(finish);
+    const fade = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      ? null
+      : card.animate(
+          [
+            { opacity: getComputedStyle(card).opacity, transform: getComputedStyle(card).transform },
+            { opacity: 0, transform: 'translateX(8px)' },
+          ],
+          { duration: 220, easing: 'ease-out', fill: 'forwards' },
+        );
+    if (fade) void fade.finished.then(finish, () => {});
     else finish();
     return () => {
       cancelled = true;
+      fade?.cancel();
     };
   }, [entry.closing, remove, revision]);
 

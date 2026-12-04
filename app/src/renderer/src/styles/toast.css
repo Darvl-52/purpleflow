@@ -122,10 +122,6 @@
       transform: translateX(14px);
     }
   }
-  .toast-card[data-closing] {
-    opacity: 0;
-    transform: translateX(8px);
-  }
   .toast-glyph path {
     stroke-dasharray: 1;
     animation: toast-draw 240ms var(--ease-soft) both;

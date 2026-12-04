@@ -86,10 +86,11 @@ test('настройки моделей применяются сразу и с�
       // Electron может удалить карточку после animation.finished до доставки transitionend.
       const observer = new MutationObserver(() => {
         if (!card.hasAttribute('data-closing')) return;
-        const fade = card
-          .getAnimations()
-          .find((animation) => animation instanceof CSSTransition && animation.transitionProperty === 'opacity');
-        if (fade?.effect instanceof KeyframeEffect) card.dataset.finalOpacity = String(fade.effect.getKeyframes().at(-1)?.opacity);
+        for (const animation of card.getAnimations()) {
+          if (animation.effect instanceof KeyframeEffect && Number(animation.effect.getKeyframes().at(-1)?.opacity) === 0) {
+            card.dataset.finalOpacity = '0';
+          }
+        }
         observer.disconnect();
       });
       observer.observe(card, { attributes: true, attributeFilter: ['data-closing'] });
