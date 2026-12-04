@@ -83,11 +83,16 @@ test('настройки моделей применяются сразу и с�
     await expect(notice).toBeVisible();
     const fadingCard = await notice.elementHandle();
     await fadingCard.evaluate((card) => {
-      card.addEventListener('transitionend', (event) => {
-        if (event.target === card && event instanceof TransitionEvent && event.propertyName === 'opacity') {
-          card.dataset.finalOpacity = getComputedStyle(card).opacity;
-        }
+      // Electron может удалить карточку после animation.finished до доставки transitionend.
+      const observer = new MutationObserver(() => {
+        if (!card.hasAttribute('data-closing')) return;
+        const fade = card
+          .getAnimations()
+          .find((animation) => animation instanceof CSSTransition && animation.transitionProperty === 'opacity');
+        if (fade?.effect instanceof KeyframeEffect) card.dataset.finalOpacity = String(fade.effect.getKeyframes().at(-1)?.opacity);
+        observer.disconnect();
       });
+      observer.observe(card, { attributes: true, attributeFilter: ['data-closing'] });
     });
     await page.clock.fastForward(2100);
     await expect(notice).toBeHidden();
