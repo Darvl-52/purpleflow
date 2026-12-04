@@ -83,11 +83,25 @@ test('claudeEnv: прокси, собственный вход, ключ из о
   assert.equal(proxy.ANTHROPIC_BASE_URL, PROXY.baseUrl);
   assert.equal(proxy.ANTHROPIC_AUTH_TOKEN, undefined);
   assert.equal(proxy.CLAUDECODE, undefined);
-  const login = claudeEnv({ env });
+  // Сторонний провайдер (ANTHROPIC_BASE_URL задан) — ключ из окружения остаётся и при «входе Claude Code» (#78).
+  const provider = claudeEnv({ env });
+  assert.equal(provider.ANTHROPIC_AUTH_TOKEN, 'tok');
+  assert.equal(provider.ANTHROPIC_BASE_URL, 'https://x');
+  // Без адреса случайный ключ из окружения не перекрывает собственный вход.
+  const login = claudeEnv({ env: { ANTHROPIC_API_KEY: 'mine', ANTHROPIC_AUTH_TOKEN: 'tok', PATH: '/bin' } });
   assert.equal(login.ANTHROPIC_API_KEY, undefined);
-  assert.equal(login.ANTHROPIC_BASE_URL, undefined);
+  assert.equal(login.ANTHROPIC_AUTH_TOKEN, undefined);
   assert.equal(claudeEnv({ env, claudeAuth: 'env' }).ANTHROPIC_API_KEY, 'mine');
   assert.equal(env.CLAUDECODE, '1', 'исходное окружение не меняется');
+});
+
+test('codexArgs: другие папки — записываемые корни песочницы, и в resume тоже (#77)', () => {
+  const dirs = ['/root/web', '/root/api'];
+  const fresh = codexArgs({ cwd: '/root/main', sandbox: 'workspace-write', addDirs: dirs }, { lastFile: '/l' });
+  assert.ok(fresh.includes(`sandbox_workspace_write.writable_roots=${JSON.stringify(dirs)}`));
+  const resumed = codexArgs({ cwd: '/root/main', sandbox: 'workspace-write', addDirs: dirs, resumeThread: 't' }, { lastFile: '/l' });
+  assert.ok(resumed.some((a) => a.startsWith('sandbox_workspace_write.writable_roots=')));
+  assert.ok(!codexArgs({ cwd: '/w', sandbox: 'read-only', addDirs: dirs }, { lastFile: '/l' }).some((a) => a.includes('writable_roots')));
 });
 
 test('codexProxyBase: /v1 дописывается один раз, явный адрес важнее', () => {

@@ -293,6 +293,33 @@ test('updateBranch с конфликтом: разрешать будет исп
   assert.match(fs.readFileSync(path.join(wt, 'a.txt'), 'utf8'), /<<<<<<</);
 });
 
+test('updateBranch без PR: «Разрешить конфликты» вливает локальную цель, после круга «Влить» проходит (#74)', unix, async (t) => {
+  const { k, g, gw, wt, drives } = setup(t);
+  await assert.rejects(updateBranch(k, 'run-1'), /нет PR/);
+  fs.writeFileSync(path.join(wt, 'a.txt'), 'из задачи\n');
+  gw('add', '-A');
+  gw('commit', '-qm', 'правка a');
+  fs.writeFileSync(path.join(k.mustLoad('run-1').projectPath, 'a.txt'), 'из main\n');
+  g('add', '-A');
+  g('commit', '-qm', 'новое в main');
+  await assert.rejects(merge(k, 'run-1', 'main'), /Конфликт при слиянии в main[\s\S]*Разрешить конфликты/);
+
+  await updateBranch(k, 'run-1', 'main');
+  let r = k.mustLoad('run-1');
+  assert.deepEqual([r.status, r.next, r.roundFiles, r.prRounds?.at(-1)?.base], ['running', 'implement', ['a.txt'], 'main']);
+  assert.match(r.feedback!.text, /Идёт слияние свежей ветки main/);
+  assert.equal(drives.length, 1);
+
+  // Исполнитель разрешил, оркестратор закоммитил слияние — теперь «Влить» без конфликта.
+  fs.writeFileSync(path.join(wt, 'a.txt'), 'из задачи и из main\n');
+  gw('add', '-A');
+  gw('commit', '-qm', 'Merge main');
+  r = k.mustLoad('run-1');
+  k.store.save({ ...r, status: 'finished' });
+  await merge(k, 'run-1', 'main');
+  assert.equal(fs.readFileSync(path.join(k.mustLoad('run-1').projectPath, 'a.txt'), 'utf8'), 'из задачи и из main\n');
+});
+
 test('merge и listBranches: своя ветка не предлагается, результат записан', unix, async (t) => {
   const { k, g, repo } = setup(t);
   const list = await listBranches(k, 'run-1');

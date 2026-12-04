@@ -12,7 +12,8 @@ import type { Kernel } from '../kernel.js';
 import type { MergeCheck, PrDetails, PrFollowupItem, PrStatus, RunFile, RunRepo } from '../types.js';
 import { getChangeDocs } from './runs.js';
 import { copyEnvFiles, envFilesOf } from './workspace.js';
-const MULTI_ROUND = 'В проекте из нескольких репозиториев новый круг по PR пока не поддерживается — поставьте доработку новой задачей.';
+const MULTI_ROUND =
+  'В проекте из нескольких репозиториев новый круг по ветке задачи пока не поддерживается — разрешите конфликты вручную или поставьте доработку новой задачей.';
 
 /** null — PR/MR создать можно; иначе причина, почему нет (нет CLI провайдера, хост не настроен…). */
 export async function prReady(k: Kernel, id: string): Promise<string | null> {
@@ -260,24 +261,29 @@ export async function reopenWorkspace(k: Kernel, r: RunFile): Promise<{ git: Git
 /**
  * «Обновить ветку»: влить свежую базовую ветку PR в ветку прогона.
  * Без конфликтов — проверки и push; с конфликтами — исполнитель разрешает их, затем проверки и приёмка.
+ * from — без PR: локальная ветка, в которую человек вливает задачу и с которой «Влить» упёрлось в конфликт (#74);
+ * после круга ветка задачи уже содержит её, и «Влить» проходит без конфликтов.
  */
-export async function updateBranch(k: Kernel, id: string) {
+export async function updateBranch(k: Kernel, id: string, from?: string) {
   const r = k.mustLoad(id);
-  if (!r.pr) throw new Error('У прогона нет PR');
+  const local = from?.trim();
+  if (!r.pr && !local) throw new Error('У прогона нет PR');
   if (r.status !== 'finished') throw new Error('Обновить ветку можно, когда прогон завершён');
-  if (r.merged) throw new Error('PR уже влит');
+  if (r.merged) throw new Error(r.pr ? 'PR уже влит' : 'Ветка задачи уже влита');
   if (r.repos?.length) throw new Error(MULTI_ROUND);
   const { git } = await reopenWorkspace(k, r);
-  const base = r.pr.base;
-  await git.fetchRef(r.worktreePath, base);
+  const base = local || r.pr!.base;
+  // Ветка PR — свежая с origin; локальная цель — как есть: рабочая копия задачи видит ветки репозитория.
+  const ref = local ? local : 'FETCH_HEAD';
+  if (!local) await git.fetchRef(r.worktreePath, base);
   const round = (r.prRound ?? 1) + 1;
   r.roundBase = await git.head(r.worktreePath);
-  const m = await git.mergeRef(r.worktreePath, 'FETCH_HEAD', `Merge ${base} в ${r.branch}`);
+  const m = await git.mergeRef(r.worktreePath, ref, `Merge ${base} в ${r.branch}`);
   if (!m.changed) {
     k.log(r, c.dim(`ветка ${r.branch} уже содержит всё из ${base} — обновлять нечего`) + '\n');
     throw new Error(`Ветка уже содержит всё из ${base}`);
   }
-  r.diffFrom = await git.revParse(r.worktreePath, 'FETCH_HEAD');
+  r.diffFrom = await git.revParse(r.worktreePath, ref);
   r.prRound = round;
   r.prRounds = [
     ...(r.prRounds ?? []),
@@ -286,6 +292,7 @@ export async function updateBranch(k: Kernel, id: string) {
       at: new Date().toISOString(),
       items: [],
       kind: 'update',
+      base,
       conflicts: m.conflicts.length ? m.conflicts : undefined,
       note: `Обновление из ${base}`,
     },
@@ -313,7 +320,7 @@ export async function updateBranch(k: Kernel, id: string) {
     r.roundFiles = undefined;
     r.mergeOnly = true;
     r.next = 'tests';
-    k.log(r, c.mint(`✓ ${base} влита без конфликтов — проверки и отправка в PR`) + '\n');
+    k.log(r, c.mint(`✓ ${base} влита без конфликтов — проверки${r.pr ? ' и отправка в PR' : ''}`) + '\n');
   }
   k.save(r);
   k.emit({ type: 'run.updated', run: r });

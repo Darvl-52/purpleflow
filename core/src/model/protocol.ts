@@ -137,6 +137,6 @@ export type CoreCommand =
   /** Влить открытый PR/MR средствами провайдера (gh pr merge / слияние MR в GitLab). */
   | { type: 'run.prMerge'; runId: string }
   | { type: 'run.prFollowup'; runId: string; items: PrFollowupItem[]; note?: string }
-  | { type: 'run.updateBranch'; runId: string }
+  | { type: 'run.updateBranch'; runId: string; from?: string }
   /** Удалить прогон: рабочую копию, данные приложения и, по желанию, ветку purpleflow/<id>. */
   | { type: 'run.delete'; runId: string; deleteBranch: boolean };

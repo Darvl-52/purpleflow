@@ -412,6 +412,10 @@
   min-width: 0;
   color: var(--text-2);
 }
+.facts dd.facts-repos {
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
 .facts dd .mono {
   font-size: 12px;
   overflow: hidden;

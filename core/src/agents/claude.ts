@@ -99,6 +99,16 @@ export function claudeInput(o: Pick<AgentRunOptions, 'prompt' | 'systemPrompt'>,
   return { prompt: `${o.systemPrompt}\n\n---\n\n${o.prompt}`, systemPrompt: undefined };
 }
 
+/**
+ * Как claude фактически авторизуется. Вход Claude Code, но в окружении задан ANTHROPIC_BASE_URL — это сторонний
+ * Anthropic-совместимый провайдер: собственный вход с чужим адресом не работает, поэтому ключ берётся из окружения.
+ */
+export function claudeAuthOf(o: Pick<AgentRunOptions, 'env' | 'proxy' | 'claudeAuth'>): 'proxy' | 'login' | 'env' {
+  if (o.proxy?.baseUrl) return 'proxy';
+  if ((o.claudeAuth ?? 'login') === 'env') return 'env';
+  return o.env.ANTHROPIC_BASE_URL?.trim() ? 'env' : 'login';
+}
+
 export function claudeEnv(o: Pick<AgentRunOptions, 'env' | 'proxy' | 'claudeAuth' | 'media'>): NodeJS.ProcessEnv {
   const env = cleanEnv(o.env);
   if (o.media?.key) env[MEDIA_KEY_ENV] = o.media.key;
@@ -108,11 +118,10 @@ export function claudeEnv(o: Pick<AgentRunOptions, 'env' | 'proxy' | 'claudeAuth
     env.ANTHROPIC_API_KEY = o.proxy.apiKey;
     delete env.ANTHROPIC_AUTH_TOKEN;
     env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = '1';
-  } else if ((o.claudeAuth ?? 'login') === 'login') {
-    // Без прокси — собственный вход Claude Code; ключ из окружения перекрыл бы его.
+  } else if (claudeAuthOf(o) === 'login') {
+    // Без прокси — собственный вход Claude Code; случайный ключ из окружения перекрыл бы его.
     delete env.ANTHROPIC_API_KEY;
     delete env.ANTHROPIC_AUTH_TOKEN;
-    delete env.ANTHROPIC_BASE_URL;
   }
   return env;
 }
@@ -458,7 +467,7 @@ export async function runClaude(o: AgentRunOptions): Promise<AgentResult> {
     const tail = gotResult ? '' : readableTail(r.stdout);
     const raw = [resultError, r.stderr.trim(), tail].filter(Boolean).join('\n');
     if (r.stderr.trim()) out(c.coral(clip(r.stderr, 2000)) + '\n');
-    const auth = o.proxy?.baseUrl ? 'proxy' : (o.claudeAuth ?? 'login');
+    const auth = claudeAuthOf(o);
     const why = raw
       ? explainError('claude', raw, auth)
       : `claude: завершился без ответа (код выхода ${r.code ?? '—'}${r.signal ? `, сигнал ${r.signal}` : ''})`;

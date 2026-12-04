@@ -11,6 +11,7 @@ import {
   ShieldAlert,
   X,
   TriangleAlert,
+  Wand2,
 } from 'lucide-react';
 import type { PrStatus, RunFile, StageId } from '@purpleflow/core';
 import { useNow } from '../../components/Timeline';
@@ -214,7 +215,7 @@ export const STAGE_TITLES_RU: Partial<Record<StageId, string>> = {
 export function MergeControl({ run, runId }: { run: RunFile; runId: string }) {
   const [branches, setBranches] = useState<string[]>([]);
   const [target, setTarget] = useState('');
-  const [busy, setBusy] = useState<'merge' | 'pr' | 'prMerge' | null>(null);
+  const [busy, setBusy] = useState<'merge' | 'pr' | 'prMerge' | 'resolve' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [prWhy, setPrWhy] = useState<string | null | undefined>(undefined);
   const [pr, setPr] = useState<PrStatus | null>(null);
@@ -259,11 +260,17 @@ export function MergeControl({ run, runId }: { run: RunFile; runId: string }) {
   const mainBranch = ['main', 'master'].find((b) => branches.includes(b));
   const offMain = mainBranch && target && target !== mainBranch ? mainBranch : null;
   const extraPrs = changed.filter((x) => x.pr);
-  const act = async (kind: 'merge' | 'pr' | 'prMerge') => {
+  // Слияние упрётся (или упёрлось) в конфликт: агент вливает цель в ветку задачи и разрешает его, дальше проверки и приёмка (#74).
+  const conflicted =
+    !run.repos?.length &&
+    Boolean(target) &&
+    ((check?.exact && check.conflicts.length > 0) || Boolean(error?.startsWith('Конфликт при слиянии')));
+  const act = async (kind: 'merge' | 'pr' | 'prMerge' | 'resolve') => {
     setBusy(kind);
     setError(null);
     try {
-      if (kind === 'merge') await bridge.core.dispatch({ type: 'run.merge', runId, target: target || run.merged?.into || '' });
+      if (kind === 'resolve') await bridge.core.dispatch({ type: 'run.updateBranch', runId, from: target });
+      else if (kind === 'merge') await bridge.core.dispatch({ type: 'run.merge', runId, target: target || run.merged?.into || '' });
       else if (kind === 'pr') await bridge.core.dispatch({ type: 'run.pr', runId, base: target });
       else {
         await bridge.core.dispatch({ type: 'run.prMerge', runId });
@@ -438,6 +445,19 @@ export function MergeControl({ run, runId }: { run: RunFile; runId: string }) {
       >
         {target ? `Влить в ${target}` : 'Влить'}
       </Button>
+      {conflicted && (
+        <Button
+          tone="ghost"
+          className="merge-btn"
+          icon={<Wand2 size={14} />}
+          busy={busy === 'resolve'}
+          disabled={busy !== null}
+          onClick={() => void act('resolve')}
+          title={`Агент вольёт ${target} в ветку задачи и разрешит конфликты, затем проверки и ваша приёмка — после неё «Влить» пройдёт без конфликтов. Ваши файлы не меняются.`}
+        >
+          Разрешить конфликты
+        </Button>
+      )}
       <MergeCheckNote check={check} compact />
       {offMain && (
         <span className="merge-note" title={`Задача начата от ветки ${run.baseBranch}, поэтому она выбрана по умолчанию`}>

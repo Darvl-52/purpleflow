@@ -1322,7 +1322,7 @@ export class Git {
         await run(this.bin, ['merge', '--abort'], { cwd: dir!, env: this.env });
         throw new Error(
           conflicts
-            ? `Конфликт при слиянии в ${target}, слияние отменено. Файлы:\n${conflicts}`
+            ? `Конфликт при слиянии в ${target}, слияние отменено — ничего не изменилось. «Разрешить конфликты» поручит их агенту. Файлы:\n${conflicts}`
             : `Слияние в ${target} не удалось: ${(r.stderr || r.stdout).trim().slice(-600)}`,
         );
       }

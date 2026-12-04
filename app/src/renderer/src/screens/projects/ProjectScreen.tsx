@@ -8,7 +8,7 @@ import { useActions, type ProjectTab } from '../../lib/store';
 import { CommandsPanel } from './Commands';
 import { KnowledgeView } from './Knowledge';
 import { Overview, ProjectStats } from './Overview';
-import { type LoadedProject, loadProject, projectName } from './common';
+import { type LoadedProject, loadProject, plural, projectName } from './common';
 import { GitView } from '../../components/GitView';
 import { DesignsView } from './Designs';
 import { cleanErr } from '../../lib/api';
@@ -42,8 +42,10 @@ export function ProjectScreen({ path, initialTab }: { path: string; initialTab?:
       <Topbar
         title={p?.info.name ?? projectName(path)}
         sub={
-          <span className="mono topbar-path" title={path}>
-            {shortPath(path)}
+          <span className="mono topbar-path" title={p?.multi ? p.multi.root : path}>
+            {p?.multi
+              ? `${shortPath(p.multi.root)} · ${p.multi.repos.length + 1} ${plural(p.multi.repos.length + 1, 'репозиторий', 'репозитория', 'репозиториев')}`
+              : shortPath(path)}
           </span>
         }
       >

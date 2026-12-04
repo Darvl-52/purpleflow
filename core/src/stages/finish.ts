@@ -36,12 +36,12 @@ export async function stageFinish(k: Kernel, run: RunFile) {
   let sha: string;
   try {
     const exclude = commitExcludes(k, run);
-    const round = run.prRound && run.pr ? run.prRounds?.at(-1) : undefined;
+    const round = run.prRound ? run.prRounds?.at(-1) : undefined;
     const message =
       round?.kind === 'update'
-        ? `Merge ${run.pr!.base} в ${run.branch}${round.conflicts?.length ? `\n\nРазрешены конфликты:\n${round.conflicts.map((f) => `- ${f}`).join('\n')}` : ''}\n\nPurpleFlow run: ${run.id}`
-        : round
-          ? `purpleflow: ${run.changeId} — замечания PR #${run.pr!.number}\n\nКруг доработки ${round.round}:\n${round.items.map((i) => `- ${i.kind === 'check' ? `CI: ${i.body}` : `${i.path ? i.path + ': ' : ''}${i.body.split('\n')[0].slice(0, 120)}`}`).join('\n')}${round.note ? `\n- ${round.note.split('\n')[0]}` : ''}\n\nPurpleFlow run: ${run.id}`
+        ? `Merge ${round.base ?? run.pr?.base} в ${run.branch}${round.conflicts?.length ? `\n\nРазрешены конфликты:\n${round.conflicts.map((f) => `- ${f}`).join('\n')}` : ''}\n\nPurpleFlow run: ${run.id}`
+        : round && run.pr
+          ? `purpleflow: ${run.changeId} — замечания PR #${run.pr.number}\n\nКруг доработки ${round.round}:\n${round.items.map((i) => `- ${i.kind === 'check' ? `CI: ${i.body}` : `${i.path ? i.path + ': ' : ''}${i.body.split('\n')[0].slice(0, 120)}`}`).join('\n')}${round.note ? `\n- ${round.note.split('\n')[0]}` : ''}\n\nPurpleFlow run: ${run.id}`
           : `purpleflow: ${run.changeId}\n\n${run.task}\n\n${run.mode === 'quick' ? '' : `OpenSpec change: ${run.changeId}\n`}PurpleFlow run: ${run.id}`;
     // Участники проекта из нескольких репозиториев — тем же сообщением и до основного: в его коммите run.json с их коммитами.
     for (const x of run.repos ?? []) x.commit = await git.commitAll(x.worktreePath, message, x.envFiles ?? []);
@@ -56,7 +56,7 @@ export async function stageFinish(k: Kernel, run: RunFile) {
   run.commit = sha;
   run.roundFiles = undefined;
   k.save(run);
-  // Круг доработки по PR: правки сразу уходят в ветку PR.
+  // Круг доработки по PR: правки сразу уходят в ветку PR. Без PR (конфликты с локальной веткой) — только коммит.
   const round = run.prRound && run.pr ? run.prRounds?.at(-1) : undefined;
   if (round && run.roundBase && sha !== run.roundBase) {
     k.log(run, c.sky(`$ git push origin ${run.branch}`) + '\n');

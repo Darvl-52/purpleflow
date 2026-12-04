@@ -654,7 +654,7 @@ export async function stageTests(k: Kernel, run: RunFile) {
     run.mergeOnly = undefined;
     run.roundFiles = undefined;
     run.implAttemptsLimit = Math.max(run.implAttemptsLimit, run.implAttemptsUsed + 3);
-    run.feedback.text = `В ветку влита свежая ${run.pr?.base ?? 'базовая ветка'}, и проверки покраснели. Почини так, чтобы работали и изменения задачи, и новый код базовой ветки.\n\n${run.feedback.text}`;
+    run.feedback.text = `В ветку влита свежая ${run.prRounds?.at(-1)?.base ?? run.pr?.base ?? 'базовая ветка'}, и проверки покраснели. Почини так, чтобы работали и изменения задачи, и новый код базовой ветки.\n\n${run.feedback.text}`;
   }
   k.nextImplementOrLimit(run, `Проверки красные после ${run.implAttemptsUsed} попыток реализации.`, 'checks');
 }

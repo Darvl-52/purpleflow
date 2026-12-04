@@ -172,7 +172,7 @@ export function explainError(agent: string, raw: string, auth: 'proxy' | 'login'
     /invalid api key|invalid x-api-key|authentication_error|unauthorized|\b401\b|not logged in|please run \/login|login required/.test(t)
   ) {
     if (auth === 'env')
-      return `${agent}: ключ из окружения (ANTHROPIC_API_KEY в ~/.zshrc или другом файле шелла) недействителен. Исправьте его или в настройках выберите вход Claude Code.`;
+      return `${agent}: ключ из окружения (ANTHROPIC_API_KEY или ANTHROPIC_AUTH_TOKEN, адрес — ANTHROPIC_BASE_URL) не подошёл. Проверьте их в файле шелла или в настройках, во вкладке «Модели», выключите «Ключ Claude из окружения».`;
     if (auth === 'login')
       return `${agent}: агент не авторизован. Выполните в терминале «${agent}» и войдите в аккаунт, либо войдите в аккаунт PurpleSchool в настройках.`;
     return `${agent}: прокси PurpleSchool отклонил ключ. Выберите действующий ключ в настройках, во вкладке «Аккаунт».`;

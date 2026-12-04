@@ -235,6 +235,23 @@ export function ModelsTab({ draft }: { draft: SettingsDraft }) {
             : 'Агенты запускаются изолированно: только настройки самого проекта, без ваших MCP-серверов, скиллов, плагинов и хуков. Прогоны повторяемее, но, например, задачу из трекера через MCP агент не прочитает.'}
         </p>
       </div>
+      <div className="user-config">
+        <button
+          role="switch"
+          aria-checked={s.claudeAuth === 'env'}
+          className={`switch ${s.claudeAuth === 'env' ? 'is-on' : ''}`}
+          onClick={() => void saveSettings({ claudeAuth: s.claudeAuth === 'env' ? 'login' : 'env' })}
+        >
+          <i />
+          <span>Ключ Claude из окружения</span>
+        </button>
+        <p>
+          {proxyOn ? 'Сейчас claude ходит через прокси PurpleSchool — ключ и адрес из окружения не используются. ' : ''}
+          {s.claudeAuth === 'env'
+            ? 'claude берёт ANTHROPIC_API_KEY или ANTHROPIC_AUTH_TOKEN из окружения — для своего ключа API или стороннего Anthropic-совместимого провайдера.'
+            : 'claude работает со своим входом в аккаунт; случайный ANTHROPIC_API_KEY из окружения не перекроет его. Если задан ANTHROPIC_BASE_URL — сторонний провайдер, — ключ из окружения берётся и так.'}
+        </p>
+      </div>
       <div className="grid-2 narrow">
         <Field
           label="Агент молчит дольше, мин"

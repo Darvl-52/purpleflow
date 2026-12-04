@@ -39,6 +39,7 @@ import { UI_IMAGE_NAME, uiMcp, uiTurns } from './uimcp.js';
 import type { ExtraMcp } from '../agents/common.js';
 import { DESIGN_MCP_NAME, designEndpoint } from '../designbridge.js';
 import { getProjectConfig, knowledgeOf } from './projects.js';
+import { multiRepoOf } from './repos.js';
 
 /**
  * Чат — обычный разговор с claude или codex вне конвейера: вопросы по проекту и небольшие правки,
@@ -266,6 +267,21 @@ export function contextDirs(dirs: string[], projectPath?: string): string[] {
 }
 
 /** Папки чата в промпте хода: пути, чтобы агент знал, где искать. Удалённые с диска — пропускаем. */
+/** Остальные репозитории проекта из нескольких репозиториев — абсолютные пути; у обычного проекта пусто. */
+function projectMembers(k: Kernel, projectPath: string | undefined): string[] {
+  if (!projectPath) return [];
+  const multi = multiRepoOf(projectPath, getProjectConfig(k, projectPath)?.multiRepo);
+  return multi ? multi.repos.map((rel) => path.join(multi.root, rel)) : [];
+}
+
+function membersBlock(members: string[], edits: boolean): string {
+  return members.length
+    ? `\n\nПроект состоит из нескольких репозиториев: рабочая папка — основной, остальные ниже. Это части одного проекта — ищи, читай${
+        edits ? ' и правь' : ''
+      } в них наравне с основным:\n${members.map((d) => `- ${d}`).join('\n')}`
+    : '';
+}
+
 function dirsBlock(dirs: string[]): string {
   return dirs.length
     ? `\n\nПапки, добавленные в контекст чата (читай их, когда нужно для ответа; меняй только по прямой просьбе):\n${dirs.map((d) => `- ${d}`).join('\n')}`
@@ -603,7 +619,9 @@ async function turn(k: Kernel, chat: ChatFile, batch: ChatMessage[], compact = f
     if (plainOthers.length) prompt += `\n\nПрикреплённые файлы (открой и прочитай):\n${plainOthers.map((f) => `- ${f}`).join('\n')}`;
     // @файлы и /скиллы из сообщения — отдельным блоком: CLI в неинтерактивном режиме их сами не разворачивают.
     const dirs = (chat.dirs ?? []).filter((d) => fs.existsSync(d));
-    if (!compact) prompt += dirsBlock(dirs);
+    // Проект из нескольких репозиториев: чат идёт в основном, остальные участники — рядом, наравне с ним (#77).
+    const members = projectMembers(k, chat.projectPath);
+    if (!compact) prompt += membersBlock(members, Boolean(chat.edits)) + dirsBlock(dirs);
     const mentioned = findMentions(said, cwd, listSkills({ projectPath: chat.projectPath, userConfig: Boolean(s.userConfig) }));
     prompt += mentionsBlock({ ...mentioned, files: mentioned.files.filter((f) => !/\.pen$/i.test(f)) });
     prompt += mockupBlock(k, mockups);
@@ -643,9 +661,12 @@ async function turn(k: Kernel, chat: ChatFile, batch: ChatMessage[], compact = f
       proxy: s.proxy.baseUrl ? s.proxy : undefined,
       media,
       userConfig: s.userConfig,
-      addDirs: [...dirs, ...(attachments.length ? [path.dirname(attachments[0])] : []), ...(browser ? [browser.dir] : [])].filter(
-        (d, i, all) => all.indexOf(d) === i,
-      ),
+      addDirs: [
+        ...members,
+        ...dirs,
+        ...(attachments.length ? [path.dirname(attachments[0])] : []),
+        ...(browser ? [browser.dir] : []),
+      ].filter((d, i, all) => all.indexOf(d) === i),
     };
     if (agent === 'opencode') {
       let sid = session;

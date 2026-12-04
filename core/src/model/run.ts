@@ -357,6 +357,8 @@ export interface RunFile {
     note?: string;
     commit?: string;
     kind?: 'comments' | 'update';
+    /** Какая ветка влита в круге «update»: базовая ветка PR или, без PR, локальная ветка, куда человек вливает задачу. */
+    base?: string;
     conflicts?: string[];
   }[];
   /** Круг «Обновить ветку» без конфликтов: после зелёных проверок — сразу push, без приёмки. */

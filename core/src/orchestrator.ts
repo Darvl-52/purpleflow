@@ -141,7 +141,7 @@ export class Orchestrator implements CoreApi {
         await pr.prFollowup(k, cmd.runId, cmd.items, cmd.note);
         break;
       case 'run.updateBranch':
-        await pr.updateBranch(k, cmd.runId);
+        await pr.updateBranch(k, cmd.runId, cmd.from);
         break;
       case 'run.delete':
         await engine.deleteRun(k, cmd.runId, cmd.deleteBranch);

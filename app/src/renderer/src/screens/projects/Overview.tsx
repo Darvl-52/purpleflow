@@ -68,7 +68,7 @@ export function Overview({ p, onTab, onReload }: { p: LoadedProject; onTab: (t: 
     <>
       <div className="overview-grid">
         <section className="panel overview-card">
-          <h3>Репозиторий</h3>
+          <h3>{p.multi ? 'Основной репозиторий' : 'Репозиторий'}</h3>
           <dl className="facts">
             <dt>Папка</dt>
             <dd>
@@ -100,6 +100,21 @@ export function Overview({ p, onTab, onReload }: { p: LoadedProject; onTab: (t: 
                 <span className="muted">…</span>
               )}
             </dd>
+            {p.multi && (
+              <>
+                <dt>Ещё в проекте</dt>
+                <dd className="facts-repos">
+                  {p.multi.repos.map((rel) => (
+                    <span key={rel} className="mono">
+                      {rel}
+                    </span>
+                  ))}
+                  <button className="link" onClick={() => onTab('commands')}>
+                    Изменить состав
+                  </button>
+                </dd>
+              </>
+            )}
             <dt>Pull Request</dt>
             <dd>
               {o ? (

@@ -52,7 +52,19 @@ export function codexProxyBase(p: NonNullable<AgentRunOptions['proxy']>): string
 export function codexArgs(
   o: Pick<
     CodexOptions,
-    'cwd' | 'model' | 'effort' | 'sandbox' | 'proxy' | 'images' | 'userConfig' | 'persist' | 'resumeThread' | 'mcpApprove' | 'media' | 'mcp'
+    | 'cwd'
+    | 'model'
+    | 'effort'
+    | 'sandbox'
+    | 'proxy'
+    | 'images'
+    | 'userConfig'
+    | 'persist'
+    | 'resumeThread'
+    | 'mcpApprove'
+    | 'media'
+    | 'mcp'
+    | 'addDirs'
   >,
   extra: { schemaFile?: string; lastFile: string },
 ): string[] {
@@ -81,6 +93,9 @@ export function codexArgs(
   }
   // Исполнителю и планировщику на codex нужна сеть (зависимости, openspec) — в песочнице workspace-write она выключена по умолчанию.
   if (o.sandbox === 'workspace-write') args.push('-c', 'sandbox_workspace_write.network_access=true');
+  // Другие папки (репозитории проекта, папки чата) — записываемые наравне с рабочей; через -c, потому что у resume нет --add-dir.
+  if (o.sandbox === 'workspace-write' && o.addDirs?.length)
+    args.push('-c', `sandbox_workspace_write.writable_roots=${JSON.stringify(o.addDirs)}`);
   if (o.model) args.push('-m', o.model);
   if (o.effort) args.push('-c', `model_reasoning_effort="${o.effort}"`);
   // MCP PurpleSchool (картинки): ключ — из окружения, его инструменты платные только по просьбе человека — вызывать без подтверждения.
