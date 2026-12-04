@@ -1,4 +1,5 @@
 import type { LimitsSnapshot } from './limits.js';
+import type { HistoryOrg } from './history.js';
 // API ядра, доступное окну: каждый метод выполняется в utilityProcess и вызывается через IPC.
 // Orchestrator реализует этот интерфейс; список методов для моста — CORE_METHODS в app/src/shared/ipc.ts.
 import type { ChatBrowserAction } from '../services/chatbrowser.js';
@@ -116,6 +117,9 @@ export interface CoreApi {
   /** Изображение из чата менеджера для показа в окне: data URL; null — файла нет или он не из этого чата. */
   getManagerImage(id: string, file: string): Promise<string | null>;
   resolveManagerAction(id: string, messageId: string, apply: boolean): Promise<ManagerMessage[]>;
+  /** Папки и закреплённые записи истории в боковой панели. Сохранение возвращает то, что записано (после проверки). */
+  getHistoryOrg(): Promise<HistoryOrg>;
+  saveHistoryOrg(org: HistoryOrg): Promise<HistoryOrg>;
   /** Чаты: разговор с агентом вне конвейера. Ответ приходит событиями chat.updated. */
   listChats(): Promise<ChatSummary[]>;
   getChat(id: string): Promise<{ chat: ChatFile; busy: boolean } | null>;

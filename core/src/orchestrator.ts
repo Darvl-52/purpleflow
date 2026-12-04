@@ -35,6 +35,7 @@ import type {
   CommandIssue,
   CoreApi,
   CoreCommand,
+  HistoryOrg,
   ManagerMessage,
   ProjectConfigInput,
   DetectedProject,
@@ -350,6 +351,12 @@ export class Orchestrator implements CoreApi {
 
   // ——— Чаты ———
 
+  async getHistoryOrg() {
+    return this.kernel.store.readHistoryOrg();
+  }
+  async saveHistoryOrg(org: HistoryOrg) {
+    return this.kernel.store.writeHistoryOrg(org);
+  }
   async listChats() {
     return chat.listChats(this.kernel);
   }

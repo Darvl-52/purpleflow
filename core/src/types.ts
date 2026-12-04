@@ -9,3 +9,4 @@ export * from './model/chatui.js';
 export * from './model/git.js';
 export * from './model/api.js';
 export * from './model/limits.js';
+export * from './model/history.js';

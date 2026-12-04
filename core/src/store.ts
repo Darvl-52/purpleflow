@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { migrateRun } from './migrate.js';
 import { trace } from './trace.js';
-import type { ManagerMessage, ProjectConfig, RunFile, RunSummary } from './types.js';
+import { normalizeHistoryOrg, type HistoryOrg, type ManagerMessage, type ProjectConfig, type RunFile, type RunSummary } from './types.js';
 import { runProcessGroups } from './run-processes.js';
 
 interface IndexEntry {
@@ -190,6 +190,25 @@ export class RunStore {
   writePids(group: string, pids: number[]): void {
     if (pids.length) writeAtomic(this.pidFile(group), JSON.stringify(pids));
     else fs.rmSync(this.pidFile(group), { force: true });
+  }
+
+  private historyOrgFile(): string {
+    return path.join(this.dataDir, 'history-folders.json');
+  }
+
+  /** Папки и закреплённые записи истории; файла нет или он испорчен — пусто. */
+  readHistoryOrg(): HistoryOrg {
+    try {
+      return normalizeHistoryOrg(JSON.parse(fs.readFileSync(this.historyOrgFile(), 'utf8')));
+    } catch {
+      return normalizeHistoryOrg(null);
+    }
+  }
+
+  writeHistoryOrg(org: unknown): HistoryOrg {
+    const clean = normalizeHistoryOrg(org);
+    writeAtomic(this.historyOrgFile(), JSON.stringify(clean, null, 2));
+    return clean;
   }
 
   private projectsFile(): string {

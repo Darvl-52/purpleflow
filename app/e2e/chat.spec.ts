@@ -965,6 +965,9 @@ test('история: удалить выбранный чат после под
     await expect(keep).toHaveClass(/is-on/);
     await remove.click({ button: 'right' });
     const item = menu.getByRole('menuitem', { name: 'Удалить', exact: true });
+    // Фокус — на первом пункте («Закрепить»), к «Удалить» — стрелками: оно последнее, ↑ идёт по кругу.
+    await expect(menu.getByRole('menuitem', { name: 'Закрепить' })).toBeFocused();
+    await page.keyboard.press('ArrowUp');
     await expect(item).toBeFocused();
     const confirm = menu.getByRole('menuitem', { name: 'Удалить чат?' });
     await page.keyboard.down('Enter');
@@ -1084,6 +1087,98 @@ test('клавиатура: палитра команд, справка по к�
     await expect(page.getByRole('tab', { name: 'Модели' })).toBeVisible();
     await page.keyboard.press(`${mod}+Shift+f`);
     await expect(page.getByRole('searchbox', { name: 'Поиск по истории' })).toBeFocused();
+    expect(l.errors).toEqual([]);
+  } finally {
+    await quit(l);
+    box.cleanup();
+  }
+});
+
+test('папки и закреплённые: в папку из меню и перетаскиванием, закрепить, свернуть — всё переживает перезапуск', async () => {
+  const box = makeSandbox();
+  const dir = path.join(box.profile, 'data', 'chats');
+  fs.mkdirSync(dir, { recursive: true });
+  const now = Date.now();
+  const titles = ['Счета клиентов', 'Релиз 2.0', 'Договор с подрядчиком', 'Просто вопрос'];
+  titles.forEach((title, i) => {
+    const at = new Date(now - i * 60_000).toISOString();
+    const chat = { id: `f${i}`, title, agent: 'claude', model: '', edits: false, createdAt: at, updatedAt: at, messages: [] };
+    fs.writeFileSync(path.join(dir, `f${i}.json`), JSON.stringify(chat));
+  });
+  let l = await launch(box);
+  try {
+    let page = l.page;
+    const history = () => page.getByRole('navigation', { name: 'История' });
+    const row = (t: string) => history().getByRole('button', { name: new RegExp(t) });
+    const folder = () => history().getByRole('region', { name: 'Папка «Клиенты»' });
+    const pinned = () => history().getByRole('region', { name: 'Закреплённые' });
+    await expect(row('Счета клиентов')).toBeVisible();
+
+    // Меню записи → «В новую папку»: имя вводится сразу.
+    await row('Счета клиентов').click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'В новую папку' }).click();
+    const name = () => history().getByRole('textbox', { name: 'Название папки' });
+    await expect(name()).toBeFocused();
+    await name().fill('Клиенты');
+    await name().press('Enter');
+    await expect(folder().getByRole('button', { name: /Счета клиентов/ })).toBeVisible();
+
+    // Перетаскиванием — тоже в папку.
+    await row('Договор с подрядчиком').dragTo(folder().getByRole('button', { name: /^Клиенты/ }));
+    await expect(folder().getByRole('button', { name: /Договор с подрядчиком/ })).toBeVisible();
+    await expect(folder().locator('.side-folder-count')).toHaveText('2');
+
+    // Закрепить: отдельный раздел сверху, свежие сверху.
+    await row('Релиз 2.0').click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Закрепить' }).click();
+    await expect(pinned().getByRole('button', { name: /Релиз 2\.0/ })).toBeVisible();
+    const sections = history().locator('section');
+    await expect(sections.first()).toHaveAttribute('aria-label', 'Закреплённые');
+    await expect(sections.nth(1)).toHaveAttribute('aria-label', 'Папка «Клиенты»');
+
+    // Свернуть папку: записи скрыты, число видно.
+    await folder()
+      .getByRole('button', { name: /^Клиенты/ })
+      .click();
+    await expect(folder().getByRole('button', { name: /^Клиенты/ })).toHaveAttribute('aria-expanded', 'false');
+    await expect(row('Счета клиентов')).toBeHidden();
+    if (process.env.PURPLEFLOW_SHOTS) await page.screenshot({ path: path.join(box.root, '..', 'pf-folders.png'), animations: 'disabled' });
+
+    // Перезапуск: папка, её состав, свёрнутость и закреплённое — на месте.
+    const saved = JSON.parse(fs.readFileSync(path.join(box.profile, 'data', 'history-folders.json'), 'utf8'));
+    expect(saved.pinned).toEqual(['chat:f1']);
+    expect(Object.keys(saved.placed).sort()).toEqual(['chat:f0', 'chat:f2']);
+    await quit(l);
+    l = await launch(box);
+    page = l.page;
+    await expect(folder().getByRole('button', { name: /^Клиенты/ })).toHaveAttribute('aria-expanded', 'false');
+    await expect(folder().locator('.side-folder-count')).toHaveText('2');
+    await expect(pinned().getByRole('button', { name: /Релиз 2\.0/ })).toBeVisible();
+    await folder()
+      .getByRole('button', { name: /^Клиенты/ })
+      .click();
+    await expect(folder().getByRole('button', { name: /Счета клиентов/ })).toBeVisible();
+
+    // Открепить и переименовать папку через её меню.
+    await pinned()
+      .getByRole('button', { name: /Релиз 2\.0/ })
+      .click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Открепить' }).click();
+    await expect(pinned()).toHaveCount(0);
+    await history().getByRole('button', { name: 'Действия с папкой «Клиенты»' }).click();
+    await page.getByRole('menuitem', { name: 'Переименовать' }).click();
+    await name().fill('Заказчики');
+    await name().press('Enter');
+    const renamed = history().getByRole('region', { name: 'Папка «Заказчики»' });
+    await expect(renamed.locator('.side-folder-count')).toHaveText('2');
+
+    // Удалить папку: записи возвращаются в историю, сами чаты не удаляются.
+    await history().getByRole('button', { name: 'Действия с папкой «Заказчики»' }).click();
+    await page.getByRole('menuitem', { name: 'Удалить папку' }).click();
+    await page.getByRole('menuitem', { name: /Удалить папку\?/ }).click();
+    await expect(renamed).toHaveCount(0);
+    for (const t of titles) await expect(row(t)).toBeVisible();
+    expect(fs.existsSync(path.join(dir, 'f0.json'))).toBe(true);
     expect(l.errors).toEqual([]);
   } finally {
     await quit(l);
@@ -1646,6 +1741,30 @@ test('чат: «Изменения» — кусок файла в индекс, 
     await expect(dlg.getByRole('button', { name: 'Открыть PR' })).toBeDisabled();
     await dlg.getByRole('button', { name: 'Отмена' }).click();
     await expect(dlg).toHaveCount(0);
+    expect(l.errors).toEqual([]);
+  } finally {
+    await quit(l);
+    box.cleanup();
+  }
+});
+
+test('чат: «Изменения», открытые во время ответа агента, сразу показывают файлы — без «Обновить»', async () => {
+  const box = makeSandbox({ delayMs: 15_000 });
+  const l = await launch(box);
+  const { page } = l;
+  try {
+    await page.getByRole('button', { name: 'Проекты' }).click();
+    await openRepoProject(page);
+    await page.getByRole('button', { name: 'Чат', exact: true }).click();
+    fs.writeFileSync(path.join(box.repo, 'src/math.js'), 'export const add = (a, b) => a - b;\n');
+    const input = page.locator('.chat-compose textarea');
+    await input.fill('посмотри math.js');
+    await input.press('Enter');
+    const rail = page.getByRole('complementary', { name: 'Панель чата' });
+    await rail.getByRole('button', { name: /^Изменения/ }).click();
+    await expect(page.locator('.chat-code .code-at')).toContainText('агент работает');
+    await expect(page.locator('.chat-code .diff-files').getByRole('button', { name: /math\.js/ })).toBeVisible();
+    await expect(page.locator('.chat-code .code-at')).toContainText(/^на \d\d:\d\d · агент работает/);
     expect(l.errors).toEqual([]);
   } finally {
     await quit(l);
