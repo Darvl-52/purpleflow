@@ -1,5 +1,12 @@
 import { createPortal } from 'react-dom';
-import { useEffect, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import {
+  useEffect,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from 'react';
 import { ChatDesignPane } from './ChatDesign';
 import {
   Activity,
@@ -45,8 +52,10 @@ import { FileMenu, type FileMenuItem } from '../components/diff/FileMenu';
 import { Button, Empty } from '../components/ui';
 import { bridge, cleanErr } from '../lib/api';
 import { when } from '../lib/format';
+import { paneLabel, type PaneId } from '../lib/shortcuts';
+import { onPane } from '../lib/shortcutBus';
 
-export type ChatPane = 'session' | 'files' | 'code' | 'git' | 'run' | 'browser' | 'terminal' | 'design';
+export type ChatPane = PaneId;
 
 /** Изменённые файлы проекта чата — счётчик на кнопке «Код»; обновляется после каждого хода агента. */
 export function useChatChanged(chat: ChatFile | null, busy: boolean): string[] | null {
@@ -341,9 +350,26 @@ export function ChatSideRail({
           },
         ]),
   ];
-  const sessionTip = ctx
-    ? `Сессия · контекст ${ctx.pct != null ? `${ctx.pct}% окна` : `${Math.round(ctx.used / 1000)} тыс. токенов`}`
-    : 'Сессия';
+  const mac = bridge.platform === 'darwin';
+  const withKey = (label: string, p: ChatPane) => `${label} (${paneLabel(p, mac)})`;
+  const sessionTip = withKey(
+    ctx ? `Сессия · контекст ${ctx.pct != null ? `${ctx.pct}% окна` : `${Math.round(ctx.used / 1000)} тыс. токенов`}` : 'Сессия',
+    'session',
+  );
+  // ⌘1…⌘8: та же кнопка, что мышью, — открыть вкладку, повторно — закрыть. Вкладки, которой в этом чате нет, клавиша не трогает.
+  const here = new Set<ChatPane>(['session', ...items.map((it) => it.id)]);
+  const latest = useRef({ here, active, onOpen });
+  latest.current = { here, active, onOpen };
+  useEffect(
+    () =>
+      onPane((p) => {
+        const { here, active, onOpen } = latest.current;
+        if (!here.has(p)) return;
+        setTip(null);
+        onOpen(active === p ? null : p);
+      }),
+    [],
+  );
   return (
     <aside className="run-main chat-side is-collapsed" aria-label="Панель чата">
       <button
@@ -369,9 +395,9 @@ export function ChatSideRail({
             className={`chat-rail-tab ${active === it.id ? 'is-on' : ''}`}
             aria-label={it.label}
             aria-pressed={active === it.id}
-            onMouseEnter={(e) => showTip(it.label, e.currentTarget)}
+            onMouseEnter={(e) => showTip(withKey(it.label, it.id), e.currentTarget)}
             onMouseLeave={() => setTip(null)}
-            onFocus={(e) => showTip(it.label, e.currentTarget)}
+            onFocus={(e) => showTip(withKey(it.label, it.id), e.currentTarget)}
             onBlur={() => setTip(null)}
             onClick={() => {
               setTip(null);

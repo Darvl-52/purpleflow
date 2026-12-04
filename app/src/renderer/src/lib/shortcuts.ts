@@ -38,6 +38,30 @@ export const SHORTCUTS: Shortcut[] = [
   { id: 'toggleSidebar', title: 'Скрыть или показать панель', group: 'Навигация', combos: [{ mod: true, code: 'KeyB' }] },
 ];
 
+/** Вкладки правой панели чата. */
+export type PaneId = 'session' | 'files' | 'code' | 'git' | 'run' | 'browser' | 'terminal' | 'design';
+
+/**
+ * ⌘1…⌘8 — вкладки правой панели чата в порядке полосы. Цифра закреплена за вкладкой, а не за местом:
+ * в чате без проекта «Изменений», «Git» и «Запуска» нет, но «Терминал» всё равно ⌘7.
+ */
+export const PANE_SHORTCUTS: { pane: PaneId; title: string; code: string }[] = [
+  { pane: 'session', title: 'Сессия', code: 'Digit1' },
+  { pane: 'files', title: 'Файлы', code: 'Digit2' },
+  { pane: 'code', title: 'Изменения', code: 'Digit3' },
+  { pane: 'git', title: 'Git', code: 'Digit4' },
+  { pane: 'run', title: 'Запуск приложения', code: 'Digit5' },
+  { pane: 'browser', title: 'Браузер', code: 'Digit6' },
+  { pane: 'terminal', title: 'Терминал', code: 'Digit7' },
+  { pane: 'design', title: 'Макет', code: 'Digit8' },
+];
+
+/** Подпись сочетания вкладки панели: ⌘3 или Ctrl+3. */
+export function paneLabel(pane: PaneId, mac: boolean): string {
+  const s = PANE_SHORTCUTS.find((x) => x.pane === pane);
+  return s ? comboLabel({ mod: true, code: s.code }, mac) : '';
+}
+
 /** Клавиши, которые работают на своих экранах, — только для справки. */
 export const CONTEXT_SHORTCUTS: { keys: (mac: boolean) => string; title: string; where: string }[] = [
   { keys: (m) => (m ? '⌘↵' : 'Ctrl+Enter'), title: 'Запустить задачу, утвердить план или принять результат', where: 'Задача' },
@@ -80,11 +104,17 @@ export function matchShortcut(e: KeyLike): ShortcutId | null {
   return null;
 }
 
+/** Какая вкладка панели чата нажата (⌘1…⌘8, без Shift); null — не она. */
+export function matchPane(e: KeyLike): PaneId | null {
+  if (e.altKey || e.repeat || e.shiftKey || !(e.metaKey || e.ctrlKey)) return null;
+  return PANE_SHORTCUTS.find((s) => s.code === e.code)?.pane ?? null;
+}
+
 /**
  * Где сочетание оставить месту ввода. Редактор кода (Monaco) сам владеет ⌘K и ⌘/ (аккорды, комментарий);
  * терминал на Windows и Linux — всеми Ctrl-сочетаниями (Ctrl+K, Ctrl+N, Ctrl+B — клавиши шелла).
  */
-export function yieldsTo(target: Element | null, id: ShortcutId, mac: boolean, ctrl: boolean): boolean {
+export function yieldsTo(target: Element | null, id: ShortcutId | 'pane', mac: boolean, ctrl: boolean): boolean {
   if (!target) return false;
   if (target.closest('.xterm') && (!mac || ctrl)) return true;
   if (target.closest('.monaco-editor') && (id === 'palette' || id === 'help')) return true;

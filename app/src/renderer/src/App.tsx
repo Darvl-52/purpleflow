@@ -20,9 +20,9 @@ import { dropChat, getAllChatWebIds, isRunOwner } from './lib/chatWeb';
 import { dropChatTerminals, getAllTermChatIds } from './lib/terminals';
 import { CommandPalette } from './components/CommandPalette';
 import { ShortcutsHelp } from './components/ShortcutsHelp';
-import { contextProject, matchShortcut, yieldsTo, type ShortcutId } from './lib/shortcuts';
+import { contextProject, matchPane, matchShortcut, yieldsTo, type ShortcutId } from './lib/shortcuts';
 import { requestHistorySearch } from './lib/historySearch';
-import { onShortcut } from './lib/shortcutBus';
+import { onShortcut, triggerPane } from './lib/shortcutBus';
 
 const SIDEBAR_KEY = 'purpleflow.sidebarCollapsed';
 
@@ -111,11 +111,21 @@ export function App() {
     if (onboarding) return;
     const mac = bridge.platform === 'darwin';
     const onKey = (e: KeyboardEvent) => {
-      const id = matchShortcut(e);
-      if (!id || yieldsTo(e.target instanceof Element ? e.target : null, id, mac, e.ctrlKey)) return;
+      const target = e.target instanceof Element ? e.target : null;
       // Чужое модальное окно (диалог подписки, подтверждение) — клавиши окна не уводят из-под него.
       // ⌘B работает и над ним, как раньше: диалог из боковой панели закрывается вместе с ней.
       const modal = document.querySelector('[aria-modal]:not(.palette):not(.keys-help), dialog[open]');
+      // ⌘1…⌘8 — вкладки правой панели чата; откроет их полоса, если она на экране.
+      const pane = matchPane(e);
+      if (pane) {
+        if (modal || yieldsTo(target, 'pane', mac, e.ctrlKey)) return;
+        e.preventDefault();
+        setOverlay(null);
+        triggerPane(pane);
+        return;
+      }
+      const id = matchShortcut(e);
+      if (!id || yieldsTo(target, id, mac, e.ctrlKey)) return;
       if (modal && id !== 'help' && id !== 'toggleSidebar') return;
       e.preventDefault();
       // Палитра и справка закрываются, когда действие уводит на другой экран.

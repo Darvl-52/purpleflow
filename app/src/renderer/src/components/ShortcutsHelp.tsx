@@ -3,7 +3,7 @@ import { X } from 'lucide-react';
 import { useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { bridge } from '../lib/api';
-import { comboLabel, CONTEXT_SHORTCUTS, SHORTCUTS, type Shortcut } from '../lib/shortcuts';
+import { comboLabel, CONTEXT_SHORTCUTS, PANE_SHORTCUTS, paneLabel, SHORTCUTS, type Shortcut } from '../lib/shortcuts';
 import { useDialogClose } from '../lib/useDialogClose';
 
 export function ShortcutsHelp({ onClose: closeNow }: { onClose: () => void }) {
@@ -49,6 +49,19 @@ export function ShortcutsHelp({ onClose: closeNow }: { onClose: () => void }) {
               </dl>
             </section>
           ))}
+          <section className="keys-section" aria-label="Панель чата">
+            <h3>Панель чата</h3>
+            <dl>
+              {PANE_SHORTCUTS.map((s) => (
+                <div key={s.pane} className="keys-row">
+                  <dt>{s.title}</dt>
+                  <dd>
+                    <kbd>{paneLabel(s.pane, mac)}</kbd>
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          </section>
           <section className="keys-section keys-context" aria-label="На экранах">
             <h3>На экранах</h3>
             <dl>

@@ -1,6 +1,18 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { comboLabel, contextProject, matchesQuery, matchShortcut, shortcutLabel, SHORTCUTS, withShortcut, yieldsTo } from './shortcuts';
+import {
+  comboLabel,
+  contextProject,
+  matchesQuery,
+  matchPane,
+  matchShortcut,
+  PANE_SHORTCUTS,
+  paneLabel,
+  shortcutLabel,
+  SHORTCUTS,
+  withShortcut,
+  yieldsTo,
+} from './shortcuts';
 
 const key = (code: string, o: { mod?: boolean; ctrl?: boolean; shift?: boolean; alt?: boolean; key?: string; repeat?: boolean } = {}) => ({
   code,
@@ -81,4 +93,22 @@ test('matchesQuery: все слова, без учёта регистра и «�
   assert.ok(matchesQuery('Ёлка в проекте', 'елка'));
   assert.ok(!matchesQuery('Новый чат', 'новый задача'));
   assert.ok(matchesQuery('что угодно', '  '));
+});
+
+test('matchPane: ⌘1…⌘8 — вкладки панели чата, цифра закреплена за вкладкой', () => {
+  assert.equal(matchPane(key('Digit1', { mod: true })), 'session');
+  assert.equal(matchPane(key('Digit3', { ctrl: true })), 'code');
+  assert.equal(matchPane(key('Digit7', { mod: true })), 'terminal');
+  assert.equal(matchPane(key('Digit8', { mod: true })), 'design');
+  // Без модификатора, с Shift или Alt, автоповтор, ⌘9 — не наше.
+  assert.equal(matchPane(key('Digit2')), null);
+  assert.equal(matchPane(key('Digit2', { mod: true, shift: true })), null);
+  assert.equal(matchPane(key('Digit2', { mod: true, alt: true })), null);
+  assert.equal(matchPane(key('Digit2', { mod: true, repeat: true })), null);
+  assert.equal(matchPane(key('Digit9', { mod: true })), null);
+  // Цифры не пересекаются с сочетаниями окна.
+  for (const p of PANE_SHORTCUTS) assert.equal(matchShortcut(key(p.code, { mod: true })), null);
+  assert.equal(new Set(PANE_SHORTCUTS.map((p) => p.code)).size, PANE_SHORTCUTS.length);
+  assert.equal(paneLabel('git', true), '⌘4');
+  assert.equal(paneLabel('git', false), 'Ctrl+4');
 });

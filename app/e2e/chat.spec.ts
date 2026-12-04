@@ -533,7 +533,7 @@ test('Git (просмотр): ветки, история с графом и ди
     await expect(page.locator('.chat-msg.is-assistant')).toBeVisible();
     const gitRail = page.getByRole('navigation', { name: 'Вкладки панели' }).getByRole('button', { name: 'Git' });
     await gitRail.hover();
-    await expect(page.getByRole('tooltip', { name: 'Git', exact: true })).toBeVisible();
+    await expect(page.getByRole('tooltip', { name: /^Git \((⌘|Ctrl\+)4\)$/ })).toBeVisible();
     await gitRail.click();
     const sideLog = page.locator('.chat-side').getByRole('list', { name: 'История коммитов' });
     await expect(sideLog.getByRole('listitem')).toHaveCount(4);
@@ -1030,6 +1030,19 @@ test('клавиатура: палитра команд, справка по к�
     await expect(palette).toBeHidden();
     await expect(row).toHaveClass(/is-on/);
 
+    // ⌘2 — вкладка «Файлы» в панели чата, ещё раз — закрыть. ⌘3 («Изменения») в чате без проекта ничего не делает.
+    const rail = page.getByRole('complementary', { name: 'Панель чата' });
+    const files = rail.getByRole('button', { name: 'Файлы чата' });
+    await page.keyboard.press(`${mod}+2`);
+    await expect(files).toHaveAttribute('aria-pressed', 'true');
+    await page.keyboard.press(`${mod}+2`);
+    await expect(files).toHaveAttribute('aria-pressed', 'false');
+    await page.keyboard.press(`${mod}+3`);
+    await expect(rail.getByRole('button', { pressed: true })).toHaveCount(0);
+    await page.keyboard.press(`${mod}+1`);
+    await expect(rail.getByRole('button', { name: 'Сессия' })).toHaveAttribute('aria-pressed', 'true');
+    await page.keyboard.press(`${mod}+1`);
+
     // Стрелками — к вкладке настроек.
     await page.keyboard.press(`${mod}+k`);
     await input.fill('настройки модели');
@@ -1052,7 +1065,9 @@ test('клавиатура: палитра команд, справка по к�
     const help = page.getByRole('dialog', { name: 'Горячие клавиши' });
     await expect(help).toContainText('Новая задача');
     await expect(help).toContainText('Отметить файл просмотренным');
-    if (process.env.PURPLEFLOW_SHOTS) await page.screenshot({ path: path.join(box.root, '..', 'pf-keys-help.png') });
+    await expect(help.getByRole('region', { name: 'Панель чата' })).toContainText('Терминал');
+    if (process.env.PURPLEFLOW_SHOTS)
+      await page.screenshot({ path: path.join(box.root, '..', 'pf-keys-help.png'), animations: 'disabled' });
     await page.keyboard.press('Escape');
     await expect(help).toBeHidden();
     // Справка открывается и кнопкой в панели.
