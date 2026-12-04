@@ -48,10 +48,10 @@ function makeCore(
 }
 
 /** Ждём, пока ход чата закончится. */
-async function untilIdle(core: Orchestrator, id: string, { waitForTitle = false } = {}): Promise<ChatFile> {
+async function untilIdle(core: Orchestrator, id: string): Promise<ChatFile> {
   for (let i = 0; i < 200; i++) {
     const c = (await core.getChat(id))!;
-    if (!c.busy && !c.chat.messages.some((m) => m.pending) && (!waitForTitle || !c.chat.titling)) return c.chat;
+    if (!c.busy && !c.chat.messages.some((m) => m.pending)) return c.chat;
     await new Promise((r) => setTimeout(r, 25));
   }
   throw new Error('ход чата не закончился');
@@ -915,7 +915,10 @@ test('чат: название — сразу по первому сообщен
   const failing = makeCore({ claude: async () => ({ ok: false, text: '', usage: emptyUsage(), error: 'нет сети' }) }, { chatTitles: true });
   const broken = await failing.createChat({ agent: 'claude' });
   await failing.sendChat(broken.id, 'упадёт');
-  const after = await untilIdle(failing, broken.id, { waitForTitle: true });
+  await untilIdle(failing, broken.id);
+  // Ранний запрос названия идёт параллельно с ходом и может закончиться позже него.
+  for (let i = 0; i < 100 && (await failing.getChat(broken.id))!.chat.titling; i++) await new Promise((r) => setTimeout(r, 20));
+  const after = (await failing.getChat(broken.id))!.chat;
   assert.equal(after.titling, undefined);
   assert.equal(after.title, 'упадёт');
 

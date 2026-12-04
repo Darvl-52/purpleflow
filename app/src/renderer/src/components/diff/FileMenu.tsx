@@ -97,6 +97,17 @@ export function FileMenu({
         role="menu"
         aria-label={title}
         style={{ left: pos.x, top: pos.y }}
+        // Стрелки, Home и End — по пунктам меню по кругу: с клавиатуры доступен любой пункт, а не только первый.
+        onKeyDown={(e) => {
+          if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
+          const all = [...(box.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)') ?? [])];
+          if (!all.length) return;
+          e.preventDefault();
+          const at = all.indexOf(document.activeElement as HTMLButtonElement);
+          const next =
+            e.key === 'Home' ? 0 : e.key === 'End' ? all.length - 1 : (at + (e.key === 'ArrowDown' ? 1 : -1) + all.length) % all.length;
+          all[next].focus();
+        }}
       >
         <div className="file-menu-title" title={title}>
           {title}

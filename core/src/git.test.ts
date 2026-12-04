@@ -429,9 +429,9 @@ test('ветки: переключение, origin/x — на локальную
   fs.writeFileSync(path.join(remote, 'a.txt'), 'shared\n');
   g(remote, 'commit', '-qam', 'shared');
   g(remote, 'checkout', '-q', 'main');
-  g(root, 'clone', '-q', remote, dir);
-  // На Windows git по умолчанию отдаёт файлы с CRLF — сравниваем содержимое как записали.
-  g(dir, 'config', 'core.autocrlf', 'false');
+  // На Windows git по умолчанию отдаёт файлы с CRLF — сравниваем содержимое как записали. Настройка — при клонировании:
+  // выставленная после него, она делала уже выгруженные с CRLF файлы «изменёнными», и первое же переключение падало.
+  g(root, 'clone', '-q', '-c', 'core.autocrlf=false', remote, dir);
   const git = new Git('git', process.env);
 
   // Удалённая ветка без локальной — создаётся локальная и отслеживает origin.

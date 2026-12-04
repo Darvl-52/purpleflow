@@ -74,6 +74,8 @@ test('история: меню задачи подтверждает удале�
   const item = menu.getByRole('menuitem', { name: 'Удалить', exact: true });
 
   await row.click({ button: 'right' });
+  await expect(menu.getByRole('menuitem', { name: 'Закрепить' })).toBeFocused();
+  await page.keyboard.press('End');
   await expect(item).toBeFocused();
   await expect(home).toBeVisible();
   if (process.env.PURPLEFLOW_SHOTS) {

@@ -232,6 +232,8 @@ export const CORE_METHODS: Record<CoreMethod, true> = {
   askManager: true,
   getManagerImage: true,
   resolveManagerAction: true,
+  getHistoryOrg: true,
+  saveHistoryOrg: true,
   listChats: true,
   getChat: true,
   createChat: true,

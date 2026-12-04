@@ -3,7 +3,11 @@ import {
   Bug,
   CalendarDays,
   ChevronDown,
+  ChevronRight,
+  Folder,
   FolderGit2,
+  FolderInput,
+  FolderMinus,
   FolderPlus,
   Gift,
   Keyboard,
@@ -11,9 +15,13 @@ import {
   LayoutGrid,
   LayoutList,
   MessageSquare,
+  MoreHorizontal,
   PanelLeftClose,
   PanelLeftOpen,
   PenTool,
+  Pencil,
+  Pin,
+  PinOff,
   Plus,
   Rocket,
   Search,
@@ -22,7 +30,7 @@ import {
   Workflow,
   X,
 } from 'lucide-react';
-import type { ChatSummary, ProjectListItem, RunFile, RunSummary } from '@purpleflow/core';
+import type { ChatSummary, HistoryFolder, HistoryOrg, ProjectListItem, RunFile, RunSummary } from '@purpleflow/core';
 import { useActions, useStore } from '../lib/store';
 import { shortPath, when } from '../lib/format';
 import { MODES } from '../lib/stages';
@@ -35,11 +43,24 @@ import { UpdateButton, updatePending } from './WhatsNew';
 import { PillTabs } from './PillTabs';
 import { ChatTitleText } from './ChatTitle';
 import { Select } from './Dropdown';
-import { FileMenu } from './diff/FileMenu';
+import { FileMenu, type FileMenuItem } from './diff/FileMenu';
 import { DeleteRunPrompt } from './DeleteRunPrompt';
 import { onHistorySearch } from '../lib/historySearch';
 import { triggerShortcut } from '../lib/shortcutBus';
 import { shortcutLabel, withShortcut, type ShortcutId } from '../lib/shortcuts';
+import {
+  addFolder,
+  arrange,
+  EMPTY_ORG,
+  forget,
+  historyKey,
+  moveTo,
+  newFolderId,
+  removeFolder,
+  renameFolder,
+  setPinned,
+  toggleFolder,
+} from '../lib/historyOrg';
 
 const STATUS_WORD: Record<RunSummary['status'], string> = {
   queued: 'в очереди',
@@ -63,14 +84,27 @@ type Item = { kind: 'run'; at: string; run: RunSummary } | { kind: 'chat'; at: s
 
 type HistoryTarget = { kind: Item['kind']; id: string; title: string; design?: boolean };
 type HistoryMenu = HistoryTarget & { at: { x: number; y: number }; trigger: HTMLButtonElement };
-type HistoryOverlay = { menu: HistoryMenu; menuKey: number } | { run: RunFile; trigger: HTMLButtonElement } | { error: string };
+type FolderMenu = { folder: HistoryFolder; at: { x: number; y: number }; trigger: HTMLButtonElement };
+type HistoryOverlay =
+  | { menu: HistoryMenu; menuKey: number }
+  | { folderMenu: FolderMenu; menuKey: number }
+  | { run: RunFile; trigger: HTMLButtonElement }
+  | { error: string };
 type OpenHistoryMenu = (menu: HistoryMenu) => void;
+
+/** Перетаскивание записи истории на папку или «Закреплённые»: в данных — ключ записи. */
+const DRAG_MIME = 'application/x-purpleflow-history';
 
 function historyMenuHandlers(
   target: HistoryTarget,
   open: OpenHistoryMenu,
-): Pick<ButtonHTMLAttributes<HTMLButtonElement>, 'onContextMenu' | 'onKeyDown'> {
+): Pick<ButtonHTMLAttributes<HTMLButtonElement>, 'onContextMenu' | 'onKeyDown' | 'draggable' | 'onDragStart'> {
   return {
+    draggable: true,
+    onDragStart: (e) => {
+      e.dataTransfer.setData(DRAG_MIME, historyKey(target.kind, target.id));
+      e.dataTransfer.effectAllowed = 'move';
+    },
     onContextMenu: (e) => {
       e.preventDefault();
       open({ ...target, trigger: e.currentTarget, at: { x: e.clientX, y: e.clientY } });
@@ -90,13 +124,33 @@ const GROUP_KEY = 'purpleflow.sideGroupBy';
 const PAGE = 60;
 const NO_PROJECT = 'Без проекта';
 
-/** История: прогоны и чаты вместе. Сначала прогоны, ждущие решения человека, остальное — по дням или по проектам. */
-function groupItems(runs: RunSummary[], chats: ChatSummary[], by: GroupBy = 'date') {
+type Section = {
+  id: string;
+  title: string;
+  kind: 'waiting' | 'pinned' | 'folder' | 'plain';
+  folder?: HistoryFolder;
+  items: Item[];
+  /** Сколько записей в разделе: у свёрнутой папки items пуст, а число видно в заголовке. */
+  count: number;
+};
+
+const itemKey = (it: Item) => (it.kind === 'run' ? historyKey('run', it.run.id) : historyKey('chat', it.chat.id));
+
+/**
+ * История: прогоны и чаты вместе. Сначала прогоны, ждущие решения человека, потом закреплённые, потом папки,
+ * остальное — по дням или по проектам. Внутри каждого раздела — свежие сверху.
+ */
+function groupItems(runs: RunSummary[], chats: ChatSummary[], by: GroupBy = 'date', org: HistoryOrg = EMPTY_ORG, showEmpty = false) {
   const waiting = runs.filter((r) => r.status === 'waiting');
   const rest: Item[] = [
     ...runs.filter((r) => r.status !== 'waiting').map((r) => ({ kind: 'run' as const, at: r.createdAt, run: r })),
     ...chats.map((c) => ({ kind: 'chat' as const, at: c.updatedAt, chat: c })),
   ].sort((a, b) => b.at.localeCompare(a.at));
+  const laid = arrange(
+    rest.map((it) => ({ key: itemKey(it), it })),
+    org,
+    showEmpty,
+  );
   const day = (iso: string) => new Date(iso).toDateString();
   const today = new Date();
   const yesterday = new Date(today);
@@ -110,36 +164,89 @@ function groupItems(runs: RunSummary[], chats: ChatSummary[], by: GroupBy = 'dat
     if (d > weekAgo) return 'На этой неделе';
     return 'Ранее';
   };
-  const groups: { title: string; items: Item[] }[] = [];
-  if (waiting.length) groups.push({ title: 'Ждут вас', items: waiting.map((r) => ({ kind: 'run', at: r.createdAt, run: r })) });
+  const groups: Section[] = [];
+  if (waiting.length) {
+    const items = waiting.map((r): Item => ({ kind: 'run', at: r.createdAt, run: r }));
+    groups.push({ id: 'waiting', title: 'Ждут вас', kind: 'waiting', items, count: items.length });
+  }
+  if (laid.pinned.length)
+    groups.push({ id: 'pinned', title: 'Закреплённые', kind: 'pinned', items: laid.pinned.map((x) => x.it), count: laid.pinned.length });
+  for (const { folder, items } of laid.folders)
+    groups.push({
+      id: `folder:${folder.id}`,
+      title: folder.name,
+      kind: 'folder',
+      folder,
+      items: folder.collapsed ? [] : items.map((x) => x.it),
+      count: items.length,
+    });
+  const plainFrom = groups.length;
   // По проектам: группы — в порядке последней активности (список уже отсортирован), «Без проекта» — в конце.
   const projectLabel = (it: Item) => {
     const path = it.kind === 'run' ? it.run.projectPath : it.chat.projectPath;
     return path ? projectName(path) : NO_PROJECT;
   };
-  for (const it of rest) {
+  const plain: Section[] = [];
+  for (const { it } of laid.rest) {
     const t = by === 'project' ? projectLabel(it) : dateLabel(it.at);
-    const g = groups.find((x) => x.title === t);
-    if (g) g.items.push(it);
-    else groups.push({ title: t, items: [it] });
+    const g = plain.find((x) => x.title === t);
+    if (g) {
+      g.items.push(it);
+      g.count++;
+    } else plain.push({ id: `group:${t}`, title: t, kind: 'plain', items: [it], count: 1 });
   }
   if (by === 'project') {
-    const none = groups.findIndex((g) => g.title === NO_PROJECT);
-    if (none >= 0) groups.push(...groups.splice(none, 1));
+    const none = plain.findIndex((g) => g.title === NO_PROJECT);
+    if (none >= 0) plain.push(...plain.splice(none, 1));
   }
+  groups.splice(plainFrom, 0, ...plain);
   return groups;
 }
 
-/** Первые limit строк истории — по группам, без пустых групп. */
-function takeItems(groups: { title: string; items: Item[] }[], limit: number) {
-  const out: typeof groups = [];
+/** Первые limit строк истории — по разделам. Пустые и свёрнутые папки строк не занимают, но видны. */
+function takeItems(groups: Section[], limit: number) {
+  const out: Section[] = [];
   let left = limit;
   for (const g of groups) {
     if (left <= 0) break;
-    out.push({ title: g.title, items: g.items.slice(0, left) });
+    out.push({ ...g, items: g.items.slice(0, left) });
     left -= g.items.length;
   }
   return out;
+}
+
+/**
+ * Папки и закреплённые — в ядре (history-folders.json). Изменение видно сразу, запись на диск — следом, по очереди.
+ * До загрузки с диска изменения не принимаются: иначе пустое состояние затёрло бы сохранённое.
+ */
+function useHistoryOrg(onError: (message: string) => void) {
+  const [org, setOrg] = useState<HistoryOrg>(EMPTY_ORG);
+  const ref = useRef(org);
+  const loaded = useRef(false);
+  const saving = useRef<Promise<unknown>>(Promise.resolve());
+  const fail = useRef(onError);
+  fail.current = onError;
+  useEffect(() => {
+    void bridge.core
+      .getHistoryOrg()
+      .then((o) => {
+        ref.current = o;
+        setOrg(o);
+      })
+      .catch(() => {})
+      .finally(() => (loaded.current = true));
+  }, []);
+  const update = useCallback((fn: (o: HistoryOrg) => HistoryOrg) => {
+    if (!loaded.current) return;
+    const next = fn(ref.current);
+    if (next === ref.current) return;
+    ref.current = next;
+    setOrg(next);
+    saving.current = saving.current.then(() =>
+      bridge.core.saveHistoryOrg(next).catch((e: unknown) => fail.current(`Не удалось сохранить папки: ${cleanErr(e)}`)),
+    );
+  }, []);
+  return [org, update] as const;
 }
 
 const projectName = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
@@ -270,6 +377,56 @@ export function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle:
       /* без запоминания */
     }
   };
+  const [historyOverlay, setHistoryOverlay] = useState<HistoryOverlay | null>(null);
+  const [org, updateOrg] = useHistoryOrg((error) => setHistoryOverlay({ error }));
+  // Папка, которой сейчас меняют имя (только что созданная — сразу).
+  const [renaming, setRenaming] = useState<string | null>(null);
+  // Раздел, над которым тащат запись.
+  const [dropOn, setDropOn] = useState<string | null>(null);
+  useEffect(() => {
+    const end = () => setDropOn(null);
+    window.addEventListener('dragend', end);
+    return () => window.removeEventListener('dragend', end);
+  }, []);
+  const createFolder = (key?: string) => {
+    const id = newFolderId();
+    updateOrg((o) => {
+      const next = addFolder(o, 'Новая папка', id).org;
+      return key ? setPinned(moveTo(next, key, id), key, false) : next;
+    });
+    setRenaming(id);
+  };
+  // Куда бросили запись: в папку (и открепить — чтобы было видно, куда она легла), в «Закреплённые» или обратно в историю.
+  const dropZone = (s: Section) => {
+    if (s.kind === 'waiting') return {};
+    const apply = (key: string) =>
+      updateOrg((o) =>
+        s.kind === 'pinned'
+          ? setPinned(o, key, true)
+          : s.kind === 'folder' && s.folder
+            ? setPinned(moveTo(o, key, s.folder.id), key, false)
+            : setPinned(moveTo(o, key, null), key, false),
+      );
+    return {
+      onDragOver: (e: React.DragEvent) => {
+        if (!e.dataTransfer.types.includes(DRAG_MIME)) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'move';
+        if (dropOn !== s.id) setDropOn(s.id);
+      },
+      onDragLeave: (e: React.DragEvent) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropOn((d) => (d === s.id ? null : d));
+      },
+      onDrop: (e: React.DragEvent) => {
+        const key = e.dataTransfer.getData(DRAG_MIME);
+        setDropOn(null);
+        if (!key) return;
+        e.preventDefault();
+        apply(key);
+      },
+    };
+  };
+  const showEmptyFolders = !query.trim() && filter === 'all';
   const allGroups = useMemo(
     () =>
       groupItems(
@@ -283,14 +440,18 @@ export function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle:
                 matchesQuery(query, c.title, c.projectPath),
             ),
         groupBy,
+        org,
+        showEmptyFolders,
       ),
-    [state.runs, state.chats, filter, query, groupBy],
+    [state.runs, state.chats, filter, query, groupBy, org, showEmptyFolders],
   );
   // Длинная история рисуется частями: сначала PAGE строк, ещё PAGE — когда низ списка показался на экране.
   const [limit, setLimit] = useState(PAGE);
   useEffect(() => setLimit(PAGE), [filter, query, groupBy]);
   const total = useMemo(() => allGroups.reduce((n, g) => n + g.items.length, 0), [allGroups]);
   const groups = useMemo(() => takeItems(allGroups, limit), [allGroups, limit]);
+  // «Новая папка» и «По дате / По проектам» — в заголовке первой обычной группы: группировка касается только её.
+  const firstPlain = groups.findIndex((g) => g.kind === 'plain');
   const more = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const el = more.current;
@@ -328,11 +489,63 @@ export function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle:
   const mac = bridge.platform === 'darwin';
   const toggleTitle = withShortcut(`${collapsed ? 'Показать' : 'Скрыть'} панель`, 'toggleSidebar', mac);
   const [menu, setMenu] = useState(false);
-  const [historyOverlay, setHistoryOverlay] = useState<HistoryOverlay | null>(null);
   const historyMenuKey = useRef(0);
   const openHistoryMenu = useCallback((entry: HistoryMenu) => {
     setHistoryOverlay({ menu: entry, menuKey: ++historyMenuKey.current });
   }, []);
+  const openFolderMenu = (folderMenu: FolderMenu) => setHistoryOverlay({ folderMenu, menuKey: ++historyMenuKey.current });
+  const groupControls = (
+    <span className="side-group-tools">
+      <button
+        type="button"
+        className="side-group-tool"
+        aria-label="Новая папка"
+        title="Новая папка для чатов и задач"
+        onClick={() => createFolder()}
+      >
+        <FolderPlus size={13} />
+      </button>
+      <Select<GroupBy>
+        className="side-group-by"
+        value={groupBy}
+        ariaLabel="Группировать историю"
+        title="Группировать по дате или по проектам"
+        icon={groupBy === 'date' ? <CalendarDays size={12} /> : <FolderGit2 size={12} />}
+        minWidth={170}
+        options={[
+          { value: 'date', label: 'По дате', icon: <CalendarDays size={14} /> },
+          { value: 'project', label: 'По проектам', icon: <FolderGit2 size={14} /> },
+        ]}
+        onChange={setGroupBy}
+      />
+    </span>
+  );
+  // Пункты меню записи: закрепить, в папку, из папки — над «Удалить».
+  const placeItems = (m: HistoryMenu): FileMenuItem[] => {
+    const key = historyKey(m.kind, m.id);
+    const pinned = org.pinned.includes(key);
+    const inFolder = org.placed[key];
+    return [
+      {
+        id: 'pin',
+        label: pinned ? 'Открепить' : 'Закрепить',
+        icon: pinned ? <PinOff size={15} /> : <Pin size={15} />,
+        run: () => updateOrg((o) => setPinned(o, key, !pinned)),
+      },
+      ...org.folders
+        .filter((f) => f.id !== inFolder)
+        .map((f): FileMenuItem => ({
+          id: `to-${f.id}`,
+          label: `В папку «${f.name}»`,
+          icon: <FolderInput size={15} />,
+          run: () => updateOrg((o) => setPinned(moveTo(o, key, f.id), key, false)),
+        })),
+      { id: 'to-new', label: 'В новую папку', icon: <FolderPlus size={15} />, run: () => createFolder(key) },
+      ...(inFolder
+        ? [{ id: 'out', label: 'Убрать из папки', icon: <FolderMinus size={15} />, run: () => updateOrg((o) => moveTo(o, key, null)) }]
+        : []),
+    ];
+  };
   if (collapsed && historyOverlay) setHistoryOverlay(null);
   const create = (kind: 'task' | 'chat' | 'design') => {
     setMenu(false);
@@ -613,25 +826,36 @@ export function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle:
         {!state.runsLoaded && [0, 1, 2].map((i) => <div key={i} className="side-skel" style={{ animationDelay: `${i * 0.15}s` }} />)}
         {state.runsLoaded && groups.length === 0 && <p className="side-empty">{query.trim() ? 'Ничего не нашлось.' : EMPTY[filter]}</p>}
         {groups.map((g, i) => (
-          <section key={g.title} className={`side-group ${g.title === 'Ждут вас' ? 'is-attention' : ''}`}>
-            <div className="side-group-head">
-              <h4>{g.title}</h4>
-              {i === 0 && (
-                <Select<GroupBy>
-                  className="side-group-by"
-                  value={groupBy}
-                  ariaLabel="Группировать историю"
-                  title="Группировать по дате или по проектам"
-                  icon={groupBy === 'date' ? <CalendarDays size={12} /> : <FolderGit2 size={12} />}
-                  minWidth={170}
-                  options={[
-                    { value: 'date', label: 'По дате', icon: <CalendarDays size={14} /> },
-                    { value: 'project', label: 'По проектам', icon: <FolderGit2 size={14} /> },
-                  ]}
-                  onChange={setGroupBy}
-                />
-              )}
-            </div>
+          <section
+            key={g.id}
+            aria-label={g.kind === 'folder' ? `Папка «${g.title}»` : g.title}
+            className={`side-group is-${g.kind} ${g.kind === 'waiting' ? 'is-attention' : ''} ${dropOn === g.id ? 'is-drop' : ''}`}
+            {...dropZone(g)}
+          >
+            {g.kind === 'folder' && g.folder ? (
+              <FolderHead
+                folder={g.folder}
+                count={g.count}
+                renaming={renaming === g.folder.id}
+                onToggle={() => updateOrg((o) => toggleFolder(o, g.folder!.id))}
+                onRename={(name) => {
+                  setRenaming(null);
+                  if (name !== null) updateOrg((o) => renameFolder(o, g.folder!.id, name));
+                }}
+                onMenu={openFolderMenu}
+              />
+            ) : (
+              <div className="side-group-head">
+                <h4>
+                  {g.kind === 'pinned' && <Pin size={11} aria-hidden />}
+                  {g.title}
+                </h4>
+                {(i === firstPlain || (firstPlain < 0 && i === groups.length - 1 && g.kind !== 'folder')) && groupControls}
+              </div>
+            )}
+            {g.kind === 'folder' && !g.folder?.collapsed && g.count === 0 && (
+              <p className="side-folder-empty">Перетащите сюда чат или задачу — или «В папку» в меню записи</p>
+            )}
             {g.items.map((it) =>
               it.kind === 'run' ? (
                 <RunRow
@@ -653,6 +877,9 @@ export function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle:
             )}
           </section>
         ))}
+        {state.runsLoaded && groups.length > 0 && firstPlain < 0 && groups[groups.length - 1].kind === 'folder' && (
+          <div className="side-group-head side-group-tail">{groupControls}</div>
+        )}
         {total > limit && <div ref={more} className="side-more" aria-hidden />}
       </nav>
       {historyOverlay && 'menu' in historyOverlay && (
@@ -664,6 +891,7 @@ export function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle:
           returnFocus={historyOverlay.menu.trigger}
           onClose={() => setHistoryOverlay((current) => (current === historyOverlay ? null : current))}
           items={[
+            ...placeItems(historyOverlay.menu),
             {
               id: 'delete',
               label: 'Удалить',
@@ -680,6 +908,7 @@ export function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle:
                 try {
                   if (kind === 'chat') {
                     await bridge.core.deleteChat(id);
+                    updateOrg((o) => forget(o, historyKey('chat', id)));
                   } else {
                     const run = await bridge.core.getRun(id);
                     if (!run) throw new Error('Прогон не найден');
@@ -689,6 +918,32 @@ export function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle:
                   setHistoryOverlay((current) => (current === historyOverlay ? { error: cleanErr(e) } : current));
                 }
               },
+            },
+          ]}
+        />
+      )}
+      {historyOverlay && 'folderMenu' in historyOverlay && (
+        <FileMenu
+          key={historyOverlay.menuKey}
+          at={historyOverlay.folderMenu.at}
+          title={`Папка «${historyOverlay.folderMenu.folder.name}»`}
+          className="history-menu"
+          returnFocus={historyOverlay.folderMenu.trigger}
+          onClose={() => setHistoryOverlay((current) => (current === historyOverlay ? null : current))}
+          items={[
+            {
+              id: 'rename',
+              label: 'Переименовать',
+              icon: <Pencil size={15} />,
+              run: () => setRenaming(historyOverlay.folderMenu.folder.id),
+            },
+            {
+              id: 'delete-folder',
+              label: 'Удалить папку',
+              danger: true,
+              icon: <Trash2 size={15} />,
+              confirm: 'Удалить папку? Чаты и задачи останутся',
+              run: () => updateOrg((o) => removeFolder(o, historyOverlay.folderMenu.folder.id)),
             },
           ]}
         />
@@ -763,6 +1018,94 @@ export function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle:
         <LimitBars />
       </div>
     </aside>
+  );
+}
+
+/** Заголовок папки: свернуть или развернуть, число записей, меню (⋯, правая кнопка, Shift+F10); имя меняется прямо здесь. */
+function FolderHead({
+  folder,
+  count,
+  renaming,
+  onToggle,
+  onRename,
+  onMenu,
+}: {
+  folder: HistoryFolder;
+  count: number;
+  renaming: boolean;
+  onToggle: () => void;
+  /** null — передумали. */
+  onRename: (name: string | null) => void;
+  onMenu: (m: FolderMenu) => void;
+}) {
+  const done = useRef(false);
+  useEffect(() => {
+    done.current = false;
+  }, [renaming]);
+  const finish = (name: string | null) => {
+    if (done.current) return;
+    done.current = true;
+    onRename(name);
+  };
+  const toggle = useRef<HTMLButtonElement>(null);
+  const menuAt = (el: HTMLButtonElement, at?: { x: number; y: number }) => {
+    const r = el.getBoundingClientRect();
+    onMenu({ folder, trigger: toggle.current ?? el, at: at ?? { x: r.left, y: r.bottom } });
+  };
+  return (
+    <div className="side-group-head side-folder-head">
+      {renaming ? (
+        <input
+          className="side-folder-input"
+          aria-label="Название папки"
+          defaultValue={folder.name}
+          maxLength={60}
+          autoFocus
+          onFocus={(e) => e.currentTarget.select()}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') finish(e.currentTarget.value);
+            else if (e.key === 'Escape') {
+              e.stopPropagation();
+              finish(null);
+            }
+          }}
+          onBlur={(e) => finish(e.currentTarget.value)}
+        />
+      ) : (
+        <button
+          ref={toggle}
+          type="button"
+          className="side-folder-toggle"
+          aria-expanded={!folder.collapsed}
+          title={folder.collapsed ? 'Развернуть папку' : 'Свернуть папку'}
+          onClick={onToggle}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            menuAt(e.currentTarget, { x: e.clientX, y: e.clientY });
+          }}
+          onKeyDown={(e) => {
+            if (e.key !== 'ContextMenu' && !(e.shiftKey && e.key === 'F10')) return;
+            e.preventDefault();
+            menuAt(e.currentTarget);
+          }}
+        >
+          <ChevronRight size={12} className={`side-folder-chev ${folder.collapsed ? '' : 'is-open'}`} aria-hidden />
+          <Folder size={13} aria-hidden />
+          <span className="side-folder-name">{folder.name}</span>
+          <span className="side-folder-count">{count}</span>
+        </button>
+      )}
+      {!renaming && (
+        <button
+          type="button"
+          className="side-group-tool side-folder-more"
+          aria-label={`Действия с папкой «${folder.name}»`}
+          onClick={(e) => menuAt(e.currentTarget)}
+        >
+          <MoreHorizontal size={14} />
+        </button>
+      )}
+    </div>
   );
 }
 

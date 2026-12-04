@@ -465,10 +465,14 @@ function ChatCode({ chat, busy, onGit }: { chat: ChatFile; busy: boolean; onGit:
       setLoading(false);
     }
   };
-  // Ход агента закончился — код мог поменяться.
+  // Ход агента закончился — код мог поменяться. Вкладку открыли (или сменили чат) — показать сразу, даже пока агент
+  // отвечает: иначе до конца ответа или «Обновить» был только спиннер. Во время ответа сами не перечитываем.
   const done = busy ? 'busy' : chat.updatedAt;
+  const loadedFor = useRef<string | null>(null);
   useEffect(() => {
-    if (!busy) void load();
+    if (busy && loadedFor.current === chat.id) return;
+    loadedFor.current = chat.id;
+    void load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chat.id, done]);
 
@@ -821,7 +825,7 @@ function ChatCode({ chat, busy, onGit }: { chat: ChatFile; busy: boolean; onGit:
           <span className="muted">Незакоммиченные изменения проекта</span>
         )}
         <span className="grow" />
-        {busy && <span className="muted code-at">агент работает — обновится после ответа</span>}
+        {busy && <span className="muted code-at">{at ? `на ${time(at)} · ` : ''}агент работает — обновится после ответа</span>}
         {at && !busy && <span className="code-at">в {time(at)}</span>}
         <Button
           tone="quiet"
