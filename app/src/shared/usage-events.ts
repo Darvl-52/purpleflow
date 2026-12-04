@@ -1,4 +1,4 @@
-import type { CoreCommand, CoreEvent, GateLimitInfo, RunFile } from '@purpleflow/core';
+import type { ChatFile, CoreCommand, CoreEvent, GateLimitInfo, RunFile } from '@purpleflow/core';
 import { presetOf } from './presets';
 
 /**
@@ -33,6 +33,35 @@ export const SETUP_FAIL_REASONS = ['auth', 'network', 'key', 'tools', 'check', '
 export type SetupStep = (typeof SETUP_STEPS)[number];
 export type SetupFailReason = (typeof SETUP_FAIL_REASONS)[number];
 
+/**
+ * Причина сбоя — категория вместо текста: текст ошибки может содержать пути, ключи и куски кода, его не отправляем.
+ * Признаки — те же, что у explainError в ядре: и его готовые сообщения, и сырой вывод CLI.
+ */
+export const FAILURE_KINDS = ['trial', 'auth', 'balance', 'rate_limit', 'model', 'network', 'timeout', 'other'] as const;
+export type FailureKind = (typeof FAILURE_KINDS)[number];
+
+const FAILURE_PATTERNS: [FailureKind, RegExp][] = [
+  ['trial', /пробном балансе/],
+  [
+    'auth',
+    /не авторизован|отклонил ключ|не подош[её]л|invalid api key|invalid x-api-key|authentication_error|unauthorized|\b401\b|not logged in|\/login|login required/,
+  ],
+  [
+    'balance',
+    /закончились токены|квота исчерпана|недостаточно (средств|токенов)|credit balance|insufficient|quota|billing|payment required|\b402\b|out of (tokens|credits)/,
+  ],
+  ['rate_limit', /лимит запросов|перегружена|rate.?limit|\b429\b|overloaded|\b529\b/],
+  ['model', /модель недоступна|model.*(not found|does not exist|not available|unsupported)|unknown model|invalid model/],
+  ['network', /нет соединения|enotfound|econnrefused|econnreset|network|fetch failed|connection error|getaddrinfo/],
+  ['timeout', /timed? ?out|etimedout|таймаут|время ожидания/],
+];
+
+export function failureKind(text: string | undefined): FailureKind {
+  const t = (text ?? '').toLowerCase();
+  for (const [kind, re] of FAILURE_PATTERNS) if (re.test(t)) return kind;
+  return 'other';
+}
+
 /** Событие настройки из окна: только известные шаги и причины, остальное отбрасывается. */
 export function usageFromSetup(step: unknown, reason?: unknown): UsageDraft | null {
   if (!(SETUP_STEPS as readonly unknown[]).includes(step)) return null;
@@ -47,7 +76,23 @@ export function usageFromSetup(step: unknown, reason?: unknown): UsageDraft | nu
  */
 export function usageFromCommand(cmd: CoreCommand): UsageDraft | null {
   if (cmd.type === 'run.pr') return { name: 'pr_created', props: { runId: cmd.runId } };
+  // Результат задачи влит: «Влить» в ветку или слияние открытого PR у провайдера — главный признак, что задача пригодилась.
+  if (cmd.type === 'run.merge') return { name: 'run_merged', props: { runId: cmd.runId, via: 'merge' } };
+  if (cmd.type === 'run.prMerge') return { name: 'run_merged', props: { runId: cmd.runId, via: 'pr' } };
   return null;
+}
+
+/**
+ * Работа через PurpleSchool включена или выключена в настройках: выключил — агенты идут через свою подписку или ключ,
+ * а не через баланс PurpleSchool. Событие — только на смену, повторное сохранение того же значения не пишется.
+ */
+export function usageFromProxyToggle(before: boolean, after: boolean): UsageDraft | null {
+  return before === after ? null : { name: 'proxy_toggled', props: { enabled: after } };
+}
+
+/** Вход в аккаунт PurpleSchool: логин или регистрация; onboarded — уже после первой настройки (из «Аккаунта», подсказки). */
+export function usageFromSignIn(via: 'login' | 'register', onboarded: boolean): UsageDraft {
+  return { name: 'account_signed_in', props: { via, onboarded } };
 }
 
 /** Ворота limit: причина, попытки и что их исчерпало. */
@@ -102,7 +147,7 @@ export function usageFromCoreEvent(e: CoreEvent): UsageDraft | null {
     case 'review.result':
       return { name: 'review_finished', props: { runId: e.runId, hasBlocking: e.result.blocking.length > 0 } };
     case 'stage.failed':
-      return { name: 'stage_failed', props: { runId: e.runId, stage: e.stage } };
+      return { name: 'stage_failed', props: { runId: e.runId, stage: e.stage, kind: failureKind(e.error) } };
     case 'run.finished':
       return e.status === 'finished' || e.status === 'stopped' || e.status === 'cancelled'
         ? { name: 'run_finished', props: { runId: e.runId, status: e.status, ...(e.reason ? { reason: e.reason } : {}) } }
@@ -112,6 +157,106 @@ export function usageFromCoreEvent(e: CoreEvent): UsageDraft | null {
   }
 }
 
+/**
+ * Предложения оплаты и входа: где показали и почему. Место и причина — из списков, как на сервере;
+ * shown — плашку увидели (один раз на плашку), click — нажали кнопку.
+ */
+export const CTA_PLACES = [
+  'chat_error',
+  'design_bubble',
+  'run_error',
+  'compose',
+  'sidebar',
+  'media_offer',
+  'media_settings',
+  'account',
+  'models',
+] as const;
+export const CTA_REASONS = ['balance', 'trial', 'auth', 'low', 'expiring', 'images', 'plans'] as const;
+export type CtaPlace = (typeof CTA_PLACES)[number];
+export type CtaReason = (typeof CTA_REASONS)[number];
+
+export function usageFromCta(action: unknown, place: unknown, reason: unknown): UsageDraft | null {
+  if (action !== 'shown' && action !== 'click') return null;
+  if (!(CTA_PLACES as readonly unknown[]).includes(place) || !(CTA_REASONS as readonly unknown[]).includes(reason)) return null;
+  return { name: action === 'shown' ? 'cta_shown' : 'cta_clicked', props: { place: place as string, reason: reason as string } };
+}
+
+/**
+ * Действие в чате, которое ядро успешно выполнило (вызов окна core:call): коммит, PR, задача из чата, новый макет.
+ * Аргументы — как у методов ядра; из них берётся только id чата и флаг отправки, текст не трогаем.
+ */
+export function usageFromChatCall(method: string, args: readonly unknown[]): UsageDraft | null {
+  const chatId = args[0];
+  if (method === 'newDesignFile') return { name: 'design_file_created' };
+  if (typeof chatId !== 'string' || !CHAT_ID.test(chatId)) return null;
+  if (method === 'chatCommit')
+    return { name: 'chat_commit', props: { chatId, push: Boolean((args[1] as { push?: boolean } | undefined)?.push) } };
+  if (method === 'chatOpenPr') return { name: 'chat_pr_created', props: { chatId } };
+  if (method === 'chatToTask') return { name: 'chat_to_task', props: { chatId } };
+  return null;
+}
+
+/** Как на сервере: id чата из createChat — `chat-<время base36>-<6 hex>`. */
+const CHAT_ID = /^chat-[0-9a-z]{1,12}-[0-9a-f]{6}$/;
+
+/**
+ * Ходы чата и «Дизайна» из событий ядра chat.updated: busy false → true — ход начался, true → false — кончился.
+ * Помнит только занятость чатов; по удалению чата забывает его.
+ */
+export class ChatUsageTracker {
+  private busy = new Map<string, boolean>();
+
+  update(e: CoreEvent, proxy: () => boolean): UsageDraft[] {
+    if (e.type === 'chat.deleted') {
+      this.busy.delete(e.chatId);
+      return [];
+    }
+    if (e.type !== 'chat.updated') return [];
+    const { chat, busy } = e;
+    const was = this.busy.get(chat.id) ?? false;
+    this.busy.set(chat.id, busy);
+    if (was === busy || !CHAT_ID.test(chat.id)) return [];
+    return [busy ? chatTurnStarted(chat, proxy()) : chatTurnFinished(chat)];
+  }
+}
+
+const surfaceOf = (chat: ChatFile) => (chat.design ? 'design' : 'chat');
+
+function chatTurnStarted(chat: ChatFile, proxy: boolean): UsageDraft {
+  const model = chat.model.trim() || 'default';
+  return {
+    name: 'chat_turn_started',
+    props: {
+      chatId: chat.id,
+      surface: surfaceOf(chat),
+      agent: chat.agent,
+      ...(MODEL_NAME.test(model) ? { model } : {}),
+      proxy,
+      project: Boolean(chat.projectPath),
+      first: chat.messages.filter((m) => m.role === 'user' && !m.queued).length <= 1,
+    },
+  };
+}
+
+function chatTurnFinished(chat: ChatFile): UsageDraft {
+  const answer = [...chat.messages].reverse().find((m) => m.role === 'assistant');
+  const status = answer?.stopped ? 'stopped' : answer?.error ? 'error' : 'ok';
+  const durationMs = answer?.durationMs;
+  return {
+    name: 'chat_turn_finished',
+    props: {
+      chatId: chat.id,
+      surface: surfaceOf(chat),
+      status,
+      ...(status === 'error' ? { kind: failureKind(answer?.error) } : {}),
+      ...(typeof durationMs === 'number' && durationMs >= 0 && durationMs <= 7 * 24 * 3600_000
+        ? { durationMs: Math.round(durationMs) }
+        : {}),
+    },
+  };
+}
+
 /** sent — принято; rejected — сервер отказал, повтор не поможет; failed — стоит повторить позже. */
 export type UsageSendResult = 'sent' | 'rejected' | 'failed';
 
@@ -119,6 +264,8 @@ export type UsageSendResult = 'sent' | 'rejected' | 'failed';
  * Белый список, который сервер уже принимает (automation до review/agy, gate_left, by, trigger и autopilot).
  * Новое поле сначала выкатывается на сервере; пока не выкатилось, пачку с ним сервер отклоняет целиком —
  * тогда событие уходит урезанным до этого списка, а не теряется вместе с соседями по пачке.
+ * Чат, «Дизайн» и stage_failed.kind (automation, 04.12.2026) сюда допишем, когда сервер с ними выкатится:
+ * до тех пор отклонённая пачка уходит без них, а не делится пополам до одиночных запросов.
  */
 const SERVER_RULES: Record<string, Record<string, true | readonly string[]>> = {
   app_opened: {},

@@ -158,6 +158,7 @@ const bridge: PurpleFlowBridge = {
   },
   testNotification: () => ipcRenderer.invoke('notify:test'),
   setupStep: (step, reason) => ipcRenderer.send('usage:setup', step, reason),
+  ctaUsage: (action, place, reason) => ipcRenderer.send('usage:cta', action, place, reason),
   update: {
     state: () => ipcRenderer.invoke('update:state'),
     onState(fn) {

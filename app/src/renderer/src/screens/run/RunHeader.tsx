@@ -25,8 +25,7 @@ import { tokens, usageTotal, when } from '../../lib/format';
 import { Lightbox } from './views/VisualView';
 import { bridge, cleanErr } from '../../lib/api';
 import { MergeCheckNote, useMergeCheck } from './MergeCheckNote';
-import { PLANS_URL } from '../../lib/trial';
-import { isBalanceError } from './util';
+import { BillingCard } from '../../components/BillingCta';
 
 /** Удаление прогона с подтверждением: worktree и данные приложения, ветка — по выбору. */
 export function DeleteRun({ run }: { run: RunFile }) {
@@ -103,13 +102,13 @@ export function Banner({ run }: { run: RunFile }) {
         <div className="banner-body">
           <strong>{failed ? 'Стадия остановлена из-за ошибки' : 'Прогон остановлен'}</strong>
           <p>{run.message}</p>
-          {failed && isBalanceError(run.message) && (
-            <p>
-              <a className="btn btn-primary" href={PLANS_URL} target="_blank" rel="noreferrer">
-                Пополнить
-              </a>{' '}
-              Пополните баланс или оформите подписку, затем нажмите «Продолжить» — стадия начнётся заново.
-            </p>
+          {failed && (
+            <BillingCard
+              error={run.message}
+              place="run_error"
+              dedupe={run.id}
+              retry="Затем нажмите «Продолжить» — стадия начнётся заново."
+            />
           )}
         </div>
       </div>

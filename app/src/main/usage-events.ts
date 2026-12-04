@@ -1,7 +1,10 @@
 import { app } from 'electron';
 import type { CoreCommand, CoreEvent, RunFile } from '@purpleflow/core';
 import {
+  ChatUsageTracker,
   UsageQueue,
+  usageFromChatCall,
+  usageFromCta,
   usageFromCommand,
   usageFromCoreEvent,
   usageFromRunStart,
@@ -50,6 +53,16 @@ export const recordUsageCommand = (cmd: CoreCommand) => record(usageFromCommand(
 export const recordUsageEvent = (e: CoreEvent) => record(usageFromCoreEvent(e));
 export const recordRunStart = (run: RunFile, proxy: boolean) => record(usageFromRunStart(run, proxy));
 export const recordSetup = (step: unknown, reason?: unknown) => record(usageFromSetup(step, reason));
+export const recordCta = (action: unknown, place: unknown, reason: unknown) => record(usageFromCta(action, place, reason));
+/** Готовое событие из shared/usage-events (вход, прокси, стартовый бонус). */
+export const recordDraft = (draft: Omit<UsageEvent, 'occurredAt'> | null) => record(draft);
+export const recordChatCall = (method: string, args: readonly unknown[]) => record(usageFromChatCall(method, args));
+
+const chats = new ChatUsageTracker();
+/** Ходы чата и «Дизайна»; proxy спрашивается только на старте хода. Трекер помнит занятость, даже когда статистика выключена. */
+export function recordChatEvent(e: CoreEvent, proxy: () => boolean) {
+  for (const draft of chats.update(e, proxy)) record(draft);
+}
 
 /** Писать ли статистику сейчас — чтобы не делать лишних запросов к ядру ради неё. */
 export const usageRecording = () => usageEventsActive() && usageEventsAllowed();

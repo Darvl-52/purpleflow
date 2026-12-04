@@ -6,7 +6,8 @@ import { Select } from './Dropdown';
 import { useStore } from '../lib/store';
 import { bridge } from '../lib/api';
 
-export const PLANS_URL = 'https://purpleschool.ru/ai-for-code';
+import { plansUrl } from '../lib/billing';
+import { trackCta } from '../lib/useBalance';
 
 type PeriodId = 'week' | 'month' | 'quarter' | 'year';
 const PERIODS: { id: PeriodId; label: string; bucket: UsageBucket }[] = [
@@ -197,7 +198,13 @@ export function AccountStats({ onSignIn }: { onSignIn: () => void }) {
           ) : (
             <span className="spinner" />
           )}
-          <a className="btn btn-primary stats-plan-btn" href={PLANS_URL} target="_blank" rel="noreferrer">
+          <a
+            className="btn btn-primary stats-plan-btn"
+            href={plansUrl('account', 'plans')}
+            target="_blank"
+            rel="noreferrer"
+            onClick={() => trackCta('click', 'account', 'plans')}
+          >
             <ExternalLink size={15} />
             <span>{plan ? 'Сменить тариф' : 'Выбрать подписку'}</span>
           </a>

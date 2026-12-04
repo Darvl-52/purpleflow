@@ -4,7 +4,8 @@ import { useState } from 'react';
 import { CreditCard, ImagePlus, LogIn } from 'lucide-react';
 import type { ChatOfferPart } from '@purpleflow/core';
 import { useStore } from '../lib/store';
-import { PLANS_URL } from './AccountStats';
+import { plansUrl } from '../lib/billing';
+import { trackCta } from '../lib/useBalance';
 import { Button } from './ui';
 
 export function MediaOfferCard({ offer }: { offer: ChatOfferPart['offer'] }) {
@@ -18,7 +19,13 @@ export function MediaOfferCard({ offer }: { offer: ChatOfferPart['offer'] }) {
           <strong>Нужна подписка PurpleSchool</strong>
           <p>Картинки рисуются за подписку или пакет: на балансе не хватило токенов или их нет. Неудачная генерация не списывается.</p>
         </div>
-        <a className="btn btn-primary" href={PLANS_URL} target="_blank" rel="noreferrer">
+        <a
+          className="btn btn-primary"
+          href={plansUrl('media_offer', 'images')}
+          target="_blank"
+          rel="noreferrer"
+          onClick={() => trackCta('click', 'media_offer', 'images')}
+        >
           Оформить подписку
         </a>
       </div>
