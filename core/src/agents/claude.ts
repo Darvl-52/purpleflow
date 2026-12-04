@@ -106,7 +106,20 @@ export function claudeInput(o: Pick<AgentRunOptions, 'prompt' | 'systemPrompt'>,
 export function claudeAuthOf(o: Pick<AgentRunOptions, 'env' | 'proxy' | 'claudeAuth'>): 'proxy' | 'login' | 'env' {
   if (o.proxy?.baseUrl) return 'proxy';
   if ((o.claudeAuth ?? 'login') === 'env') return 'env';
-  return o.env.ANTHROPIC_BASE_URL?.trim() ? 'env' : 'login';
+  const base = o.env.ANTHROPIC_BASE_URL?.trim();
+  // Адрес прокси PurpleSchool в шелл прописывает наш установщик. Прокси в приложении выключен — значит, человек выбрал
+  // свой вход Claude Code, а не наш прокси в обход галочки: такой адрес сторонним провайдером не считаем.
+  return base && !isPurpleSchoolProxy(base) ? 'env' : 'login';
+}
+
+/** Адрес AI-прокси PurpleSchool (в том числе со старым путём и /v1). */
+export function isPurpleSchoolProxy(url: string): boolean {
+  try {
+    const u = new URL(url);
+    return /(^|\.)purpleschool\.ru$/i.test(u.hostname) && /\/ai-proxy\//.test(u.pathname);
+  } catch {
+    return false;
+  }
 }
 
 export function claudeEnv(o: Pick<AgentRunOptions, 'env' | 'proxy' | 'claudeAuth' | 'media'>): NodeJS.ProcessEnv {
@@ -120,8 +133,10 @@ export function claudeEnv(o: Pick<AgentRunOptions, 'env' | 'proxy' | 'claudeAuth
     env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = '1';
   } else if (claudeAuthOf(o) === 'login') {
     // Без прокси — собственный вход Claude Code; случайный ключ из окружения перекрыл бы его.
+    // Адрес здесь либо пуст, либо наш прокси из шелла — без ключа он только сломал бы вход.
     delete env.ANTHROPIC_API_KEY;
     delete env.ANTHROPIC_AUTH_TOKEN;
+    delete env.ANTHROPIC_BASE_URL;
   }
   return env;
 }

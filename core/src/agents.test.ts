@@ -91,6 +91,22 @@ test('claudeEnv: прокси, собственный вход, ключ из о
   const login = claudeEnv({ env: { ANTHROPIC_API_KEY: 'mine', ANTHROPIC_AUTH_TOKEN: 'tok', PATH: '/bin' } });
   assert.equal(login.ANTHROPIC_API_KEY, undefined);
   assert.equal(login.ANTHROPIC_AUTH_TOKEN, undefined);
+  // Адрес нашего прокси из шелла (его пишет установщик) при выключенной галочке прокси — не сторонний провайдер:
+  // claude идёт через свой вход, кредиты PurpleSchool в обход галочки не тратятся.
+  const ours = {
+    ANTHROPIC_API_KEY: 'ppk',
+    ANTHROPIC_BASE_URL: 'https://app.purpleschool.ru/api-v2/public/ai-proxy/anthropic',
+    PATH: '/bin',
+  };
+  const own = claudeEnv({ env: ours });
+  assert.deepEqual([own.ANTHROPIC_API_KEY, own.ANTHROPIC_BASE_URL], [undefined, undefined]);
+  assert.equal(claudeEnv({ env: ours, claudeAuth: 'env' }).ANTHROPIC_API_KEY, 'ppk');
+  // Галочка прокси включена — как и раньше, адрес и ключ из настроек приложения поверх окружения.
+  const viaProxy = claudeEnv({ env: { ...ours, ANTHROPIC_AUTH_TOKEN: 'tok' }, proxy: PROXY });
+  assert.deepEqual(
+    [viaProxy.ANTHROPIC_BASE_URL, viaProxy.ANTHROPIC_API_KEY, viaProxy.ANTHROPIC_AUTH_TOKEN],
+    [PROXY.baseUrl, 'key', undefined],
+  );
   assert.equal(claudeEnv({ env, claudeAuth: 'env' }).ANTHROPIC_API_KEY, 'mine');
   assert.equal(env.CLAUDECODE, '1', 'исходное окружение не меняется');
 });
