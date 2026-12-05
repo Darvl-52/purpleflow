@@ -7,6 +7,7 @@ import { emptyUsage, type AgentResult, type AgentStep } from '../agents/common.j
 import { isImageFile } from '../files.js';
 import { Git } from '../git.js';
 import { imageDataUrl, writeFiles } from './attachments.js';
+import { chatDrewImages, mentionsReference, refsBlock, uploadRefs } from './mediarefs.js';
 import { mockupBlock, mockupMcp, mockupsIn } from './mockups.js';
 import type { Kernel } from '../kernel.js';
 import { resolveForge } from '../forge.js';
@@ -617,6 +618,11 @@ async function turn(k: Kernel, chat: ChatFile, batch: ChatMessage[], compact = f
     const mockups = chat.design || compact ? [] : (chat.mockups ?? []).filter((f) => fs.existsSync(f));
     const plainOthers = others.filter((f) => !/\.pen$/i.test(f));
     if (plainOthers.length) prompt += `\n\nПрикреплённые файлы (открой и прочитай):\n${plainOthers.map((f) => `- ${f}`).join('\n')}`;
+    // Фото как референсы generate_image: сервер берёт только ссылки — загружаем, когда их явно хотят пустить в генерацию.
+    if (media?.uploadUrl && images.length && (wantsImage(said) || mentionsReference(said) || chatDrewImages(prevMessages))) {
+      const cache = (chat.refUrls ??= {});
+      prompt += refsBlock(await uploadRefs(images, media.uploadUrl, cache));
+    }
     // @файлы и /скиллы из сообщения — отдельным блоком: CLI в неинтерактивном режиме их сами не разворачивают.
     const dirs = (chat.dirs ?? []).filter((d) => fs.existsSync(d));
     // Проект из нескольких репозиториев: чат идёт в основном, остальные участники — рядом, наравне с ним (#77).

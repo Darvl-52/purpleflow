@@ -281,6 +281,8 @@ export interface ChatFile {
   design?: ChatDesign;
   /** Макеты .pen, по которым верстают в обычном чате: агенту — MCP дизайна только на чтение. */
   mockups?: string[];
+  /** Приложенные картинки, уже загруженные на CDN PurpleSchool как референсы generate_image: путь → ссылка. */
+  refUrls?: Record<string, string>;
   createdAt: string;
   updatedAt: string;
   messages: ChatMessage[];

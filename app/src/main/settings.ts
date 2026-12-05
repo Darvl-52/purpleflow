@@ -6,7 +6,7 @@ import { enabledAgents, type AgentKind, type CoreSettings, type Efforts, type Ro
 import type { PublicSettings, SettingsPatch } from '../shared/ipc';
 import { DEFAULT_THEME, themeOf, type WindowTheme } from '../shared/themes';
 import { diagnosticsFrom } from './diagnostics';
-import { ACCOUNT_ENABLED, DEFAULT_PROXY, MEDIA_MCP_URL } from './provider';
+import { ACCOUNT_ENABLED, DEFAULT_PROXY, MEDIA_MCP_URL, MEDIA_UPLOAD_URL } from './provider';
 
 interface StoredSettings {
   toolPaths: CoreSettings['toolPaths'];
@@ -274,7 +274,7 @@ export function publicSettings(): PublicSettings {
 function mediaMcp(s: StoredSettings): CoreSettings['media'] {
   if (!ACCOUNT_ENABLED || !s.media.enabled || !s.account.tokenEnc) return undefined;
   const key = decryptKey(s.proxy.apiKeyEnc);
-  return key ? { url: MEDIA_MCP_URL, key } : undefined;
+  return key ? { url: MEDIA_MCP_URL, key, uploadUrl: MEDIA_UPLOAD_URL } : undefined;
 }
 
 /** Картинок нет — что предложить в чате на просьбу нарисовать: вход в PurpleSchool или включение в настройках. */
