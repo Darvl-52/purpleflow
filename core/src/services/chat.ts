@@ -621,7 +621,7 @@ async function turn(k: Kernel, chat: ChatFile, batch: ChatMessage[], compact = f
     // Фото как референсы generate_image: сервер берёт только ссылки — загружаем, когда их явно хотят пустить в генерацию.
     if (media?.uploadUrl && images.length && (wantsImage(said) || mentionsReference(said) || chatDrewImages(prevMessages))) {
       const cache = (chat.refUrls ??= {});
-      prompt += refsBlock(await uploadRefs(images, media.uploadUrl, cache));
+      prompt += refsBlock(await uploadRefs(images, { url: media.uploadUrl, key: media.key }, cache));
     }
     // @файлы и /скиллы из сообщения — отдельным блоком: CLI в неинтерактивном режиме их сами не разворачивают.
     const dirs = (chat.dirs ?? []).filter((d) => fs.existsSync(d));

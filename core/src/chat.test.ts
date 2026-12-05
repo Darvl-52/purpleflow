@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { Orchestrator } from './orchestrator.js';
 import { setChatWebBridge } from './webbridge.js';
 import { cleanTitle, wantsImage } from './services/chat.js';
+import { REF_TTL_MS, uploadRefs, type RefCacheEntry } from './services/mediarefs.js';
 import type { CoreSettings } from './types.js';
 import { claudeArgs } from './agents/claude.js';
 import { codexArgs } from './agents/codex.js';
@@ -1005,10 +1006,16 @@ test('чат: приложенные фото для generate_image загруж
     let body = '';
     req.on('data', (c) => (body += c));
     req.on('end', () => {
-      const name = /filename="([^"]+)"/.exec(body)?.[1] ?? '?';
+      // Как POST /mcp/references: поле file, ключ аккаунта в Authorization, в ответе — временная ссылка.
+      const name = /name="file"; filename="([^"]+)"/.exec(body)?.[1];
+      if (req.headers.authorization !== 'Bearer ppk_x' || !name) {
+        res.statusCode = 401;
+        return res.end('{}');
+      }
       uploads.push(name);
+      res.statusCode = 201;
       res.setHeader('Content-Type', 'application/json');
-      res.end(JSON.stringify({ urls: { original: `https://cdn.example/${uploads.length}-${name}` } }));
+      res.end(JSON.stringify({ url: `https://cdn.example/${uploads.length}-${name}` }));
     });
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
@@ -1024,7 +1031,7 @@ test('чат: приложенные фото для generate_image загруж
       }
       return { ok: true, text: 'ок', usage: emptyUsage() };
     };
-    const media = { url: 'https://app.purpleschool.ru/api-v2/mcp', key: 'ppk_x', uploadUrl: `http://127.0.0.1:${port}/files/upload-image` };
+    const media = { url: 'https://app.purpleschool.ru/api-v2/mcp', key: 'ppk_x', uploadUrl: `http://127.0.0.1:${port}/mcp/references` };
     const core = makeCore({ codex }, { settings: { media } });
     const c = await core.createChat({ agent: 'codex' });
     const png = { name: 'shirt.png', data: new Uint8Array([137, 80, 78, 71]) };
@@ -1054,6 +1061,30 @@ test('чат: приложенные фото для generate_image загруж
     await core.sendChat(c.id, 'и эту', [{ name: 'hat.png', data: new Uint8Array([137, 80]) }]);
     await untilIdle(core, c.id);
     assert.match(calls.at(-1)!.prompt, /загрузить не удалось[^]*- hat\.png:/);
+  } finally {
+    server.close();
+  }
+});
+
+test('uploadRefs: ссылка хранилища живёт сутки — свежую берём из кэша, старую и запись старого вида грузим заново', async () => {
+  let n = 0;
+  const server = http.createServer((req, res) => {
+    req.resume();
+    req.on('end', () => res.end(JSON.stringify({ url: `https://tmp.example/${++n}.png` })));
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  try {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'purpleflow-refs-'));
+    const file = path.join(dir, 'a.png');
+    fs.writeFileSync(file, Buffer.from([137, 80]));
+    const upload = { url: `http://127.0.0.1:${(server.address() as { port: number }).port}/`, key: 'k' };
+    const t0 = Date.parse('2026-12-05T10:00:00Z');
+    const cache: Record<string, RefCacheEntry> = {};
+    assert.equal((await uploadRefs([file], upload, cache, t0))[0].url, 'https://tmp.example/1.png');
+    assert.equal((await uploadRefs([file], upload, cache, t0 + REF_TTL_MS - 1))[0].url, 'https://tmp.example/1.png');
+    assert.equal((await uploadRefs([file], upload, cache, t0 + REF_TTL_MS))[0].url, 'https://tmp.example/2.png');
+    const legacy = { [file]: 'https://cdn.example/old.png' } as unknown as Record<string, RefCacheEntry>;
+    assert.equal((await uploadRefs([file], upload, legacy, t0))[0].url, 'https://tmp.example/3.png');
   } finally {
     server.close();
   }

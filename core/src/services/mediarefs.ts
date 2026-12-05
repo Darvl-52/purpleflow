@@ -1,5 +1,6 @@
 // Референсы для generate_image: сервер PurpleSchool принимает только ссылки (или data:), а приложенные к чату фото лежат
-// у агента на диске. Ядро загружает их на CDN PurpleSchool и даёт агенту ссылки — вписать сам мегабайты base64 он не может.
+// у агента на диске. Ядро загружает их по ключу аккаунта во временное хранилище генерации (у PurpleSchool не хранятся,
+// удаляются через сутки) и даёт агенту ссылки — вписать сам мегабайты base64 он не может.
 import fs from 'node:fs';
 import path from 'node:path';
 import { trace } from '../trace.js';
@@ -16,6 +17,8 @@ const MIME: Record<string, string> = {
 /** Больше сервер генерации всё равно не возьмёт референсом. */
 const MAX_BYTES = 10 * 1024 * 1024;
 const TIMEOUT_MS = 60_000;
+/** Ссылка хранилища живёт 24 часа — старше этого срока фото загружаем заново, с запасом на долгий ход агента. */
+export const REF_TTL_MS = 20 * 60 * 60_000;
 
 /** Вызов, который рисует картинку: claude и codex пишут его одинаково (см. MEDIA_CALL в chatparts). */
 const MEDIA_CALL = /^purpleschool · (generate_image|get_image_task)\b/;
@@ -34,15 +37,28 @@ export interface RefUpload {
   error?: string;
 }
 
+/** Загруженное фото чата: ссылка и когда она получена. */
+export interface RefCacheEntry {
+  url: string;
+  at: string;
+}
+
 /**
- * Загружает картинки и возвращает ссылки; уже загруженные в этом чате (cache: путь → ссылка) не грузит повторно.
+ * Загружает картинки и возвращает ссылки; загруженные в этом чате недавно (cache: путь → ссылка) не грузит повторно.
  * По одной: у загрузки лимит запросов, параллельные упрутся в него быстрее.
  */
-export async function uploadRefs(files: string[], uploadUrl: string, cache: Record<string, string>): Promise<RefUpload[]> {
+export async function uploadRefs(
+  files: string[],
+  upload: { url: string; key: string },
+  cache: Record<string, RefCacheEntry>,
+  now = Date.now(),
+): Promise<RefUpload[]> {
   const out: RefUpload[] = [];
   for (const file of files) {
-    if (cache[file]) {
-      out.push({ file, url: cache[file] });
+    const hit = cache[file];
+    // Запись старого вида (строка) или ссылка старше срока — грузим заново.
+    if (hit && typeof hit === 'object' && now - Date.parse(hit.at) < REF_TTL_MS) {
+      out.push({ file, url: hit.url });
       continue;
     }
     const mime = MIME[path.extname(file).toLowerCase()];
@@ -57,13 +73,19 @@ export async function uploadRefs(files: string[], uploadUrl: string, cache: Reco
         continue;
       }
       const form = new FormData();
-      form.append('files', new Blob([fs.readFileSync(file)], { type: mime }), path.basename(file));
-      const r = await fetch(uploadUrl, { method: 'POST', body: form, signal: AbortSignal.timeout(TIMEOUT_MS) });
+      form.append('file', new Blob([fs.readFileSync(file)], { type: mime }), path.basename(file));
+      const r = await fetch(upload.url, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${upload.key}` },
+        body: form,
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      });
+      if (r.status === 401) throw new Error('ключ аккаунта PurpleSchool не подошёл');
       if (r.status === 429) throw new Error('слишком много загрузок подряд — попробуйте через минуту');
       if (!r.ok) throw new Error(`сервер ответил ${r.status}`);
-      const url = ((await r.json()) as { urls?: { original?: string } }).urls?.original;
+      const url = ((await r.json()) as { url?: string }).url;
       if (!url || !/^https:\/\//.test(url)) throw new Error('сервер не вернул ссылку');
-      cache[file] = url;
+      cache[file] = { url, at: new Date(now).toISOString() };
       out.push({ file, url });
     } catch (e) {
       const msg = (e as Error).name === 'TimeoutError' ? 'сервер не ответил вовремя' : (e as Error).message;
