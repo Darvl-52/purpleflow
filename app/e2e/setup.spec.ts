@@ -60,6 +60,39 @@ test('«Настроить» показывает причину сбоя, а «
   await expect(l.page.getByRole('button', { name: 'Настроить' })).toBeVisible();
 });
 
+test('первый запуск: ошибка записи возвращает к пути, «Готово» сохраняет исправление из активного поля', async () => {
+  await start({ authPrompted: true });
+  const { page } = l;
+  const dialog = page.getByRole('dialog', { name: 'Подготовим окружение' });
+  await dialog.getByRole('button', { name: 'Позже' }).click();
+  await expect(dialog).toBeHidden();
+  const toolPath = page.getByRole('textbox', { name: 'Путь: Claude Code' });
+  const finish = page.locator('.actionbar').getByRole('button', { name: /Готово, к задаче|Сохранить и продолжить/ });
+  const blockedWrite = path.join(box.profile, 'settings.json.tmp');
+  fs.mkdirSync(blockedWrite);
+  try {
+    await toolPath.fill(path.join(box.root, 'failed-path'));
+    await page.getByRole('tab', { name: 'Модели' }).click();
+    await finish.click();
+    await expect(page.getByRole('tab', { name: 'Инструменты' })).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByRole('status').filter({ hasText: 'Не удалось сохранить путь' })).toBeVisible();
+  } finally {
+    fs.rmdirSync(blockedWrite);
+  }
+  const corrected = path.join(box.root, 'bin', 'claude') + ' ';
+  await toolPath.fill(corrected);
+  const button = (await finish.boundingBox())!;
+  await page.mouse.move(button.x + button.width / 2, button.y + button.height / 2);
+  await page.mouse.down();
+  await expect(toolPath).not.toBeFocused();
+  await page.mouse.up();
+  await expect(page.getByRole('heading', { name: 'Первый проект' })).toBeVisible();
+  expect(JSON.parse(fs.readFileSync(path.join(box.profile, 'settings.json'), 'utf8'))).toMatchObject({
+    toolPaths: { claude: corrected },
+    onboarded: true,
+  });
+});
+
 test('пока проектов нет, «Как начать?» в меню открывает онбординг первого проекта', async () => {
   await start({ onboarded: true });
   const startBtn = l.page.getByRole('button', { name: 'Как начать?' });

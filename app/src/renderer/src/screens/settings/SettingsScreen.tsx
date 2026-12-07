@@ -20,9 +20,10 @@ export function SettingsScreen() {
   const { state, saveSettings, reloadSettings, go } = useStore();
   const s = state.settings;
   const draft = useSettingsDraft();
-  const { saving, saved, error, save, allFound } = draft;
+  const { error, setError, save, allFound } = draft;
   const setup = useToolSetup(draft);
   const [setupClosed, setSetupClosed] = useState(false);
+  const [finishing, setFinishing] = useState(false);
   // Первый запуск идёт после экрана входа — начинаем с инструментов; дальше первой открывается вкладка аккаунта.
   const view = state.view;
   const wanted = view.name === 'settings' ? view.tab : undefined;
@@ -59,11 +60,23 @@ export function SettingsScreen() {
   const tools = state.tools;
 
   const finish = async () => {
-    await save();
-    await saveSettings({ onboarded: true });
-    // Проектов ещё нет — ведём к первому: выбор папки, сканирование, подключение.
-    const projects = await bridge.core.listProjects().catch(() => null);
-    go(projects && projects.length === 0 ? { name: 'start' } : { name: 'home' });
+    if (finishing) return;
+    setFinishing(true);
+    setError(null);
+    try {
+      if (!(await save())) {
+        setTab('tools');
+        return;
+      }
+      await saveSettings({ onboarded: true });
+      // Проектов ещё нет — ведём к первому: выбор папки, сканирование, подключение.
+      const projects = await bridge.core.listProjects().catch(() => null);
+      go(projects && projects.length === 0 ? { name: 'start' } : { name: 'home' });
+    } catch {
+      setError('Не удалось завершить настройку. Попробуйте ещё раз.');
+    } finally {
+      setFinishing(false);
+    }
   };
 
   return (
@@ -132,21 +145,13 @@ export function SettingsScreen() {
         </div>
       </div>
 
-      {/* На «Аккаунте», «Статистике» и «Приложении» всё применяется сразу — сохранять нечего. */}
-      {(first || (tab !== 'account' && tab !== 'stats' && tab !== 'window')) && (
+      {first && (
         <footer className="actionbar">
-          {error && <span className="actionbar-error">{error}</span>}
-          {saved && <span className="actionbar-ok">Сохранено</span>}
+          {error && tab !== 'tools' && <span className="actionbar-error">{error}</span>}
           <span className="grow" />
-          {first ? (
-            <Button tone="primary" busy={saving} onClick={() => void finish()}>
-              {allFound ? 'Готово, к задаче' : 'Сохранить и продолжить'}
-            </Button>
-          ) : (
-            <Button tone="primary" busy={saving} onClick={() => void save()}>
-              Сохранить
-            </Button>
-          )}
+          <Button tone="primary" busy={finishing} onClick={() => void finish()}>
+            {allFound ? 'Готово, к задаче' : 'Сохранить и продолжить'}
+          </Button>
         </footer>
       )}
 

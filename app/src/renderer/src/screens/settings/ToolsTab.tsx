@@ -1,25 +1,31 @@
 // Вкладка «Инструменты»: найденные git, claude, codex, openspec и пути к ним.
 import { FolderSearch, RefreshCw, Wand2 } from 'lucide-react';
+import type { ToolName } from '@purpleflow/core';
+import { useState } from 'react';
 import { Button, Input } from '../../components/ui';
 import { bridge } from '../../lib/api';
 import { shortPath } from '../../lib/format';
 import { useStore } from '../../lib/store';
 import { agentList, shownTools, toolNeeded } from '../../lib/tools';
-import { AgentToggles, CheckButton, ChecksList, TOOL_INFO } from './parts';
+import { AgentToggles, CheckButton, ChecksList, SettingsSaveStatus, TOOL_INFO } from './parts';
 import type { SettingsDraft } from './useSettingsDraft';
 import type { ToolSetup } from './useToolSetup';
 
 export function ToolsTab({ draft, setup }: { draft: SettingsDraft; setup: ToolSetup }) {
-  const { state, refreshTools } = useStore();
+  const { state } = useStore();
   const s = state.settings!;
   const tools = state.tools;
-  const { paths, setPaths, agents, checks, enabled } = draft;
+  const { paths, commitPath, findTools, pathSave, agents, checks, enabled } = draft;
+  const [pathEdits, setPathEdits] = useState<Partial<Record<ToolName, string>>>({});
   const proxyOn = s.proxy.hasKey && s.proxy.enabled;
   return (
     <section className="panel">
       <header className="panel-head">
         <div>
-          <h2>Инструменты</h2>
+          <div className="settings-panel-heading">
+            <h2>Инструменты</h2>
+            <SettingsSaveStatus status={pathSave} failure="Не удалось сохранить путь" onRetry={() => void draft.save()} />
+          </div>
           <p>
             Ищем в PATH вашего login-шелла. Если что-то не найдено, укажите путь вручную. «Проверить подключение» отправит агентам короткий
             запрос —{' '}
@@ -32,7 +38,7 @@ export function ToolsTab({ draft, setup }: { draft: SettingsDraft; setup: ToolSe
           </p>
         </div>
         <div className="panel-actions">
-          <Button tone="quiet" icon={<RefreshCw size={14} />} busy={state.toolsLoading} onClick={() => void refreshTools()}>
+          <Button tone="quiet" icon={<RefreshCw size={14} />} busy={state.toolsLoading} onClick={() => void findTools()}>
             Найти снова
           </Button>
           {setup.missing.length > 0 ? (
@@ -45,6 +51,11 @@ export function ToolsTab({ draft, setup }: { draft: SettingsDraft; setup: ToolSe
         </div>
       </header>
       <AgentToggles draft={draft} />
+      {draft.error && (
+        <p className="inline-error" role="alert">
+          {draft.error}
+        </p>
+      )}
       {checks && <ChecksList checks={checks} />}
       <div className="tools bezel">
         {setup.node && !setup.node.path && (setup.needsNode || setup.errors.node) && (
@@ -102,8 +113,20 @@ export function ToolsTab({ draft, setup }: { draft: SettingsDraft; setup: ToolSe
                 <Input
                   mono
                   placeholder="путь вручную"
-                  value={paths[t] ?? ''}
-                  onChange={(e) => setPaths({ ...paths, [t]: e.target.value })}
+                  aria-label={`Путь: ${TOOL_INFO[t].title}`}
+                  value={pathEdits[t] ?? paths[t] ?? ''}
+                  onChange={(e) => {
+                    const value = e.currentTarget.value;
+                    setPathEdits((edits) => ({ ...edits, [t]: value }));
+                  }}
+                  onBlur={(e) => {
+                    if (pathEdits[t] === undefined) return;
+                    commitPath(t, e.currentTarget.value);
+                    setPathEdits((edits) => ({ ...edits, [t]: undefined }));
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.nativeEvent.isComposing) e.currentTarget.blur();
+                  }}
                 />
                 <Button
                   tone="quiet"
@@ -111,7 +134,7 @@ export function ToolsTab({ draft, setup }: { draft: SettingsDraft; setup: ToolSe
                   icon={<FolderSearch size={15} />}
                   onClick={async () => {
                     const p = await bridge.pickFile();
-                    if (p) setPaths({ ...paths, [t]: p });
+                    if (p) commitPath(t, p);
                   }}
                 />
               </div>

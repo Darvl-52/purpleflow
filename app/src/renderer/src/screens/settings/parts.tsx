@@ -117,6 +117,30 @@ export function CheckButton({ draft }: { draft: SettingsDraft }) {
   );
 }
 
+export function SettingsSaveStatus({
+  status,
+  failure,
+  onRetry,
+}: {
+  status: 'idle' | 'saving' | 'error';
+  failure: string;
+  onRetry: () => void;
+}) {
+  return (
+    <>
+      <span className={`settings-save-status is-${status}`} role="status">
+        {status === 'saving' && 'Сохраняем…'}
+        {status === 'error' && failure}
+      </span>
+      {status === 'error' && (
+        <Button tone="quiet" onClick={onRetry}>
+          Повторить
+        </Button>
+      )}
+    </>
+  );
+}
+
 /** Ответы агентов на проверку подключения. */
 export function ChecksList({ checks }: { checks: ConnectionCheck[] }) {
   return (
