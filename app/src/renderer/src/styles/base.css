@@ -458,8 +458,3 @@ input[type='number'].input {
   font-size: var(--fs-13);
   max-width: 640px;
 }
-.actionbar-ok {
-  color: var(--ok);
-  font-size: var(--fs-13);
-  animation: rise 0.4s var(--ease);
-}

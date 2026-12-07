@@ -20,7 +20,7 @@ export function SettingsScreen() {
   const { state, saveSettings, reloadSettings, go } = useStore();
   const s = state.settings;
   const draft = useSettingsDraft();
-  const { error, setError, save, allFound } = draft;
+  const { error, setError, save, flushModels, allFound } = draft;
   const setup = useToolSetup(draft);
   const [setupClosed, setSetupClosed] = useState(false);
   const [finishing, setFinishing] = useState(false);
@@ -66,6 +66,11 @@ export function SettingsScreen() {
     try {
       if (!(await save())) {
         setTab('tools');
+        return;
+      }
+      if (!(await flushModels())) {
+        setTab('models');
+        setError('Не удалось сохранить настройки моделей. Попробуйте ещё раз.');
         return;
       }
       await saveSettings({ onboarded: true });

@@ -1,6 +1,6 @@
 // Черновики моделей и путей сохраняются при подтверждении поля.
 import type { AgentKind, ConnectionCheck, Models, ToolName } from '@purpleflow/core';
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { PublicSettings, SettingsPatch } from '../../../../shared/ipc';
 import { useToast } from '../../components/Toast';
 import { bridge } from '../../lib/api';
@@ -25,6 +25,8 @@ export function useSettingsDraft() {
   const { state, saveSettings, refreshTools } = useStore();
   const s = state.settings;
   const pendingWrite = useRef<ModelPatch | null>(null);
+  // Последняя запись, которая дошла до диска, хотя её уже перекрыла следующая.
+  const savedWrite = useRef<ModelPatch | null>(null);
   const [pending, setPending] = useState<ModelPatch | null>(null);
   const [modelSave, setModelSave] = useState<'idle' | 'saving' | 'error'>('idle');
   const { showToast, dismissToast } = useToast();
@@ -66,6 +68,7 @@ export function useSettingsDraft() {
     setModelSave('saving');
     try {
       await saveSettings(next);
+      savedWrite.current = next;
       if (pendingWrite.current === next) {
         pendingWrite.current = null;
         setPending(null);
@@ -77,7 +80,8 @@ export function useSettingsDraft() {
     } catch {
       if (pendingWrite.current === next) {
         // В диалоге и на вкладке инструментов повтор контролирует вызывающий экран.
-        const retry = source === 'field' ? next : prev;
+        // Предыдущая запись могла уже сохраниться — тогда откатываться не на что, ошибку не показываем.
+        const retry = source === 'field' ? next : prev && prev !== savedWrite.current ? prev : null;
         pendingWrite.current = retry;
         setPending(retry);
         setModelSave(retry ? 'error' : 'idle');
@@ -86,6 +90,24 @@ export function useSettingsDraft() {
       return false;
     }
   };
+
+  /** Повторить несохранённые правки моделей: перед «Готово» на первом запуске. */
+  const flushModels = async () => (pendingWrite.current ? saveModels({}) : true);
+
+  // Ушли из настроек с несохранённой правкой (запись упала или ещё идёт) — последняя попытка, а при сбое сообщаем.
+  const unsaved = useRef({ saveSettings, showToast });
+  unsaved.current = { saveSettings, showToast };
+  useEffect(
+    () => () => {
+      const { saveSettings: write, showToast: toast } = unsaved.current;
+      const fail = (description: string) => () => toast({ tone: 'error', title: 'Не удалось сохранить', description, durationMs: null });
+      const models = pendingWrite.current;
+      if (models) void write(models).catch(fail('Последние изменения моделей не сохранены — проверьте их в настройках'));
+      const toolPaths = pendingPaths.current;
+      if (toolPaths) void write({ toolPaths }).catch(fail('Пути к инструментам не сохранены — проверьте их в настройках'));
+    },
+    [],
+  );
 
   const commitModel = (slot: keyof Models, value: string) => {
     // Enter подтверждает значение, а затем снимает фокус. Оба события могут прийти до ответа от main.
@@ -210,6 +232,7 @@ export function useSettingsDraft() {
     modelSave,
     claudeAuth: pending?.claudeAuth ?? s?.claudeAuth,
     saveModels,
+    flushModels,
     paths,
     commitPath,
     findTools,
