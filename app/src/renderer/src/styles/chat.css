@@ -2910,12 +2910,6 @@ body.is-side-resizing webview {
   flex: none;
   color: var(--text-3);
 }
-.task-foot > .improve-prompt {
-  margin-left: auto;
-}
-.task-foot .task-dictation {
-  margin-right: var(--s-3);
-}
 .dictation-models {
   display: flex;
   flex-direction: column;

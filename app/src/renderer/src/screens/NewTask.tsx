@@ -420,7 +420,6 @@ export function NewTaskScreen({
                 </span>
                 <PromptImproveButton improvement={improvement} disabled={!task.trim() || busy || Boolean(cleaning)} />
                 <DictationButton
-                  className="task-dictation"
                   onText={(t) => {
                     const el = taskInput.current;
                     setTask((prev) => insertDictation(prev, t, el?.selectionStart ?? prev.length).value);
