@@ -9,6 +9,7 @@ import { detectForge, normalizeHost, originOf, resolveForge } from '../forge.js'
 import { isRunBranch } from '../ids.js';
 import { parseJsonReply } from '../json.js';
 import type { Kernel } from '../kernel.js';
+import type { PromptPurpose } from '../model/api.js';
 import { expandPorts, portEnv, waitForUrl } from '../net.js';
 import { parseNextParts } from '../parse.js';
 import { killGroup, run as runProc } from '../proc.js';
@@ -619,14 +620,50 @@ export async function detectCommandsAI(k: Kernel, dir: string): Promise<AiComman
   }
 }
 
-export async function improvePrompt(k: Kernel, draft: string): Promise<string> {
+const promptPurpose: Record<PromptPurpose, string> = {
+  chat: 'Сообщение в чат: сохрани вопрос или просьбу о правке в той же форме.',
+  design: 'Запрос к дизайнеру: сохрани конкретные экраны, элементы и визуальные ограничения.',
+  image: 'Запрос на изображение: сохрани композицию, стиль и точный текст, который нужно изобразить.',
+  task: 'Описание задачи: проясни ожидаемый результат и перечисли только условия из черновика.',
+  review: 'Фокус ревью кода: уточни, что проверить, без поручения вносить правки.',
+  manager: 'Сообщение менеджеру прогона: сохрани разницу между вопросом о ходе работы и просьбой изменить её.',
+  feedback: 'Уточнение к текущей доработке: сохрани, что исправить, оставить или перепроверить, и с чем автор не согласен.',
+};
+
+function promptLinks(text: string): Set<string> {
+  const urls = [...text.matchAll(/https?:\/\/[^\s"'<>\x60\\]+/gi)];
+  return new Set(
+    urls.map(({ 0: url, index }) => {
+      const delimiter = text[index - 1];
+      if (delimiter === '<' || delimiter === '\x60') return url;
+      const beforePunctuation = url.replace(/[.,;:]+$/, '').length;
+      let end = beforePunctuation;
+      // Закрывающая скобка Markdown не входит в ссылку, парные скобки в самом URL входят.
+      let parentheses = (url.match(/\)/g)?.length ?? 0) - (url.match(/\(/g)?.length ?? 0);
+      let brackets = (url.match(/\]/g)?.length ?? 0) - (url.match(/\[/g)?.length ?? 0);
+      while (url[end - 1] === ')' || url[end - 1] === ']') {
+        if (url[end - 1] === ')' ? parentheses-- <= 0 : brackets-- <= 0) break;
+        end--;
+      }
+      return end < beforePunctuation ? url.slice(0, end) : url.replace(/\.$/, '');
+    }),
+  );
+}
+
+export async function improvePrompt(k: Kernel, draft: string, purpose: PromptPurpose = 'chat'): Promise<string> {
   const result = await service(k, {
-    prompt: k.prompts.render('improve-prompt.md', { draft }),
+    prompt: k.prompts.render('improve-prompt.md', { draft, purpose: promptPurpose[purpose] }),
     group: `improve-prompt-${crypto.randomUUID()}`,
     timeoutMs: 90_000,
   });
-  if (!result.ok || !result.text.trim()) throw new Error(result.error || 'Не удалось улучшить запрос');
-  return result.text.trim();
+  const improved = result.text.trim();
+  if (!result.ok || !improved) throw new Error(result.error || 'Не удалось улучшить запрос');
+  const before = promptLinks(draft);
+  const after = promptLinks(improved);
+  if (before.size !== after.size || [...before].some((url) => !after.has(url))) {
+    throw new Error('В улучшенном запросе изменились ссылки. Исходный текст сохранён.');
+  }
+  return improved;
 }
 
 /** Режим по тексту задачи — подсказка человеку, решение за ним. */

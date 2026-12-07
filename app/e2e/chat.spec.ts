@@ -35,6 +35,34 @@ test('чат: улучшение запроса и возврат исходно
   }
 });
 
+test('чат: улучшение сохраняет команду картинки и отклоняет потерю элемента', async () => {
+  const box = makeSandbox();
+  const l = await launch(box);
+  const { page } = l;
+  try {
+    await page.getByRole('button', { name: 'Создать', exact: true }).click();
+    await page.getByRole('menuitem', { name: /Чат/ }).click();
+    const input = page.locator('.chat-compose textarea');
+    const improve = page.getByRole('button', { name: 'Улучшить запрос' });
+    await input.fill('/картинка кот в тумане');
+    await improve.click();
+    await expect(input).toHaveValue('/картинка Уточнение: кот в тумане');
+    const imagePrompt = box.calls().find((call) => call.prompt.includes('Запрос на изображение:'))?.prompt;
+    expect(imagePrompt?.split('\nЧерновик:\n')[1]?.trim()).toBe('кот в тумане');
+    await page.getByRole('button', { name: 'Вернуть исходный текст' }).click();
+    await expect(input).toHaveValue('/картинка кот в тумане');
+
+    const original = 'Потерянный элемент ⌖Button «Продолжить»';
+    await input.fill(original);
+    await improve.click();
+    await expect(page.locator('.chat-error')).toContainText('изменились команды или упоминания');
+    await expect(input).toHaveValue(original);
+  } finally {
+    await quit(l);
+    box.cleanup();
+  }
+});
+
 test('чат: ссылка с параметром сохраняет черновик, ссылка на якорь работает', async () => {
   const box = makeSandbox();
   const l = await launch(box);

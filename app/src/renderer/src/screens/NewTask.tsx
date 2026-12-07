@@ -10,6 +10,8 @@ import { MODE_ICON } from '../components/ModeIcon';
 import { NotRepoNote, ProjectPicker, WORKSPACES, loadProject, projectName, saveLoaded, type LoadedProject } from './projects/common';
 import { enabledList } from '../lib/tools';
 import { DictationButton } from '../components/Dictation';
+import { PromptImproveButton } from '../components/PromptImprove';
+import { usePromptImprovement } from '../lib/usePromptImprovement';
 import { insertDictation } from '../lib/wav';
 import { bridge, cleanErr } from '../lib/api';
 
@@ -156,12 +158,22 @@ export function NewTaskScreen({
     return files.length ? { kind: 'files', files } : null;
   };
   const isReview = mode === 'review';
+  const improvement = usePromptImprovement({
+    text: task,
+    setText: setTask,
+    input: taskInput,
+    purpose: isReview ? 'review' : 'task',
+    scope: mode,
+    setError,
+    blocked: busy || Boolean(cleaning),
+  });
 
   const start = async (clean?: 'stash' | 'discard') => {
     if (!p || starting.current) return;
     const target = isReview ? reviewTarget() : null;
     if (isReview && !target) return;
     starting.current = true;
+    improvement.cancel();
     try {
       if (clean) {
         setCleaning(clean);
@@ -406,6 +418,7 @@ export function NewTaskScreen({
                       ? 'Ревьюер ничего не правит — исправления запустите сами после разбора'
                       : 'Опишите результат, а не шаги — план составит планировщик'}
                 </span>
+                <PromptImproveButton improvement={improvement} disabled={!task.trim() || busy || Boolean(cleaning)} />
                 <DictationButton
                   className="task-dictation"
                   onText={(t) => {

@@ -3,6 +3,7 @@ import type { LineComment, ReviewItem } from '@purpleflow/core';
 
 interface GateDraft {
   comment: string;
+  original: string | null;
   lineComments: LineComment[];
   picked: ReviewItem[];
 }
@@ -19,11 +20,12 @@ const drafts = new Map<string, GateDraft>();
  */
 export function useRunGate(runId: string) {
   const [comment, setComment] = useState(() => drafts.get(runId)?.comment ?? '');
+  const [original, setOriginal] = useState(() => drafts.get(runId)?.original ?? null);
   const [lineComments, setLineComments] = useState<LineComment[]>(() => drafts.get(runId)?.lineComments ?? []);
   const [picked, setPicked] = useState<ReviewItem[]>(() => drafts.get(runId)?.picked ?? []);
   useEffect(() => {
     if (!comment && !lineComments.length && !picked.length) drafts.delete(runId);
-    else drafts.set(runId, { comment, lineComments, picked });
-  }, [runId, comment, lineComments, picked]);
-  return { comment, setComment, lineComments, setLineComments, picked, setPicked };
+    else drafts.set(runId, { comment, original: comment.trim() ? original : null, lineComments, picked });
+  }, [runId, comment, original, lineComments, picked]);
+  return { comment, setComment, original, setOriginal, lineComments, setLineComments, picked, setPicked };
 }

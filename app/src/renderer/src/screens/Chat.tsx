@@ -1,7 +1,5 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import {
-  WandSparkles,
-  Undo2,
   ArrowUp,
   CornerDownLeft,
   PenTool,
@@ -46,6 +44,8 @@ import { useChatWeb } from '../lib/chatWeb';
 import { PATH_DRAG, chipRange, insertMention, mentionSegments } from '../lib/mentions';
 import { ChatSide, ChatSideRail, useChatChanged, useSideExit, useSideWidth, type ChatPane } from './ChatSide';
 import { DictationButton } from '../components/Dictation';
+import { PromptImproveButton } from '../components/PromptImprove';
+import { usePromptImprovement } from '../lib/usePromptImprovement';
 import { TitleSkeleton, useTypedTitle } from '../components/ChatTitle';
 import { insertDictation } from '../lib/wav';
 import { bridge, cleanErr } from '../lib/api';
@@ -151,16 +151,6 @@ export function ChatScreen({
   }));
   const [projects, setProjects] = useState<ProjectListItem[]>([]);
   const [text, setText] = useState(initialText ?? '');
-  const [improving, setImproving] = useState(false);
-  const [original, setOriginal] = useState<string | null>(null);
-  const revision = useRef(0);
-  useLayoutEffect(() => {
-    revision.current++;
-    setImproving(false);
-  }, [text, chatId]);
-  useLayoutEffect(() => {
-    if (!text.trim()) setOriginal(null);
-  }, [text]);
   const [files, setFiles] = useState<Picked[]>([]);
   const sentNew = useRef(false);
   /** Папки для контекста нового чата — до первого сообщения чата ещё нет, они уйдут в createChat. */
@@ -586,7 +576,39 @@ export function ChatScreen({
     setGen({ kind, model: '', ratio: '' });
     requestAnimationFrame(() => input.current?.focus());
   };
+  const mention = useMentions({ text, setText, input, projectPath, onCommand: startGen });
+  const typedImage = genFromText(text);
+  const promptPurpose = gen || typedImage ? 'image' : embedded ? 'design' : 'chat';
+  const improveChatPrompt = async (value: string) => {
+    const body = typedImage?.text ?? value;
+    const prefix = value.slice(0, value.length - body.length);
+    const rewritten = prefix + (await bridge.core.improvePrompt(body, promptPurpose));
+    const references = (draft: string) =>
+      [
+        ...new Set(
+          mentionSegments(draft, mention.skillNames)
+            .filter((part) => part.kind)
+            .map((part) => part.text),
+        ),
+      ]
+        .sort()
+        .join('\n');
+    if (Boolean(genFromText(rewritten)) !== Boolean(typedImage) || references(value) !== references(rewritten)) {
+      throw new Error('В улучшенном запросе изменились команды или упоминания. Исходный текст сохранён.');
+    }
+    return rewritten;
+  };
   // Черновик поля — свой у каждого чата (см. composeDrafts). Лента без поля («Дизайн» слева) его не трогает.
+  const improvement = usePromptImprovement({
+    text,
+    setText,
+    input,
+    purpose: promptPurpose,
+    scope: chatId,
+    setError,
+    rewrite: improveChatPrompt,
+  });
+  const { original, setOriginal } = improvement;
   const draftKey = chatId ?? 'new';
   const liveDraft = useRef<ComposeDraft>({ text, original, files, gen });
   liveDraft.current = { text, original, files, gen, ...(chatId ? {} : { draft, dirs: draftDirs }) };
@@ -625,32 +647,6 @@ export function ChatScreen({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draftKey]);
-  async function improveDraft() {
-    if (original !== null) {
-      setText(original);
-      setOriginal(null);
-      input.current?.focus();
-      return;
-    }
-    const version = revision.current;
-    setImproving(true);
-    setError(null);
-    try {
-      const improved = await bridge.core.improvePrompt(text);
-      if (revision.current !== version) return;
-      setOriginal(text);
-      setText(improved);
-      input.current?.focus();
-    } catch (e) {
-      if (revision.current === version) setError(cleanErr(e));
-    } finally {
-      if (revision.current === version) setImproving(false);
-    }
-  }
-  const improveLabel = improving ? 'Улучшаем запрос…' : original !== null ? 'Вернуть исходный текст' : 'Улучшить запрос';
-
-  const mention = useMentions({ text, setText, input, projectPath, onCommand: startGen });
-
   /** Элемент, указанный во вкладке «Браузер»: описание — в поле ввода, курсор — после него, чтобы дописать просьбу. */
   const mentionPath = (rel: string) => {
     const el = input.current;
@@ -1060,22 +1056,7 @@ export function ChatScreen({
                   />
                 )}
                 <span className="chat-compose-end">
-                  <button
-                    type="button"
-                    className="dictation-btn improve-prompt"
-                    disabled={!text.trim() || improving}
-                    aria-label={improveLabel}
-                    title={improveLabel}
-                    onClick={() => void improveDraft()}
-                  >
-                    {improving ? (
-                      <LoaderCircle size={16} className="spin" />
-                    ) : original !== null ? (
-                      <Undo2 size={16} />
-                    ) : (
-                      <WandSparkles size={16} />
-                    )}
-                  </button>
+                  <PromptImproveButton improvement={improvement} disabled={!(original ?? typedImage?.text ?? text).trim()} />
                   <DictationButton
                     onText={(t) => {
                       const el = input.current;

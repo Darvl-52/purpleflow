@@ -53,6 +53,8 @@ export interface ChangeDocs {
   specs: { path: string; content: string }[];
 }
 
+export type PromptPurpose = 'chat' | 'design' | 'image' | 'task' | 'review' | 'manager' | 'feedback';
+
 export interface CoreApi {
   dispatch(cmd: CoreCommand): Promise<{ runId: string }>;
   listRuns(): Promise<RunSummary[]>;
@@ -82,7 +84,7 @@ export interface CoreApi {
   getProjectConfig(dir: string): Promise<ProjectConfig | null>;
   /** Лимиты Claude и Codex для подвала боковой панели. */
   getLimits(): Promise<LimitsSnapshot>;
-  improvePrompt(draft: string): Promise<string>;
+  improvePrompt(draft: string, purpose?: PromptPurpose): Promise<string>;
   suggestMode(task: string): Promise<ModeSuggestion>;
   getVisualShot(id: string, file: string): Promise<string | null>;
   /** Проверка команд без запуска: скрипты npm/pnpm/yarn есть в package.json нужной папки. */

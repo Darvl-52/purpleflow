@@ -22,6 +22,8 @@ import {
 } from 'lucide-react';
 import type { ManagerAction, ManagerMessage, RunFile } from '@purpleflow/core';
 import { Markdown } from '../../components/Markdown';
+import { PromptImproveButton } from '../../components/PromptImprove';
+import { usePromptImprovement } from '../../lib/usePromptImprovement';
 import { onCoreEvent } from '../../lib/store';
 import { bridge, cleanErr } from '../../lib/api';
 
@@ -111,6 +113,7 @@ export function ManagerChat({ run, runId, layout }: { run: RunFile; runId: strin
   const list = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  const improvement = usePromptImprovement({ text, setText, input, purpose: 'manager', scope: runId, setError });
 
   /** Скриншоты и макеты: вставка из буфера, перетаскивание или выбор файла. Не изображения менеджер не принимает. */
   const addImages = (list: FileList | File[]) => {
@@ -163,6 +166,7 @@ export function ManagerChat({ run, runId, layout }: { run: RunFile; runId: strin
   const send = async (t = text) => {
     const q = t.trim();
     const sent = images;
+    const savedOriginal = t === text ? improvement.original : null;
     if ((!q && !sent.length) || thinking) return;
     setText('');
     setImages([]);
@@ -176,6 +180,7 @@ export function ManagerChat({ run, runId, layout }: { run: RunFile; runId: strin
       sent.forEach((i) => URL.revokeObjectURL(i.url));
     } catch (e) {
       setText(q);
+      improvement.setOriginal(savedOriginal);
       setImages(sent);
       setError(cleanErr(e));
       setThinking(false);
@@ -359,6 +364,7 @@ export function ManagerChat({ run, runId, layout }: { run: RunFile; runId: strin
             }
           }}
         />
+        <PromptImproveButton improvement={improvement} disabled={!text.trim()} />
         <button type="submit" className="manager-send" disabled={(!text.trim() && !images.length) || thinking} aria-label="Отправить">
           <ArrowUp size={15} />
         </button>

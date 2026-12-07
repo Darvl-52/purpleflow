@@ -2910,8 +2910,10 @@ body.is-side-resizing webview {
   flex: none;
   color: var(--text-3);
 }
-.task-foot .task-dictation {
+.task-foot > .improve-prompt {
   margin-left: auto;
+}
+.task-foot .task-dictation {
   margin-right: var(--s-3);
 }
 .dictation-models {
@@ -4149,11 +4151,11 @@ html {
   color: var(--text-3);
 }
 
-.chat-compose-end .improve-prompt:enabled {
+.improve-prompt:enabled {
   color: var(--accent-hi);
   background: var(--accent-wash);
 }
-.chat-compose-end .improve-prompt:disabled {
+.improve-prompt:disabled {
   opacity: 0.45;
 }
 
@@ -4195,4 +4197,19 @@ html {
   height: 28px;
   padding: 0 12px;
   font-size: var(--fs-12);
+}
+
+.prompt-text-area:has(> .gate-comment) {
+  order: 5;
+  flex-basis: 100%;
+}
+.prompt-text-area > .textarea {
+  display: block;
+  width: 100%;
+}
+.prompt-text-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--s-2);
 }

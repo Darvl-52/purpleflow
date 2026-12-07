@@ -45,7 +45,7 @@ export function RunScreen({ runId }: { runId: string }) {
   const run = state.details[runId];
   const [view, setView] = useState<View>('timeline');
   const d = useStageDrawer(run, () => setView('code'));
-  const { comment, setComment, lineComments, setLineComments, picked, setPicked } = useRunGate(runId);
+  const { comment, setComment, original, setOriginal, lineComments, setLineComments, picked, setPicked } = useRunGate(runId);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const gateKey = useRef('');
@@ -130,6 +130,7 @@ export function RunScreen({ runId }: { runId: string }) {
       await fn();
       if (name !== 'stop') {
         setComment('');
+        setOriginal(null);
         setLineComments([]);
       }
       if (GATE_ACTIONS.includes(name)) {
@@ -192,6 +193,7 @@ export function RunScreen({ runId }: { runId: string }) {
           gate={gate}
           comment={comment}
           setComment={setComment}
+          savedOriginal={[original, setOriginal]}
           lineCount={lineComments.length}
           busy={busy}
           error={error}

@@ -87,8 +87,21 @@ if (prompt.trim() === '/compact') {
   say({ type: 'result', subtype: 'success', is_error: false, result: '', usage: { input_tokens: 0, output_tokens: 0 } });
   process.exit(0);
 }
+if (prompt.startsWith('Отредактируй черновик запроса')) {
+  const draft = prompt.split('\nЧерновик:\n')[1]?.trim() ?? '';
+  if (draft === 'хочу чтобы при клике на модель открывался список') reply('Открой список моделей при клике на поле выбора.');
+  const taskLink = 'https://example.test/team/project/-/issues/153?from=draft';
+  if (draft === `надо сделать issue ${taskLink}`) {
+    reply(`Выполни задачу из issue:\n${taskLink}\n\nСледуй описанию и критериям из issue.`);
+  }
+  if (draft.startsWith('Потерянная ссылка')) reply('Версия без ссылки.');
+  if (draft.startsWith('Изменённая ссылка')) reply('Прочитай [тикет](https://example.test/ticket_(wrong)).');
+  if (draft.startsWith('См. https://example.test/issues/42.')) reply('Проверь https://example.test/issues/42');
+  if (draft.startsWith('Потерянный элемент')) reply('Измени оформление кнопки.');
+  if (draft.startsWith('Поздний ответ')) await new Promise((resolve) => setTimeout(resolve, 600));
+  reply(`Уточнение: ${draft}`);
+}
 // Название чата (сразу после первого сообщения, модель haiku): отдаём начало первого сообщения — названия в тестах не меняются.
-if (prompt.startsWith('Отредактируй черновик запроса')) reply('Открой список моделей при клике на поле выбора.');
 if (/^Придумай короткое название для чата/.test(prompt)) {
   // Пауза: окно успевает показать заглушку на месте названия.
   await new Promise((r) => setTimeout(r, 600));

@@ -34,6 +34,7 @@ import type {
   ChangeDocs,
   CommandIssue,
   CoreApi,
+  PromptPurpose,
   CoreCommand,
   HistoryOrg,
   ManagerMessage,
@@ -287,8 +288,8 @@ export class Orchestrator implements CoreApi {
   detectCommandsAI(dir: string) {
     return projects.detectCommandsAI(this.kernel, dir);
   }
-  improvePrompt(draft: string) {
-    return projects.improvePrompt(this.kernel, draft);
+  improvePrompt(draft: string, purpose?: PromptPurpose) {
+    return projects.improvePrompt(this.kernel, draft, purpose);
   }
   suggestMode(task: string) {
     return projects.suggestMode(this.kernel, task);

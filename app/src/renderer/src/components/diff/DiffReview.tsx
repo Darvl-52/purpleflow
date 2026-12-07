@@ -7,7 +7,8 @@ import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointer
 import { isShortcutInput } from '../../lib/keyboard';
 import { Markdown } from '../Markdown';
 import { PillTabs } from '../PillTabs';
-import { Button, TextArea } from '../ui';
+import { Button } from '../ui';
+import { PromptTextArea } from '../PromptImprove';
 import { FileList, type FilesView } from './FileList';
 import { NoteList, PassedList, PlanCoverageList, planScore } from './ReviewNotes';
 import { DiffMediaView } from './DiffMediaView';
@@ -561,12 +562,13 @@ export function DiffReview({
                       {file.path.split('/').pop()}, строка {draftLine}
                     </span>
                   </div>
-                  <TextArea
-                    ref={draftRef}
+                  <PromptTextArea
+                    key={`${file.path}:${draftLine}`}
+                    inputRef={draftRef}
                     rows={3}
                     placeholder="Что исправить в этой строке"
                     value={draft}
-                    onChange={(e) => setDraft(e.target.value)}
+                    setText={setDraft}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) addComment();
                       if (e.key === 'Escape') setDraftLine(null);
