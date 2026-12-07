@@ -288,8 +288,11 @@ export class Orchestrator implements CoreApi {
   detectCommandsAI(dir: string) {
     return projects.detectCommandsAI(this.kernel, dir);
   }
-  improvePrompt(draft: string, purpose?: PromptPurpose) {
-    return projects.improvePrompt(this.kernel, draft, purpose);
+  improvePrompt(draft: string, purpose?: PromptPurpose, requestId?: string) {
+    return projects.improvePrompt(this.kernel, draft, purpose, requestId);
+  }
+  cancelImprovePrompt(requestId: string) {
+    return projects.cancelImprovePrompt(requestId);
   }
   suggestMode(task: string) {
     return projects.suggestMode(this.kernel, task);

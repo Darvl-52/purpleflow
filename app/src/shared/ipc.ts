@@ -203,6 +203,7 @@ export const CORE_METHODS: Record<CoreMethod, true> = {
   getProjectConfig: true,
   getLimits: true,
   improvePrompt: true,
+  cancelImprovePrompt: true,
   suggestMode: true,
   getVisualShot: true,
   checkCommands: true,

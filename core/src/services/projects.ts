@@ -630,14 +630,14 @@ const promptPurpose: Record<PromptPurpose, string> = {
   feedback: 'Уточнение к текущей доработке: сохрани, что исправить, оставить или перепроверить, и с чем автор не согласен.',
 };
 
-function promptLinks(text: string): Set<string> {
+/** Ссылки из текста запроса без знаков препинания и Markdown-скобок вокруг них: «https://a.ru/x, там» → https://a.ru/x. */
+export function promptLinks(text: string): Set<string> {
   const urls = [...text.matchAll(/https?:\/\/[^\s"'<>\x60\\]+/gi)];
   return new Set(
     urls.map(({ 0: url, index }) => {
       const delimiter = text[index - 1];
       if (delimiter === '<' || delimiter === '\x60') return url;
-      const beforePunctuation = url.replace(/[.,;:]+$/, '').length;
-      let end = beforePunctuation;
+      let end = url.replace(/[.,;:!?]+$/, '').length;
       // Закрывающая скобка Markdown не входит в ссылку, парные скобки в самом URL входят.
       let parentheses = (url.match(/\)/g)?.length ?? 0) - (url.match(/\(/g)?.length ?? 0);
       let brackets = (url.match(/\]/g)?.length ?? 0) - (url.match(/\[/g)?.length ?? 0);
@@ -645,15 +645,22 @@ function promptLinks(text: string): Set<string> {
         if (url[end - 1] === ')' ? parentheses-- <= 0 : brackets-- <= 0) break;
         end--;
       }
-      return end < beforePunctuation ? url.slice(0, end) : url.replace(/\.$/, '');
+      // Точка перед закрывающей скобкой: «(см. https://a.ru/x.)».
+      return url.slice(0, end).replace(/[.,;:!?]+$/, '');
     }),
   );
 }
 
-export async function improvePrompt(k: Kernel, draft: string, purpose: PromptPurpose = 'chat'): Promise<string> {
+/** requestId позволяет отменить улучшение через cancelImprovePrompt. */
+export async function improvePrompt(
+  k: Kernel,
+  draft: string,
+  purpose: PromptPurpose = 'chat',
+  requestId: string = crypto.randomUUID(),
+): Promise<string> {
   const result = await service(k, {
     prompt: k.prompts.render('improve-prompt.md', { draft, purpose: promptPurpose[purpose] }),
-    group: `improve-prompt-${crypto.randomUUID()}`,
+    group: `improve-prompt-${requestId}`,
     timeoutMs: 90_000,
   });
   const improved = result.text.trim();
@@ -664,6 +671,11 @@ export async function improvePrompt(k: Kernel, draft: string, purpose: PromptPur
     throw new Error('В улучшенном запросе изменились ссылки. Исходный текст сохранён.');
   }
   return improved;
+}
+
+/** Отмена «Улучшить запрос»: останавливает служебного агента, чтобы он не тратил лимиты впустую. */
+export async function cancelImprovePrompt(requestId: string): Promise<void> {
+  await killGroup(`improve-prompt-${requestId}`);
 }
 
 /** Режим по тексту задачи — подсказка человеку, решение за ним. */

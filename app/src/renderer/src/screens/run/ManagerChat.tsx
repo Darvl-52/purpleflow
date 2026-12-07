@@ -113,7 +113,7 @@ export function ManagerChat({ run, runId, layout }: { run: RunFile; runId: strin
   const list = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
-  const improvement = usePromptImprovement({ text, setText, input, purpose: 'manager', scope: runId, setError });
+  const improvement = usePromptImprovement({ text, setText, input, purpose: 'manager', scope: runId, setError, blocked: thinking });
 
   /** Скриншоты и макеты: вставка из буфера, перетаскивание или выбор файла. Не изображения менеджер не принимает. */
   const addImages = (list: FileList | File[]) => {

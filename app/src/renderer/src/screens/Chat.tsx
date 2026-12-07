@@ -579,10 +579,10 @@ export function ChatScreen({
   const mention = useMentions({ text, setText, input, projectPath, onCommand: startGen });
   const typedImage = genFromText(text);
   const promptPurpose = gen || typedImage ? 'image' : embedded ? 'design' : 'chat';
-  const improveChatPrompt = async (value: string) => {
+  const improveChatPrompt = async (value: string, requestId: string) => {
     const body = typedImage?.text ?? value;
     const prefix = value.slice(0, value.length - body.length);
-    const rewritten = prefix + (await bridge.core.improvePrompt(body, promptPurpose));
+    const rewritten = prefix + (await bridge.core.improvePrompt(body, promptPurpose, requestId));
     const references = (draft: string) =>
       [
         ...new Set(
