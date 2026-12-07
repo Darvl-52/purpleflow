@@ -39,6 +39,18 @@ export function PlanView({
       </div>
     );
   if (!docs.proposal && !docs.tasks) {
+    // Прогон стоит — план никто не пишет: «ещё пишется» обманывало бы.
+    if (run.status !== 'running' && run.status !== 'queued') {
+      const last = [...run.attempts].reverse().find((a) => a.stage === 'plan');
+      return (
+        <Empty icon={<Sparkles />} title="Плана нет">
+          {last?.status === 'failed' || last?.status === 'stopped'
+            ? 'Планировщик не закончил — причина в плашке над стадиями и в логе попытки.'
+            : 'Планировщик ещё не запускался.'}
+          {run.status === 'stopped' && ' Нажмите «Продолжить», чтобы начать стадию заново.'}
+        </Empty>
+      );
+    }
     return (
       <Empty icon={<Sparkles />} title="План ещё пишется">
         Планировщик создаёт изменение <code>{run.changeId}</code>. Ход работы — в логе этой попытки ниже, когда она закончится, здесь

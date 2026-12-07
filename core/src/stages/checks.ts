@@ -326,6 +326,8 @@ export async function captureBaseChecks(k: Kernel, run: RunFile, withTests = tru
 export function startBaseChecks(k: Kernel, run: RunFile, phase: 'clarify' | 'plan' = 'clarify') {
   const mode = run.mode;
   if (mode === 'quick' || mode === 'refactor' || k.basePrep.has(run.id)) return;
+  // Подготовка не прошла на плане — тесты без зависимостей покраснели бы зря; эталон снимет реализация после неё.
+  if (phase === 'plan' && !run.prepared && run.setupCommand) return;
   const setup = phase === 'clarify' && !run.prepared && run.setupCommand ? run.setupCommand : '';
   const need = missingBase(k, run, phase === 'plan');
   if (phase === 'plan') need.lint = false;
@@ -349,7 +351,7 @@ export function startBaseChecks(k: Kernel, run: RunFile, phase: 'clarify' | 'pla
           k.log(run, c.sky(`$ ${setup}`) + '\n');
           const r = await k.shell(run, setup, s.testTimeoutMin);
           k.checkStop(run);
-          if (r.code !== 0) throw new Error(`Команда подготовки «${setup}» завершилась с кодом ${r.code}${r.timedOut ? ' (таймаут)' : ''}`);
+          if (r.code !== 0) throw new Error(setupError(setup, r));
           prepared = true;
         }
         prep.result = { at: new Date().toISOString(), checks: await runBase(k, run, need), prepared };
@@ -420,22 +422,51 @@ export function flushBaseChecks(k: Kernel, run: RunFile) {
 /**
  * Дождаться фоновой подготовки (перед планом и перед первой реализацией). Если фон оборвался вместе с приложением,
  * его строку закрываем — недостающее снимут синхронно captureBaseChecks.
+ * setupOptional (план): сбой подготовки не останавливает стадию — плану зависимости не нужны, подготовку
+ * повторит реализация. false — подготовка не прошла, эталон без зависимостей снимать не стоит.
  */
-export async function settleBaseChecks(k: Kernel, run: RunFile) {
+export async function settleBaseChecks(k: Kernel, run: RunFile, opts: { setupOptional?: boolean } = {}): Promise<boolean> {
   const prep = k.basePrep.get(run.id);
+  let error: string | undefined;
   if (prep) {
     if (!prep.result) k.log(run, c.dim('Жду проверки до правок…') + '\n');
     await prep.promise;
     k.checkStop(run);
     applyBase(k, run, prep);
     k.basePrep.delete(run.id);
-    if (prep.result?.error) throw new Error(prep.result.error);
+    error = prep.result?.error;
+    if (error && !opts.setupOptional) throw new Error(error);
   }
   if (run.mode !== 'refactor') {
     for (const a of run.attempts)
       if (a.stage === 'baseline' && a.status === 'running') Object.assign(a, { status: 'stopped', endedAt: new Date().toISOString() });
   }
-  await runSetup(k, run);
+  if (!error) {
+    try {
+      await runSetup(k, run);
+    } catch (e) {
+      if (!opts.setupOptional || e instanceof StopSignal || k.stopping.has(run.id)) throw e;
+      error = (e as Error).message || String(e);
+    }
+  }
+  if (!error) return true;
+  k.log(run, c.amber(`! ${error}\n  План пишем без неё — подготовку повторим перед реализацией.`) + '\n');
+  k.save(run);
+  return false;
+}
+
+/** Сбой подготовки: код выхода и последние строки вывода — по одному коду не понять, что сломалось. */
+export function setupError(command: string, r: { code: number | null; timedOut?: boolean; stdout: string; stderr: string }): string {
+  // Суть ошибки обычно в stderr; молчит он — в конце stdout.
+  const out = (r.stderr.trim() ? r.stderr : r.stdout)
+    .replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .slice(-3)
+    .join(' · ');
+  const short = out.length > 400 ? '…' + out.slice(-400) : out;
+  return `Команда подготовки «${command}» завершилась с кодом ${r.code}${r.timedOut ? ' (таймаут)' : ''}${short ? `: ${short}` : ''}`;
 }
 
 /** Команда подготовки (установка зависимостей), если её ещё не запускали. */
@@ -444,8 +475,7 @@ async function runSetup(k: Kernel, run: RunFile) {
   k.log(run, c.sky(`$ ${run.setupCommand}`) + '\n');
   const r = await k.shell(run, run.setupCommand, k.opts.getSettings().testTimeoutMin);
   k.checkStop(run);
-  if (r.code !== 0)
-    throw new Error(`Команда подготовки «${run.setupCommand}» завершилась с кодом ${r.code}${r.timedOut ? ' (таймаут)' : ''}`);
+  if (r.code !== 0) throw new Error(setupError(run.setupCommand, r));
   run.prepared = true;
   k.save(run);
 }

@@ -78,8 +78,8 @@ export async function stagePlan(k: Kernel, run: RunFile) {
 
   // Подготовка и линтер до правок шли в фоне с уточнения — здесь их дожидаемся (или делаем, если фона не было).
   // Тесты в эталон — после плана: план выберет, какие из них касаются задачи.
-  await settleBaseChecks(k, run);
-  await captureBaseChecks(k, run, false);
+  // Плану зависимости не нужны: сбой подготовки здесь — предупреждение, реализация повторит её и остановится уже там.
+  if (await settleBaseChecks(k, run, { setupOptional: true })) await captureBaseChecks(k, run, false);
 
   const prompt = k.prompts.render('plan.md', {
     changeId: run.changeId,

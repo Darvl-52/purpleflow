@@ -14,7 +14,7 @@ import { Orchestrator } from './orchestrator.js';
 import { liveCount, run as runProc } from './proc.js';
 import { saveProjectConfig } from './services/projects.js';
 import { copyEnvFiles, cloneDeps } from './services/workspace.js';
-import { checksFeedback, runChecks } from './stages/checks.js';
+import { checksFeedback, runChecks, settleBaseChecks, startBaseChecks } from './stages/checks.js';
 import { stageFinish } from './stages/finish.js';
 import { stageImplement } from './stages/implement.js';
 import { stageReview } from './stages/review.js';
@@ -935,6 +935,21 @@ test('быстрая правка: сбой подготовки останав�
   assert.equal(fs.existsSync(path.join(repo, 'lint.log')), false);
   assert.equal(k.mustLoad(run.id).prepared, false);
   assert.equal(run.implAttemptsUsed, 0);
+});
+
+test('план: сбой подготовки — предупреждение, а не ошибка стадии; вывод команды — в тексте ошибки', unix, async (t) => {
+  const { k, repo, save } = setup(t);
+  const run = save({ prepared: false, setupCommand: 'echo uv: command not found >&2; exit 1', lintCommand: 'echo lint > lint.log' });
+
+  assert.equal(await settleBaseChecks(k, run, { setupOptional: true }), false);
+  assert.equal(run.prepared, false);
+  // Тесты в эталон без зависимостей не снимаем: покраснели бы не из-за задачи.
+  startBaseChecks(k, run, 'plan');
+  assert.equal(k.basePrep.has(run.id), false);
+  assert.equal(fs.existsSync(path.join(repo, 'lint.log')), false);
+
+  // Реализация без подготовки не идёт — и показывает, что сломалось.
+  await assert.rejects(settleBaseChecks(k, run), /Команда подготовки.*кодом 1: uv: command not found/);
 });
 
 test('реализация: сессия пропала — начинаем заново; сбой агента не тратит попытку; название быстрой правки', unix, async (t) => {
