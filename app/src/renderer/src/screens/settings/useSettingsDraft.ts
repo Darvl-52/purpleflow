@@ -1,13 +1,12 @@
-// В настройках «Инструментов» пути сохраняются кнопкой, а изменения на вкладке «Модели» сразу отправляются на запись.
+// Черновики моделей и путей сохраняются при подтверждении поля.
 import type { AgentKind, ConnectionCheck, Models, ToolName } from '@purpleflow/core';
-import { useEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import type { PublicSettings, SettingsPatch } from '../../../../shared/ipc';
 import { useToast } from '../../components/Toast';
 import { bridge } from '../../lib/api';
 import { useStore } from '../../lib/store';
 import { restrictAgents } from '../../lib/presets';
 import { enabledList, TOOL_NAMES, toolNeeded } from '../../lib/tools';
-import { rebase } from './rebase';
 import { setupStep } from '../../lib/setupUsage';
 
 export type SettingsDraft = ReturnType<typeof useSettingsDraft>;
@@ -19,6 +18,8 @@ type ModelPatch = Pick<
 
 const emptyModels: Models = { planner: '', executor: '', reviewer: '', visual: '', manager: '', scan: '' };
 const initialAgents: PublicSettings['agents'] = { planner: 'claude', executor: 'claude', reviewer: 'codex' };
+const TOOLS_TOAST = 'tool-settings-saved';
+type ToolPaths = PublicSettings['toolPaths'];
 
 export function useSettingsDraft() {
   const { state, saveSettings, refreshTools } = useStore();
@@ -33,22 +34,22 @@ export function useSettingsDraft() {
   const agentTimeout = pending?.agentTimeoutMin ?? s?.agentTimeoutMin ?? 30;
   const testTimeout = pending?.testTimeoutMin ?? s?.testTimeoutMin ?? 10;
   const parallel = pending?.maxParallel ?? s?.maxParallel ?? 2;
-  const [paths, setPaths] = useState<Partial<Record<ToolName, string>>>({});
-  const [saving, setSaving] = useState(false);
-  const [saved, setSaved] = useState(false);
+  const savedPaths = useRef(s?.toolPaths);
+  const pendingPaths = useRef<ToolPaths | null>(null);
+  const pathWrite = useRef<Promise<void> | null>(null);
+  const [pathPatch, setPathPatch] = useState<ToolPaths | null>(null);
+  const [pathSave, setPathSave] = useState<'idle' | 'saving' | 'error'>('idle');
   const [checking, setChecking] = useState(false);
   const [checks, setChecks] = useState<ConnectionCheck[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [savingEnabled, setSavingEnabled] = useState(false);
 
-  const savedPaths = s?.toolPaths;
-  const seenPaths = useRef<PublicSettings['toolPaths']>(undefined);
-  useEffect(() => {
-    if (!savedPaths) return;
-    const prev = seenPaths.current;
-    seenPaths.current = savedPaths;
-    setPaths((d) => rebase(d, prev, savedPaths));
-  }, [savedPaths]);
+  const paths = { ...s?.toolPaths, ...pathPatch };
+  useLayoutEffect(() => {
+    savedPaths.current = s?.toolPaths;
+  }, [s?.toolPaths]);
+
+  const notifyToolsSaved = () => showToast({ id: TOOLS_TOAST, tone: 'success', title: 'Сохранено', description: 'Настройки инструментов' });
 
   const saveModels = async (patch: ModelPatch, source: 'field' | 'preset' | 'tools' = 'field') => {
     // Main пишет настройки синхронно. Каждый запрос включает неподтверждённые правки: следующая запись повторит их даже после ошибки.
@@ -91,28 +92,57 @@ export function useSettingsDraft() {
     if (value !== (pendingWrite.current?.models?.[slot] ?? s?.models[slot] ?? '')) void saveModels({ models: { [slot]: value } });
   };
 
-  const flashSaved = () => {
-    setSaved(true);
-    setTimeout(() => setSaved(false), 1800);
+  const writePaths = (patch: ToolPaths) => {
+    const next = { ...pendingPaths.current, ...patch };
+    pendingPaths.current = next;
+    setPathPatch(next);
+    setPathSave('saving');
+    const write = async () => {
+      try {
+        const saved = await saveSettings({ toolPaths: next });
+        if (pendingPaths.current === next) {
+          savedPaths.current = saved.toolPaths;
+          pendingPaths.current = null;
+          setPathPatch(null);
+          setPathSave('idle');
+          setChecks(null);
+          notifyToolsSaved();
+          await refreshTools();
+        }
+      } catch {
+        if (pendingPaths.current === next) {
+          setPathSave('error');
+          dismissToast(TOOLS_TOAST);
+        }
+      }
+    };
+    const request = write().finally(() => {
+      if (pathWrite.current === request) pathWrite.current = null;
+    });
+    pathWrite.current = request;
+    return request;
+  };
+
+  const commitPath = (tool: ToolName, value: string) => {
+    const current = pendingPaths.current?.[tool] ?? savedPaths.current?.[tool] ?? '';
+    if (value !== current) void writePaths({ [tool]: value });
   };
 
   const save = async () => {
-    setSaving(true);
-    setError(null);
-    try {
-      await saveSettings({ toolPaths: paths });
-      flashSaved();
-      await refreshTools();
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setSaving(false);
+    let request = pathWrite.current ?? (pendingPaths.current && writePaths(pendingPaths.current));
+    // Пока проверяется CLI, пользователь может сохранить другой путь.
+    while (request) {
+      await request;
+      request = pathWrite.current;
     }
+    return pendingPaths.current === null;
   };
+  const findTools = () => (pathWrite.current || pendingPaths.current ? save() : refreshTools());
 
-  /** Сохранить и отправить агентам короткий запрос. */
+  /** Дождаться сохранения пути и отправить агентам короткий запрос. */
   const check = async () => {
-    await save();
+    if (!(await save())) return;
+    setError(null);
     setChecking(true);
     setChecks(null);
     const firstRun = !s?.onboarded;
@@ -144,9 +174,10 @@ export function useSettingsDraft() {
     try {
       if (await saveModels({ enabledAgents: next, agents: moved.agents, models: moved.models }, 'tools')) {
         setChecks(null);
-        flashSaved();
+        notifyToolsSaved();
       } else {
         setError('Не удалось изменить список агентов');
+        dismissToast(TOOLS_TOAST);
       }
     } finally {
       setSavingEnabled(false);
@@ -180,13 +211,13 @@ export function useSettingsDraft() {
     claudeAuth: pending?.claudeAuth ?? s?.claudeAuth,
     saveModels,
     paths,
-    setPaths,
+    commitPath,
+    findTools,
+    pathSave,
     agentTimeout,
     testTimeout,
     parallel,
     userConfig: pending?.userConfig ?? s?.userConfig ?? false,
-    saving,
-    saved,
     error,
     setError,
     save,

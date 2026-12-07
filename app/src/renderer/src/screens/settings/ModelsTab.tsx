@@ -12,7 +12,7 @@ import { agentList } from '../../lib/tools';
 import { PLANS_URL, trialOptions, useTrialLock } from '../../lib/trial';
 import { useModelOptions } from '../../lib/useModelOptions';
 import { useStore } from '../../lib/store';
-import { AgentSwitch, modelPlaceholder, ROLES } from './parts';
+import { AgentSwitch, modelPlaceholder, ROLES, SettingsSaveStatus } from './parts';
 import type { SettingsDraft } from './useSettingsDraft';
 
 export function ModelsTab({ draft }: { draft: SettingsDraft }) {
@@ -56,17 +56,9 @@ export function ModelsTab({ draft }: { draft: SettingsDraft }) {
     <section className="panel">
       <header className="panel-head">
         <div>
-          <div className="models-heading">
+          <div className="settings-panel-heading">
             <h2>Агенты и модели по ролям</h2>
-            <span className={`models-save-status is-${modelSave}`} role="status">
-              {modelSave === 'saving' && 'Сохраняем…'}
-              {modelSave === 'error' && 'Не удалось сохранить'}
-            </span>
-            {modelSave === 'error' && (
-              <Button tone="quiet" onClick={() => void saveModels({})}>
-                Повторить
-              </Button>
-            )}
+            <SettingsSaveStatus status={modelSave} failure="Не удалось сохранить" onRetry={() => void saveModels({})} />
           </div>
           <p>
             {enabled.length > 1

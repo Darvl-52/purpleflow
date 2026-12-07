@@ -93,7 +93,7 @@ export function NumberInput({
       }}
       onKeyDown={(e) => {
         rest.onKeyDown?.(e);
-        if (commitOnBlur && e.key === 'Enter' && !e.defaultPrevented) {
+        if (commitOnBlur && e.key === 'Enter' && !e.defaultPrevented && !e.nativeEvent.isComposing) {
           e.preventDefault();
           e.currentTarget.blur();
         }

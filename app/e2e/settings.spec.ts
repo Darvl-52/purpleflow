@@ -126,7 +126,7 @@ test('настройки моделей применяются сразу и с�
 
     await page.getByRole('spinbutton', { name: /Одновременно прогонов/ }).fill('6');
     await page.getByRole('tab', { name: 'Инструменты' }).click();
-    await expect(page.getByRole('button', { name: 'Сохранить', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Сохранить', exact: true })).toHaveCount(0);
     await expect(notice).toBeVisible();
     await page.getByRole('tab', { name: 'Модели' }).click();
     await expect(page.getByRole('spinbutton', { name: /Одновременно прогонов/ })).toHaveValue('6');
@@ -159,6 +159,74 @@ test('настройки моделей применяются сразу и с�
     await applyPreset.click();
     await expect(dialog).toBeHidden();
     expect(launched.errors).toEqual([]);
+  } finally {
+    try {
+      if (launched) await quit(launched);
+    } finally {
+      box.cleanup();
+    }
+  }
+});
+
+test('инструменты: автосохранение агентов и путей, ошибка записи и повтор', async () => {
+  const box = makeSandbox({ settings: { enabledAgents: ['claude'], seenVersion: '999.0.0' } });
+  const env = { PURPLEFLOW_ACCOUNT: 'off', PURPLEFLOW_USAGE_EVENTS: 'off', PURPLEFLOW_ERROR_REPORTS: 'off' };
+  let launched: Launched | undefined;
+  const openTools = async ({ page }: Launched) => {
+    await page.getByRole('button', { name: 'Настройки' }).click();
+    await page.getByRole('tab', { name: 'Инструменты' }).click();
+  };
+  try {
+    launched = await launch(box, env);
+    await openTools(launched);
+    const { page } = launched;
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    const notice = page.getByRole('list', { name: 'Уведомления' }).getByRole('listitem');
+    const codex = page.getByRole('switch', { name: 'Codex CLI' });
+    const codexPath = page.getByRole('textbox', { name: 'Путь: Codex CLI' });
+    const claudePath = page.getByRole('textbox', { name: 'Путь: Claude Code' });
+    const settings = () => page.evaluate(() => (window as unknown as AppWindow).purpleflow.settings.get());
+    await expect(page.getByRole('button', { name: 'Сохранить', exact: true })).toHaveCount(0);
+    await codex.click();
+    await expect(codex).toBeChecked();
+    await expect.poll(settings).toMatchObject({ enabledAgents: ['claude', 'codex'] });
+    await expect(notice).toContainText('Сохранено');
+    await expect(notice).toContainText('Настройки инструментов');
+    if (process.env.PURPLEFLOW_SHOTS) {
+      await page.screenshot({ path: test.info().outputPath('tools-save-toast.png') });
+    }
+
+    await codexPath.fill(path.join(box.root, 'codex-custom'));
+    await codexPath.press('Enter');
+    await expect.poll(settings).toMatchObject({ toolPaths: { codex: path.join(box.root, 'codex-custom') } });
+    await expect(notice).toHaveCount(1);
+    await claudePath.locator('..').getByRole('button', { name: 'Выбрать файл' }).click();
+    await expect.poll(settings).toMatchObject({ toolPaths: { claude: box.repo } });
+
+    const blockedWrite = path.join(box.profile, 'settings.json.tmp');
+    fs.mkdirSync(blockedWrite);
+    try {
+      await codexPath.fill('');
+      await page.getByRole('tab', { name: 'Инструменты' }).click();
+      await expect(page.getByRole('status').filter({ hasText: 'Не удалось сохранить путь' })).toBeVisible();
+      await expect(codexPath).toHaveValue('');
+      await expect(notice).toHaveCount(0);
+      await expect.poll(settings).toMatchObject({ toolPaths: { codex: path.join(box.root, 'codex-custom') } });
+    } finally {
+      fs.rmdirSync(blockedWrite);
+    }
+    await page.getByRole('button', { name: 'Повторить', exact: true }).click();
+    await expect.poll(settings).toMatchObject({ toolPaths: { codex: '', claude: box.repo } });
+    await expect(notice).toContainText('Настройки инструментов');
+
+    expect(launched.errors).toEqual([]);
+    await quit(launched);
+    launched = undefined;
+    launched = await launch(box, env);
+    await openTools(launched);
+    await expect(launched.page.getByRole('switch', { name: 'Codex CLI' })).toBeChecked();
+    await expect(launched.page.getByRole('textbox', { name: 'Путь: Claude Code' })).toHaveValue(box.repo);
+    await expect(launched.page.getByRole('textbox', { name: 'Путь: Codex CLI' })).toHaveValue('');
   } finally {
     try {
       if (launched) await quit(launched);

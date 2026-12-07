@@ -38,7 +38,7 @@ export function useToolSetup(draft: SettingsDraft) {
     setErrors({});
     try {
       // Перед поиском инструментов сохраняем пути, введённые вручную.
-      await draft.save();
+      if (!(await draft.save())) return;
       const found = await bridge.core.detectTools();
       const failed: Partial<Record<SetupStep, string>> = {};
       const need = TOOL_NAMES.filter((t) => toolNeeded(t, draft.agents, draft.enabled) && (!found[t].path || found[t].error));

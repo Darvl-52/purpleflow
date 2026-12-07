@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, type ReactNode } from 'react';
 import type { CoreEvent, RunFile } from '@purpleflow/core';
 import type { PublicSettings } from '../../../shared/ipc';
 import { bridge } from './api';
@@ -43,12 +43,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     chats: [],
   });
 
+  const toolSearch = useRef(0);
   const refreshTools = useCallback(async () => {
+    const search = ++toolSearch.current;
     dispatch({ t: 'tools', tools: null, loading: true });
     try {
-      dispatch({ t: 'tools', tools: await bridge.core.detectTools(), loading: false });
+      const tools = await bridge.core.detectTools();
+      if (search === toolSearch.current) dispatch({ t: 'tools', tools, loading: false });
     } catch {
-      dispatch({ t: 'tools', tools: null, loading: false });
+      if (search === toolSearch.current) dispatch({ t: 'tools', tools: null, loading: false });
     }
   }, []);
 

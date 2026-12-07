@@ -133,7 +133,11 @@ export function SetupDialog({
             в терминале и выполните вход, либо войдите в аккаунт PurpleSchool и включите AI-прокси.
           </p>
         )}
-        {draft.error && <p className="setup-error">{draft.error}</p>}
+        {(draft.error || draft.pathSave === 'error') && (
+          <p className="setup-error" role="alert">
+            {draft.error ?? 'Не удалось сохранить путь'}
+          </p>
+        )}
 
         <footer className="qs-foot">
           <Button tone="quiet" disabled={busy} onClick={close}>
