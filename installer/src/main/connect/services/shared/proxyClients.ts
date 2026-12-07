@@ -44,6 +44,14 @@ function providerId(family: Family): string {
 
 const otherFamily = (family: Family): Family => (family === 'anthropic' ? 'openai' : 'anthropic');
 
+/**
+ * Провайдер OpenCode для моделей Chat Completions. Gemini и DeepSeek прокси отдаёт OpenCode только через
+ * Chat Completions (@ai-sdk/openai-compatible): через Responses API Gemini отвечает пустым ответом, а DeepSeek —
+ * «Model not supported». Так же их делит ручная инструкция прокси; /v1/models провайдера не называет — узнаём по имени.
+ */
+const OPENCODE_CHAT_PROVIDER = 'purpleschool-chat';
+export const isChatCompletionsModel = (id: string): boolean => /^(gemini|deepseek)-/i.test(id);
+
 /** Заметка для клиентов без встроенного MCP: картинки PurpleSchool в них не подключить. */
 const NO_MCP = (title: string) =>
   `MCP PurpleSchool (картинки) в ${title} не подключён: встроенной поддержки MCP у клиента нет. Он доступен в Claude Code, Codex, OpenCode, Qwen Code и Crush.`;
@@ -68,28 +76,41 @@ export function buildOpenCode(family: Family): Target {
       readJsonc(configPath);
       saveKey(ctx, family);
       if (!fs.existsSync(configPath)) writeJsoncField(configPath, ['$schema'], 'https://opencode.ai/config.json');
-      writeJsoncField(configPath, ['provider', provider, 'npm'], family === 'anthropic' ? '@ai-sdk/anthropic' : '@ai-sdk/openai');
-      writeJsoncField(configPath, ['provider', provider, 'name'], `PurpleSchool ${family === 'anthropic' ? 'Anthropic' : 'OpenAI'}`);
-      writeJsoncField(configPath, ['provider', provider, 'options', 'baseURL'], `${ctx.baseUrl}/v1`);
-      // Сам ключ, а не {env:…}: у OpenCode есть приложение с окном, и запущенное из Dock или меню «Пуск» оно не видит
-      // переменных из ~/.zshrc — получало «Unauthorized». Так же Codex хранит ключ в своём config.toml.
-      writeJsoncField(configPath, ['provider', provider, 'options', 'apiKey'], ctx.apiKey);
       const models = ctx.proxyModels ?? { [model]: model };
-      writeJsoncField(
-        configPath,
-        ['provider', provider, 'models'],
-        Object.fromEntries(
-          Object.entries(models).map(([id, name]) => {
-            const limit = claudeLimit(id);
-            return [id, limit ? { name, limit } : { name }];
-          }),
-        ),
+      const chat = family === 'openai' ? Object.keys(models).filter(isChatCompletionsModel) : [];
+      const writeProvider = (id: string, npm: string, name: string, ids: string[]) => {
+        writeJsoncField(configPath, ['provider', id, 'npm'], npm);
+        writeJsoncField(configPath, ['provider', id, 'name'], name);
+        writeJsoncField(configPath, ['provider', id, 'options', 'baseURL'], `${ctx.baseUrl}/v1`);
+        // Сам ключ, а не {env:…}: у OpenCode есть приложение с окном, и запущенное из Dock или меню «Пуск» оно не видит
+        // переменных из ~/.zshrc — получало «Unauthorized». Так же Codex хранит ключ в своём config.toml.
+        writeJsoncField(configPath, ['provider', id, 'options', 'apiKey'], ctx.apiKey);
+        writeJsoncField(
+          configPath,
+          ['provider', id, 'models'],
+          Object.fromEntries(
+            ids.map((m) => {
+              const limit = claudeLimit(m);
+              return [m, limit ? { name: models[m], limit } : { name: models[m] }];
+            }),
+          ),
+        );
+      };
+      writeProvider(
+        provider,
+        family === 'anthropic' ? '@ai-sdk/anthropic' : '@ai-sdk/openai',
+        `PurpleSchool ${family === 'anthropic' ? 'Anthropic' : 'OpenAI'}`,
+        Object.keys(models).filter((m) => !chat.includes(m)),
       );
-      writeJsoncField(configPath, ['model'], `${provider}/${model}`);
+      if (chat.length) writeProvider(OPENCODE_CHAT_PROVIDER, '@ai-sdk/openai-compatible', 'PurpleSchool OpenAI-compatible', chat);
+      // Прежняя установка могла оставить провайдер Chat Completions — без таких моделей в каталоге он лишний.
+      else if (family === 'openai') removeJsoncField(configPath, ['provider', OPENCODE_CHAT_PROVIDER]);
+      const selected = `${chat.includes(model) ? OPENCODE_CHAT_PROVIDER : provider}/${model}`;
+      writeJsoncField(configPath, ['model'], selected);
       const mcp = openCodeMcp.apply(configPath, ctx.apiKey);
       return {
         notes: [
-          `Настроен ${configPath}. Открой новый терминал и запусти opencode. Выбрана модель ${provider}/${model}.`,
+          `Настроен ${configPath}. Открой новый терминал и запусти opencode. Выбрана модель ${selected}.`,
           mcp,
           'Конфиг проекта или сохранённая сессия могут перекрыть выбор: проверь модель через /models.',
         ],
@@ -99,8 +120,9 @@ export function buildOpenCode(family: Family): Target {
     async remove() {
       const file = openCodeConfigPath();
       const config = readJsonc<{ model?: string }>(file);
-      removeJsoncField(file, ['provider', provider]);
-      if (config?.model?.startsWith(`${provider}/`)) removeJsoncField(file, ['model']);
+      const own = family === 'openai' ? [provider, OPENCODE_CHAT_PROVIDER] : [provider];
+      for (const id of own) removeJsoncField(file, ['provider', id]);
+      if (own.some((id) => config?.model?.startsWith(`${id}/`))) removeJsoncField(file, ['model']);
       // MCP общий для обоих семейств: убираем, только когда второго провайдера PurpleSchool в конфиге нет.
       const rest = readJsonc<{ provider?: Record<string, unknown> }>(file)?.provider;
       if (!rest?.[providerId(otherFamily(family))]) openCodeMcp.remove(file);

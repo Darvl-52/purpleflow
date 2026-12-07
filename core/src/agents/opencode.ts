@@ -39,6 +39,15 @@ export const PROXY_PROVIDER = 'purpleflow';
  */
 export const PROXY_DEFAULT_MODEL = 'gpt-6.1-terra';
 
+/**
+ * Модели прокси, которые OpenCode зовёт через Chat Completions (@ai-sdk/openai-compatible): Gemini через Responses API
+ * отвечает пустым ответом, DeepSeek там не поддерживается («Model not supported»). Так же делит модели ручная
+ * инструкция прокси (провайдер purpleschool-chat); /v1/models провайдера модели не отдаёт — узнаём по имени.
+ */
+export function chatCompletionsModel(model: string): boolean {
+  return /^(gemini|deepseek)-/i.test(model.trim());
+}
+
 /** Имя модели в провайдере прокси: без провайдера — модель прокси (пусто — модель по умолчанию); с провайдером — не прокси. */
 function proxyModelName(model: string | undefined): string | undefined {
   const m = model?.trim();
@@ -110,8 +119,8 @@ export function opencodeConfig(o: Pick<OpencodeOptions, 'readOnly' | 'limited' |
     const m = proxyModelName(o.model);
     cfg.provider = {
       [PROXY_PROVIDER]: {
-        // Прокси PurpleSchool говорит на OpenAI Responses API — тот же адрес, что у codex.
-        npm: '@ai-sdk/openai',
+        // Прокси PurpleSchool говорит на OpenAI Responses API — тот же адрес, что у codex; Gemini и DeepSeek — на Chat Completions.
+        npm: m && chatCompletionsModel(m) ? '@ai-sdk/openai-compatible' : '@ai-sdk/openai',
         name: 'PurpleSchool',
         options: { baseURL: codexProxyBase(o.proxy), apiKey: `{env:${KEY_ENV}}` },
         models: m ? { [m]: {} } : {},

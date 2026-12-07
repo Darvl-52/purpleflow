@@ -141,6 +141,10 @@ test('opencodeConfig: только чтение запрещает правки,
   const cfg = JSON.parse(opencodeConfig({ proxy: PROXY, model: 'gpt-6-sol' })!);
   assert.deepEqual(cfg.provider.purpleflow.options, { baseURL: 'https://proxy.test/api/v1', apiKey: '{env:PURPLEFLOW_OPENAI_API_KEY}' });
   assert.deepEqual(cfg.provider.purpleflow.models, { 'gpt-6-sol': {} });
+  assert.equal(cfg.provider.purpleflow.npm, '@ai-sdk/openai');
+  // Gemini и DeepSeek прокси отдаёт OpenCode только через Chat Completions.
+  for (const model of ['gemini-4-neon', 'deepseek-v4.1-flash'])
+    assert.equal(JSON.parse(opencodeConfig({ proxy: PROXY, model })!).provider.purpleflow.npm, '@ai-sdk/openai-compatible');
   assert.deepEqual(JSON.parse(opencodeConfig({ proxy: PROXY })!).provider.purpleflow.models, { 'gpt-6.1-terra': {} });
   // Модель своего провайдера в прокси не объявляем.
   assert.deepEqual(JSON.parse(opencodeConfig({ proxy: PROXY, model: 'openrouter/qwen' })!).provider.purpleflow.models, {});

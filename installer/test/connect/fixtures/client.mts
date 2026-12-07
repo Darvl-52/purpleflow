@@ -20,8 +20,12 @@ const ctx: SetupContext = {
   baseUrl: process.env.TEST_BASE_URL ?? `https://example.invalid/${family}`,
   platform: 'linux',
   dryRun: operation === 'dry-run',
-  model: family === 'anthropic' ? 'claude-test-selected' : 'gpt-test-selected',
-  proxyModels: family === 'anthropic' ? { 'claude-test-selected': 'Claude Test' } : { 'gpt-test-selected': 'GPT Test' },
+  model: process.env.TEST_MODEL ?? (family === 'anthropic' ? 'claude-test-selected' : 'gpt-test-selected'),
+  proxyModels: process.env.TEST_PROXY_MODELS
+    ? JSON.parse(process.env.TEST_PROXY_MODELS)
+    : family === 'anthropic'
+      ? { 'claude-test-selected': 'Claude Test' }
+      : { 'gpt-test-selected': 'GPT Test' },
 };
 setDryRun(ctx.dryRun);
 try {

@@ -502,6 +502,39 @@ test('Codex key lives in config.toml, not in the shell environment', () => {
   }
 });
 
+test('OpenCode: Gemini and DeepSeek go to the Chat Completions provider, the rest to Responses', () => {
+  const s = sandbox();
+  try {
+    s.env.TEST_MODEL = 'deepseek-v4.1-flash';
+    s.env.TEST_PROXY_MODELS = JSON.stringify({ 'gpt-6-sol': 'GPT', 'gemini-4-neon': 'Gemini', 'deepseek-v4.1-flash': 'DeepSeek' });
+    assert.equal(invoke(s, 'openai', 'openai-opencode').status, 0);
+    let config = read(s.dir, '.config/opencode/opencode.json');
+    assert.equal(config.provider['purpleschool-openai'].npm, '@ai-sdk/openai');
+    assert.deepEqual(Object.keys(config.provider['purpleschool-openai'].models), ['gpt-6-sol']);
+    assert.equal(config.provider['purpleschool-chat'].npm, '@ai-sdk/openai-compatible');
+    assert.deepEqual(Object.keys(config.provider['purpleschool-chat'].models), ['gemini-4-neon', 'deepseek-v4.1-flash']);
+    assert.equal(config.provider['purpleschool-chat'].options.baseURL, config.provider['purpleschool-openai'].options.baseURL);
+    assert.equal(config.model, 'purpleschool-chat/deepseek-v4.1-flash');
+
+    // Каталог без таких моделей убирает провайдер прошлой установки; удаление снимает оба.
+    s.env.TEST_MODEL = 'gpt-6-sol';
+    s.env.TEST_PROXY_MODELS = JSON.stringify({ 'gpt-6-sol': 'GPT' });
+    assert.equal(invoke(s, 'openai', 'openai-opencode').status, 0);
+    config = read(s.dir, '.config/opencode/opencode.json');
+    assert.equal(config.provider['purpleschool-chat'], undefined);
+    assert.equal(config.model, 'purpleschool-openai/gpt-6-sol');
+    s.env.TEST_PROXY_MODELS = JSON.stringify({ 'gpt-6-sol': 'GPT', 'gemini-4-neon': 'Gemini' });
+    assert.equal(invoke(s, 'openai', 'openai-opencode').status, 0);
+    assert.equal(invoke(s, 'openai', 'openai-opencode', 'remove').status, 0);
+    config = read(s.dir, '.config/opencode/opencode.json');
+    assert.equal(config.provider['purpleschool-openai'], undefined);
+    assert.equal(config.provider['purpleschool-chat'], undefined);
+    assert.equal(config.model, undefined);
+  } finally {
+    fs.rmSync(s.dir, { recursive: true, force: true });
+  }
+});
+
 test('an upgrade replaces the legacy env_key provider and removal keeps a key OpenCode still uses', () => {
   const s = sandbox();
   try {
