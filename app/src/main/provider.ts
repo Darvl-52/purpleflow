@@ -29,6 +29,11 @@ export const ACCOUNT_API = (process.env.PURPLEFLOW_API_URL || 'https://app.purpl
  */
 /** MCP PurpleSchool: картинки (а позже видео и озвучка) по ключу аккаунта — тот же api-v2, что у аккаунта и прокси. */
 export const MEDIA_MCP_URL = process.env.PURPLEFLOW_MEDIA_MCP_URL || `${ACCOUNT_API}/mcp`;
+/**
+ * Загрузка референсов generate_image (сервер берёт только ссылки или data:, локальный путь — нет): по ключу аккаунта,
+ * во временное хранилище генерации — у PurpleSchool файлы не хранятся, ссылка живёт сутки.
+ */
+export const MEDIA_UPLOAD_URL = process.env.PURPLEFLOW_MEDIA_UPLOAD_URL || `${MEDIA_MCP_URL}/references`;
 
 export const DEFAULT_PROXY = {
   claude: process.env.PURPLEFLOW_PROXY_URL || (ACCOUNT_ENABLED ? `${ACCOUNT_API}/public/ai-proxy/anthropic` : ''),

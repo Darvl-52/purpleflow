@@ -1018,3 +1018,16 @@ body.is-nav-resizing iframe {
     animation: none;
   }
 }
+
+/* Строка PurpleSchool, когда токены кончаются: ведёт на тарифы. */
+.side-limit-link {
+  display: block;
+  margin: 0 -6px;
+  padding: 0 6px;
+  border-radius: var(--r-m);
+  color: inherit;
+  text-decoration: none;
+}
+.side-limit-link:hover {
+  background: var(--bg-4);
+}

@@ -57,6 +57,7 @@ import type { BindApi } from './DesignBind';
 import { detachLibrary, extractToLibrary, freeName, textStyles, tokensOf, typeForProp } from '../lib/designTokens';
 import { closeLibs, importsOf, LIB_ALIAS, LIB_FILE, openLibs, relImport, type Lib } from '../lib/designLibs';
 import { usePaneWidth } from '../lib/usePaneWidth';
+import { BillingCard } from '../components/BillingCta';
 
 const LAYERS_W_KEY = 'purpleflow.designLayersWidth';
 const PROPS_W_KEY = 'purpleflow.designPropsWidth';
@@ -1354,6 +1355,7 @@ function DesignEditor({ chatId }: { chatId: string }) {
                 </div>
                 <div className="design-bubble-actions">
                   {turns.includes(bubble.id) && <UndoTurn label="Отменить правки" onUndo={() => void undoTurn(bubble.id)} />}
+                  {bubble.error && !bubble.stopped && <BillingCard compact error={bubble.error} place="design_bubble" dedupe={bubble.id} />}
                   <button type="button" onClick={openChat}>
                     Открыть чат
                   </button>

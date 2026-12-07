@@ -4156,3 +4156,43 @@ html {
 .chat-compose-end .improve-prompt:disabled {
   opacity: 0.45;
 }
+
+/* Предложение под ошибкой агента: кончились токены, пробный баланс, ключ. Иконка — акцентом, не тревогой. */
+.billing-card > svg {
+  color: var(--accent-hi);
+}
+.billing-card .btn + .btn {
+  margin-left: 0;
+}
+/* «Язычок» баланса над полем ввода: кнопка справа, текст обрезается многоточием. */
+.billing-strip .chat-queue-row {
+  height: 40px;
+  padding-right: 8px;
+}
+.billing-strip .chat-queue-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.billing-strip strong {
+  font-weight: 500;
+  color: var(--text-1);
+}
+.billing-strip-sub {
+  color: var(--text-3);
+}
+.billing-strip-ico {
+  flex: none;
+  color: var(--accent-hi);
+}
+.billing-strip.is-balance .billing-strip-ico {
+  color: var(--err);
+}
+.billing-strip-btn {
+  flex: none;
+  height: 28px;
+  padding: 0 12px;
+  font-size: var(--fs-12);
+}

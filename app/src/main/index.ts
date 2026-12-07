@@ -37,6 +37,10 @@ import { killAllTerminals, killTerminal, openTerminal, resizeTerminal, writeTerm
 import { ignoreClosedOutput } from './stdio';
 import {
   flushUsageEvents,
+  recordChatCall,
+  recordDraft,
+  recordChatEvent,
+  recordCta,
   recordRunStart,
   recordSetup,
   recordUsage,
@@ -46,6 +50,7 @@ import {
   syncUsageEvents,
   usageRecording,
 } from './usage-events';
+import { usageFromProxyToggle, usageFromSignIn } from '../shared/usage-events';
 import { checkForUpdatesNow, downloadUpdate, installUpdate, reportInstallFailure, startUpdater, updateState } from './updater';
 
 // Отдельный профиль для тестов и разработки.
@@ -208,6 +213,7 @@ function startHost(): CoreHost {
       win?.webContents.send('core:event', m.event);
       attention(m.event);
       recordUsageEvent(m.event);
+      recordChatEvent(m.event, () => Boolean(coreSettings().proxy.baseUrl));
     } else if (m.kind === 'reply') {
       const p = current.pending.get(m.id);
       if (!p) return;
@@ -422,6 +428,7 @@ handle('core:call', async (_e, method: CoreMethod, args: unknown[]) => {
   const cmd = method === 'dispatch' ? (args[0] as CoreCommand) : null;
   const result = await callHost(method, args);
   // После успеха: отклонённая команда в статистику не попадает. Решения на воротах пишет ядро (gate.decided).
+  if (!cmd) recordChatCall(method, args);
   if (cmd) {
     recordUsageCommand(cmd);
     // Агент, модель и пресет — по самому прогону: ядро могло пересадить роль с выключенного CLI.
@@ -434,6 +441,10 @@ handle('core:call', async (_e, method: CoreMethod, args: unknown[]) => {
 ipcMain.on('usage:setup', (e, step: unknown, reason: unknown) => {
   if (e.sender === win?.webContents) recordSetup(step, reason);
 });
+// Предложения оплаты и входа из окна: место и причину проверяет usageFromCta.
+ipcMain.on('usage:cta', (e, action: unknown, place: unknown, reason: unknown) => {
+  if (e.sender === win?.webContents) recordCta(action, place, reason);
+});
 handle('settings:get', () => publicSettings());
 ipcMain.on('app:error-reports:get', (e) => {
   e.returnValue = errorReportingActive();
@@ -445,8 +456,10 @@ ipcMain.on('app:theme:get', (e) => {
   e.returnValue = publicSettings().windowTheme;
 });
 handle('settings:set', (_e, patch: SettingsPatch) => {
-  const firstSetup = patch.onboarded === true && !publicSettings().onboarded;
+  const before = publicSettings();
+  const firstSetup = patch.onboarded === true && !before.onboarded;
   const s = updateSettings(patch);
+  recordDraft(usageFromProxyToggle(before.proxy.enabled, s.proxy.enabled));
   syncUsageEvents();
   if (firstSetup) recordUsage('setup_completed');
   if ((patch.windowGlass !== undefined || patch.windowTheme !== undefined) && win) applyMaterial(win, materialFor(s.windowGlass));
@@ -475,11 +488,13 @@ const str = (v: unknown) => (typeof v === 'string' ? v : '');
 handle('account:login', async (_e, email: unknown, password: unknown) => {
   const r = await account.login(str(email), str(password));
   if (r.ok) pushSettings();
+  if (r.ok) recordDraft(usageFromSignIn('login', publicSettings().onboarded === true));
   return r;
 });
 handle('account:register', async (_e, p: { name?: unknown; email?: unknown; password?: unknown; mailing?: unknown }) => {
   const r = await account.register({ name: str(p?.name), email: str(p?.email), password: str(p?.password), mailing: p?.mailing === true });
   if (r.ok) pushSettings();
+  if (r.ok) recordDraft(usageFromSignIn('register', publicSettings().onboarded === true));
   return r;
 });
 handle('account:restore', (_e, email: unknown) => account.restore(str(email)));
@@ -506,7 +521,11 @@ handle('account:overview', () => account.overview());
 handle('account:initialBalance', () => account.initialBalance());
 handle('account:requestEmailCode', () => account.requestEmailCode());
 handle('account:confirmEmailCode', (_e, code: unknown) => account.confirmEmailCode(str(code).trim()));
-handle('account:claimInitialBalance', () => account.claimInitialBalance());
+handle('account:claimInitialBalance', async () => {
+  const r = await account.claimInitialBalance();
+  if (r.ok) recordDraft({ name: 'trial_claimed' });
+  return r;
+});
 handle('account:trialModels', () => account.trialModels());
 handle('account:mediaModels', () => mediaModels());
 handle('account:paidBalance', () => account.paidBalance());

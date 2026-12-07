@@ -96,7 +96,12 @@ export interface CoreSettings {
   models: Models;
   efforts?: Efforts;
   /** MCP PurpleSchool для картинок, видео и озвучки в чате: есть, когда включён в настройках аккаунта и есть ключ. */
-  media?: { url: string; key: string };
+  media?: {
+    url: string;
+    key: string;
+    /** Загрузка референсов PurpleSchool (по тому же ключу): приложенные к чату фото — во временное хранилище, агенту — ссылки. */
+    uploadUrl?: string;
+  };
   /** Картинок нет — что предложить, если человек просит нарисовать: войти в PurpleSchool или включить их в настройках. */
   mediaOffer?: 'signup' | 'enable';
   /** Агент на роль; по умолчанию планировщик и исполнитель — claude, ревьюер — codex. */

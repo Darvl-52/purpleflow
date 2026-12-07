@@ -8,7 +8,9 @@ import { QuickSetup } from '../../components/QuickSetup';
 import { Button, Field, NumberInput } from '../../components/ui';
 import { isTrialSetup, trialSetup } from '../../lib/presets';
 import { agentList } from '../../lib/tools';
-import { PLANS_URL, trialOptions, useTrialLock } from '../../lib/trial';
+import { trialOptions, useTrialLock } from '../../lib/trial';
+import { plansUrl } from '../../lib/billing';
+import { trackCta } from '../../lib/useBalance';
 import { useModelOptions } from '../../lib/useModelOptions';
 import { useStore } from '../../lib/store';
 import { AgentSwitch, modelPlaceholder, ROLES } from './parts';
@@ -309,7 +311,13 @@ function TrialNotice({ trial, draft }: { trial: NonNullable<ReturnType<typeof us
             Перевести роли на пробные модели
           </Button>
         )}
-        <a className="btn btn-ghost" href={PLANS_URL} target="_blank" rel="noreferrer">
+        <a
+          className="btn btn-ghost"
+          href={plansUrl('models', 'trial')}
+          target="_blank"
+          rel="noreferrer"
+          onClick={() => trackCta('click', 'models', 'trial')}
+        >
           <ExternalLink size={14} />
           <span>Тарифы</span>
         </a>

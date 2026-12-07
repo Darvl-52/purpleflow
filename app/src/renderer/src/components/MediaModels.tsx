@@ -4,7 +4,8 @@ import { AudioLines, Clapperboard, CreditCard, Image as ImageIcon } from 'lucide
 import type { MediaModel } from '../../../shared/ipc';
 import { bridge } from '../lib/api';
 import { useStore } from '../lib/store';
-import { PLANS_URL } from './AccountStats';
+import { plansUrl } from '../lib/billing';
+import { trackCta } from '../lib/useBalance';
 import { VendorIcon } from './VendorIcon';
 
 /** Как называть модели и для чего они: id — как в MCP; новых, которых здесь нет, показываем по id. */
@@ -78,7 +79,13 @@ export function MediaModels() {
             Картинки рисуются за подписку или пакет PurpleSchool — пробного баланса для них не хватит. Оформите подписку, и агент сможет
             рисовать.
           </span>
-          <a className="btn btn-primary" href={PLANS_URL} target="_blank" rel="noreferrer">
+          <a
+            className="btn btn-primary"
+            href={plansUrl('media_settings', 'images')}
+            target="_blank"
+            rel="noreferrer"
+            onClick={() => trackCta('click', 'media_settings', 'images')}
+          >
             Оформить подписку
           </a>
         </div>
