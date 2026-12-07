@@ -220,7 +220,8 @@
 }
 .side-empty {
   margin: var(--s-4) var(--s-3);
-  color: var(--text-4);
+  /* text-4 на стекле окна (macOS vibrancy) почти сливается с фоном. */
+  color: var(--text-3);
   font-size: var(--fs-12);
   line-height: 1.55;
 }
@@ -702,6 +703,8 @@
   box-shadow: 0 0 0 3px var(--err-wash);
 }
 .side-settings {
+  /* Подсказки значков отсчитываются от строки, а не от кнопки: значок слева не утянет их за край окна. */
+  position: relative;
   display: flex;
   align-items: center;
   gap: var(--s-1);
@@ -711,7 +714,6 @@
   min-width: 0;
 }
 .side-bug {
-  position: relative;
   flex: none;
   display: grid;
   place-items: center;
@@ -728,14 +730,14 @@
   background: var(--bg-4);
   color: var(--text-1);
 }
-/* Подсказка над кнопкой, прижата к её правому краю — не выходит за сайдбар. */
+/* Подсказка над строкой значков, прижата к её правому краю — в пределах сайдбара при любой его ширине. */
 .side-tip {
   position: absolute;
   right: 0;
   bottom: calc(100% + 8px);
   z-index: 10;
   width: max-content;
-  max-width: 220px;
+  max-width: min(220px, 100%);
   display: flex;
   flex-direction: column;
   gap: 2px;
