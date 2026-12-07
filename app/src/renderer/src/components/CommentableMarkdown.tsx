@@ -3,7 +3,8 @@ import { MessageSquarePlus, Trash2 } from 'lucide-react';
 import type { LineComment } from '@purpleflow/core';
 import { Markdown } from './Markdown';
 import { blocksOf, type Block } from './markdownBlocks';
-import { Button, TextArea } from './ui';
+import { Button } from './ui';
+import { PromptTextArea } from './PromptImprove';
 
 /**
  * Markdown, где к любому абзацу, заголовку или пункту списка можно оставить замечание.
@@ -73,12 +74,12 @@ export function CommentableMarkdown({
             ))}
             {draftLine === b.line && (
               <div className="composer is-open cm-composer">
-                <TextArea
-                  ref={ref}
+                <PromptTextArea
+                  inputRef={ref}
                   rows={2}
                   placeholder="Что изменить в этом пункте"
                   value={draft}
-                  onChange={(e) => setDraft(e.target.value)}
+                  setText={setDraft}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) add(b);
                     if (e.key === 'Escape') setDraftLine(null);

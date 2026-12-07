@@ -44,6 +44,8 @@ import { useChatWeb } from '../lib/chatWeb';
 import { PATH_DRAG, chipRange, insertMention, mentionSegments } from '../lib/mentions';
 import { ChatSide, ChatSideRail, useChatChanged, useSideExit, useSideWidth, type ChatPane } from './ChatSide';
 import { DictationButton } from '../components/Dictation';
+import { PromptImproveButton } from '../components/PromptImprove';
+import { usePromptImprovement } from '../lib/usePromptImprovement';
 import { TitleSkeleton, useTypedTitle } from '../components/ChatTitle';
 import { insertDictation } from '../lib/wav';
 import { bridge, cleanErr } from '../lib/api';
@@ -74,6 +76,7 @@ interface Picked {
  * Живёт, пока открыто окно: вложения — это файлы в памяти. Текст ещё и в localStorage — переживает перезапуск.
  */
 interface ComposeDraft {
+  original: string | null;
   text: string;
   files: Picked[];
   gen: GenMode | null;
@@ -462,7 +465,10 @@ export function ChatScreen({
     } catch (e) {
       setError(cleanErr(e));
       if (override === undefined) {
-        setText((cur) => (cur.trim() ? cur : sentText));
+        if (!liveDraft.current.text.trim()) {
+          setText(sentText);
+          setOriginal(original);
+        }
         setFiles((cur) => (cur.length ? cur : sentFiles));
         setGen((cur) => cur ?? sentGen);
       }
@@ -570,10 +576,42 @@ export function ChatScreen({
     setGen({ kind, model: '', ratio: '' });
     requestAnimationFrame(() => input.current?.focus());
   };
+  const mention = useMentions({ text, setText, input, projectPath, onCommand: startGen });
+  const typedImage = genFromText(text);
+  const promptPurpose = gen || typedImage ? 'image' : embedded ? 'design' : 'chat';
+  const improveChatPrompt = async (value: string) => {
+    const body = typedImage?.text ?? value;
+    const prefix = value.slice(0, value.length - body.length);
+    const rewritten = prefix + (await bridge.core.improvePrompt(body, promptPurpose));
+    const references = (draft: string) =>
+      [
+        ...new Set(
+          mentionSegments(draft, mention.skillNames)
+            .filter((part) => part.kind)
+            .map((part) => part.text),
+        ),
+      ]
+        .sort()
+        .join('\n');
+    if (Boolean(genFromText(rewritten)) !== Boolean(typedImage) || references(value) !== references(rewritten)) {
+      throw new Error('В улучшенном запросе изменились команды или упоминания. Исходный текст сохранён.');
+    }
+    return rewritten;
+  };
   // Черновик поля — свой у каждого чата (см. composeDrafts). Лента без поля («Дизайн» слева) его не трогает.
+  const improvement = usePromptImprovement({
+    text,
+    setText,
+    input,
+    purpose: promptPurpose,
+    scope: chatId,
+    setError,
+    rewrite: improveChatPrompt,
+  });
+  const { original, setOriginal } = improvement;
   const draftKey = chatId ?? 'new';
-  const liveDraft = useRef<ComposeDraft>({ text, files, gen });
-  liveDraft.current = { text, files, gen, ...(chatId ? {} : { draft, dirs: draftDirs }) };
+  const liveDraft = useRef<ComposeDraft>({ text, original, files, gen });
+  liveDraft.current = { text, original, files, gen, ...(chatId ? {} : { draft, dirs: draftDirs }) };
   const firstDraft = useRef(true);
   /** Набранное — в localStorage сразу (переживает перезапуск, а не только переход в другой чат). */
   useEffect(() => {
@@ -589,6 +627,7 @@ export function ChatScreen({
     const storedText = storedTexts()[draftKey];
     // Текст, с которым чат открыли нарочно (initialText), важнее отложенного.
     if (!(first && initialText)) {
+      setOriginal(saved?.original ?? null);
       setText(saved?.text ?? storedText ?? '');
       setFiles(saved?.files ?? []);
       setGen(saved?.gen ?? null);
@@ -608,8 +647,6 @@ export function ChatScreen({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draftKey]);
-  const mention = useMentions({ text, setText, input, projectPath, onCommand: startGen });
-
   /** Элемент, указанный во вкладке «Браузер»: описание — в поле ввода, курсор — после него, чтобы дописать просьбу. */
   const mentionPath = (rel: string) => {
     const el = input.current;
@@ -1019,6 +1056,7 @@ export function ChatScreen({
                   />
                 )}
                 <span className="chat-compose-end">
+                  <PromptImproveButton improvement={improvement} disabled={!(original ?? typedImage?.text ?? text).trim()} />
                   <DictationButton
                     onText={(t) => {
                       const el = input.current;

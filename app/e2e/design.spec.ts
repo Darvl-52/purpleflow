@@ -1537,7 +1537,14 @@ test('дизайн: формат со страницами (2.26) — тот ж�
       .click();
     await expect(page.locator('.design-tree .design-layer-row[data-path="screen"]')).toBeVisible({ timeout: 30_000 });
     await panel(page, 'Чат');
-    await composer(page).fill('Посмотри ДИЗАЙН_СТРАНИЦЫ');
+    const original = 'Посмотри ДИЗАЙН_СТРАНИЦЫ';
+    await composer(page).fill(original);
+    const compose = page.locator('.design-compose');
+    await compose.getByRole('button', { name: 'Улучшить запрос' }).click();
+    await expect(composer(page)).toHaveValue(`Уточнение: ${original}`);
+    expect(box.calls().find((call) => call.prompt.includes('Запрос к дизайнеру:'))?.prompt).toContain(original);
+    await compose.getByRole('button', { name: 'Вернуть исходный текст' }).click();
+    await expect(composer(page)).toHaveValue(original);
     await composer(page).press('Enter');
     const answer = page.locator('.design-side-chat .chat-msg.is-assistant').last();
     await expect(answer).toContainText('Снимок b1:', { timeout: 30_000 });

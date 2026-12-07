@@ -49,6 +49,68 @@ function resultOnBranch() {
   return { branch, math: box.git('show', `${branch}:src/math.js`) };
 }
 
+test('улучшение запроса к задаче и ревью сохраняет ссылку, режим и цель; запоздалый ответ не затирает ввод', async () => {
+  const { page } = l;
+  const url = 'https://example.test/team/project/-/issues/153?from=draft';
+  const original = `надо сделать issue ${url}`;
+  await fillRun(page, 'Задача', original);
+  const input = page.locator('#task');
+  const improve = page.getByRole('button', { name: 'Улучшить запрос', exact: true });
+  const undo = page.getByRole('button', { name: 'Вернуть исходный текст' });
+  const capture = async (name: string) => {
+    if (process.env.PURPLEFLOW_SHOTS) {
+      await page
+        .locator('.screen')
+        .filter({ has: input })
+        .screenshot({ path: test.info().outputPath(name), animations: 'disabled' });
+    }
+  };
+  await capture('new-task-before.png');
+  await improve.click();
+  await expect(input).toHaveValue(`Выполни задачу из issue:\n${url}\n\nСледуй описанию и критериям из issue.`);
+  await capture('new-task-after.png');
+  await expect(page.getByRole('radio', { name: 'Задача', exact: true })).toBeChecked();
+  const taskPrompt = box.calls().find((call) => call.prompt.startsWith('Отредактируй черновик запроса'))?.prompt;
+  expect(taskPrompt).toContain('Описание задачи:');
+  expect(taskPrompt).toContain(url);
+  await undo.click();
+  await expect(input).toHaveValue(original);
+
+  await input.fill('Поздний ответ для задачи');
+  await improve.click();
+  await expect(page.getByRole('button', { name: 'Улучшаем запрос…' })).toBeDisabled();
+  await input.fill('Новый ручной текст');
+  await expect(improve).toBeEnabled();
+
+  await page.getByRole('radio', { name: 'Ревью кода', exact: true }).click();
+  await input.fill('');
+  await expect(improve).toBeDisabled();
+  await input.fill('только обработку ошибок');
+  await improve.click();
+  await expect(input).toHaveValue('Уточнение: только обработку ошибок');
+  await expect.poll(() => box.calls().filter((call) => call.prompt.startsWith('Отредактируй черновик запроса')).length).toBe(3);
+  const review = box.calls().find((call) => call.prompt.includes('Фокус ревью кода:'));
+  expect(review?.prompt).toContain('только обработку ошибок');
+  await expect(page.getByRole('radio', { name: 'Незакоммиченное', exact: true })).toBeChecked();
+  await capture('code-review-after.png');
+  // Фейковый CLI задерживает первый ответ на 600 мс. Он не должен заменить уже улучшенное ревью.
+  await page.waitForTimeout(800);
+  await expect(input).toHaveValue('Уточнение: только обработку ошибок');
+  await undo.click();
+  await expect(input).toHaveValue('только обработку ошибок');
+  await expect(page.getByRole('button', { name: 'Запустить прогон' })).toBeVisible();
+  for (const badDraft of [`Потерянная ссылка ${url}`, 'Изменённая ссылка https://example.test/ticket_(right)']) {
+    await input.fill(badDraft);
+    await improve.click();
+    await expect(page.getByText('В улучшенном запросе изменились ссылки. Исходный текст сохранён.')).toBeVisible();
+    await expect(input).toHaveValue(badDraft);
+  }
+  await input.fill('См. https://example.test/issues/42.');
+  await improve.click();
+  await expect(input).toHaveValue('Проверь https://example.test/issues/42');
+  expect(box.git('branch', '--list', 'purpleflow/*')).toBe('');
+});
+
 test('быстрая правка: от задачи до коммита в ветке, рабочая копия не тронута', async () => {
   await startRun(l.page, 'Быстрая правка', 'Добавь функцию mul в src/math.js');
   await accept(l.page).click();
@@ -144,6 +206,23 @@ test('задача с планом: утверждение плана, реал�
   expect(prompts.some((p) => /ревьюер в конвейере PurpleFlow/.test(p))).toBe(true);
 });
 
+test('улучшение замечания к пункту плана сохраняет его привязку', async () => {
+  const { page } = l;
+  await startRun(page, 'Задача', 'Добавь умножение в калькулятор');
+  await accept(page, /^Принять план/).waitFor();
+  const open = page.getByRole('button', { name: 'Открыть план' });
+  if (await open.isVisible()) await open.click();
+  const block = page.locator('.doc .cm-block').first();
+  await block.getByTitle('Замечание к этому пункту').click();
+  const input = block.getByPlaceholder('Что изменить в этом пункте');
+  await input.fill('распиши проверку нуля');
+  await block.getByRole('button', { name: 'Улучшить запрос' }).click();
+  await expect(input).toHaveValue('Уточнение: распиши проверку нуля');
+  await block.getByRole('button', { name: 'Добавить', exact: true }).click();
+  await expect(block.locator('.cm-note')).toHaveText('Уточнение: распиши проверку нуля');
+  await expect(page.locator('.gatebar').getByText('Утверждение плана', { exact: true })).toBeVisible();
+});
+
 test('агент упал: причина видна в окне, прогон не висит', async () => {
   await startRun(l.page, 'Быстрая правка', 'СЛОМАЙ_АГЕНТА в src/math.js');
   await expect(l.page.getByText(/квота исчерпана/).first()).toBeVisible({ timeout: 60_000 });
@@ -163,11 +242,16 @@ test('приёмка: набранное замечание переживает
   await startRun(l.page, 'Быстрая правка', 'Добавь функцию mul в src/math.js');
   await expect(accept(l.page)).toBeVisible({ timeout: 60_000 });
   await l.page.getByRole('button', { name: 'Есть замечания' }).click();
-  await l.page.locator('.gate-comment').fill('Назови функцию multiply');
+  const gate = l.page.locator('.gatebar');
+  await gate.locator('.gate-comment').fill('Назови функцию multiply');
+  await gate.getByRole('button', { name: 'Улучшить запрос' }).click();
+  await expect(gate.locator('.gate-comment')).toHaveValue('Уточнение: Назови функцию multiply');
   await l.page.getByRole('button', { name: 'Настройки', exact: true }).click();
   await expect(l.page.getByRole('heading', { name: 'Настройки', level: 1 })).toBeVisible();
   await l.page.getByText('Добавь функцию mul', { exact: false }).first().click();
-  await expect(l.page.locator('.gate-comment')).toHaveValue('Назови функцию multiply');
+  await expect(gate.locator('.gate-comment')).toHaveValue('Уточнение: Назови функцию multiply');
+  await gate.getByRole('button', { name: 'Вернуть исходный текст' }).click();
+  await expect(gate.locator('.gate-comment')).toHaveValue('Назови функцию multiply');
 });
 
 test('приёмка: дифф показывает изменение, возврат с него не роняет страницу', async () => {
@@ -281,7 +365,16 @@ test('менеджеру можно приложить скриншот: пре�
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
   await l.page.locator('.manager-compose input[type=file]').setInputFiles({ name: 'shot.png', mimeType: 'image/png', buffer: png });
   await expect(l.page.locator('.manager-images img')).toHaveCount(1);
-  await l.page.locator('.manager-compose textarea').fill('Что на скриншоте?');
+  const compose = l.page.locator('.manager-compose');
+  const input = compose.locator('textarea');
+  await input.fill('Что на скриншоте?');
+  await compose.getByRole('button', { name: 'Улучшить запрос' }).click();
+  await expect(input).toHaveValue('Уточнение: Что на скриншоте?');
+  await expect(l.page.locator('.manager-images img')).toHaveCount(1);
+  expect(box.calls().find((c) => c.prompt.includes('Сообщение менеджеру прогона:'))?.prompt).not.toContain('shot.png');
+  expect(box.calls().some((c) => /Ты — менеджер прогона/.test(c.prompt))).toBe(false);
+  await compose.getByRole('button', { name: 'Вернуть исходный текст' }).click();
+  await expect(input).toHaveValue('Что на скриншоте?');
   await l.page.getByRole('button', { name: 'Отправить' }).click();
   await expect(l.page.locator('.msg-user .msg-images img')).toHaveAttribute('src', /^data:image\/png/);
   await expect(l.page.locator('.manager-images')).toHaveCount(0);
@@ -326,12 +419,15 @@ test('ревью по кругу: стоп раньше лимита, уточн
   // Первое ревью — замечание, вторая попытка, повторное ревью — то же самое: стоп, хотя третья попытка ещё есть.
   await expect(l.page.getByText('Ходят по кругу', { exact: true })).toBeVisible({ timeout: 60_000 });
   await expect(l.page.getByRole('list', { name: 'Замечания, которые не сдвинулись' })).toContainText('mul не проверяет аргументы');
-  await l.page.locator('.gate-comment').fill('Проверка аргументов не нужна, mul — внутренняя функция');
+  const feedback = l.page.locator('.gate-comment');
+  await feedback.fill('Проверка аргументов не нужна, mul — внутренняя функция');
+  await l.page.locator('.gatebar').getByRole('button', { name: 'Улучшить запрос' }).click();
+  await expect(feedback).toHaveValue('Уточнение: Проверка аргументов не нужна, mul — внутренняя функция');
   await l.page.getByRole('button', { name: /Уточнить и ещё попытка/ }).click();
   await accept(l.page).click();
   await expect.poll(() => resultOnBranch().math).toContain('mul');
   const reviews = box.calls().filter((c) => /ревьюер в конвейере PurpleFlow/.test(c.prompt));
-  expect(reviews.at(-1)!.prompt).toContain('внутренняя функция');
+  expect(reviews.at(-1)!.prompt).toContain('Уточнение: Проверка аргументов не нужна, mul — внутренняя функция');
 });
 
 test('настройки: числовое поле можно стереть и набрать заново; пустое при уходе — значение по умолчанию', async () => {
@@ -447,7 +543,14 @@ test('ревью кода: незакоммиченные правки — за�
   await page.locator('.note.n-blocking .note-loc').click();
   await expect(page.getByRole('tab', { name: /^Код/ })).toHaveAttribute('aria-selected', 'true');
   await page.getByRole('tab', { name: /Замечания/ }).click();
+  await page.getByRole('button', { name: 'Добавить комментарий' }).click();
+  const gate = page.locator('.gatebar');
+  const comment = gate.locator('textarea');
+  await comment.fill('ещё проверь случай с нулём');
+  await gate.getByRole('button', { name: 'Улучшить запрос' }).click();
+  await expect(comment).toHaveValue('Уточнение: ещё проверь случай с нулём');
   await fix.click();
+  await expect(page.locator('.chat-compose textarea')).toHaveValue(/Уточнение: ещё проверь случай с нулём/);
 
   await expect(page.locator('.chat-compose textarea')).toHaveValue(/sub складывает вместо вычитания/);
   await expect(page.locator('.chat-compose textarea')).toHaveValue(/src\/math\.js:1/);

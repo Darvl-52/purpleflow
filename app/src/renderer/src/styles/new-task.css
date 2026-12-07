@@ -113,14 +113,27 @@
 }
 .task-foot {
   display: flex;
-  justify-content: space-between;
+  gap: var(--s-2);
   align-items: center;
   padding: var(--s-4) var(--s-6) var(--s-5) var(--s-8);
   font-size: var(--fs-12);
 }
+.task-foot > .improve-prompt {
+  margin-inline-start: auto;
+}
+.task-foot > .dictation-btn {
+  width: 28px;
+  height: 28px;
+}
+.task-foot > .dictation-btn svg {
+  width: 14px;
+  height: 14px;
+}
 .kbd-hint {
   display: flex;
+  flex: none;
   gap: 4px;
+  margin-inline-start: 4px;
 }
 
 .newtask-aside {

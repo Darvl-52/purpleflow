@@ -12,7 +12,8 @@ import {
   Wrench,
 } from 'lucide-react';
 import type { PrComment, PrDetails, PrFollowupItem, PrStatus, RunFile } from '@purpleflow/core';
-import { Button, TextArea } from './ui';
+import { Button } from './ui';
+import { PromptTextArea } from './PromptImprove';
 import { Markdown } from './Markdown';
 import { when } from '../lib/format';
 import { bridge, cleanErr } from '../lib/api';
@@ -325,11 +326,12 @@ export function PrPane({ run, runId, onStarted }: { run: RunFile; runId: string;
               </p>
             ) : (
               <>
-                <TextArea
+                <PromptTextArea
                   rows={2}
                   placeholder="Ваш комментарий к доработке (необязательно) — например, с каким замечанием не согласны"
                   value={note}
-                  onChange={(e) => setNote(e.target.value)}
+                  setText={setNote}
+                  locked={busy !== null}
                 />
                 <div className="pr-action-row">
                   <span className="muted">

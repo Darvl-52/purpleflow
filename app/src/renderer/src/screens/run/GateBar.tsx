@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Globe, Wrench, CircleCheck, ClipboardCheck, RotateCcw, UserRoundCheck, MessageCircleQuestion } from 'lucide-react';
 import type { ReviewItem, StageId } from '@purpleflow/core';
-import { Button, TextArea } from '../../components/ui';
+import { Button } from '../../components/ui';
+import { PromptTextArea } from '../../components/PromptImprove';
 import { bridge } from '../../lib/api';
 import { isShortcutInput } from '../../lib/keyboard';
 
@@ -9,6 +10,7 @@ export function GateBar(props: {
   gate: StageId;
   comment: string;
   setComment: (s: string) => void;
+  savedOriginal: [string | null, (original: string | null) => void];
   lineCount: number;
   busy: string | null;
   error: string | null;
@@ -110,7 +112,8 @@ export function GateBar(props: {
         </ul>
       )}
       {(open || gate === 'limit') && (
-        <TextArea
+        <PromptTextArea
+          key={gate}
           className="gate-comment"
           rows={2}
           autoFocus={open}
@@ -124,7 +127,9 @@ export function GateBar(props: {
                 : 'Что доработать'
           }
           value={comment}
-          onChange={(e) => setComment(e.target.value)}
+          setText={setComment}
+          locked={Boolean(busy)}
+          savedOriginal={props.savedOriginal}
         />
       )}
       <div className="gate-actions">
@@ -254,13 +259,15 @@ function CodeReviewBar(props: Parameters<typeof GateBar>[0] & { fixTo: 'task' | 
         </span>
       </div>
       {open && (
-        <TextArea
+        <PromptTextArea
           className="gate-comment"
           rows={2}
           autoFocus
           placeholder="Что ещё поправить — добавится к выбранным замечаниям"
           value={comment}
-          onChange={(e) => setComment(e.target.value)}
+          setText={setComment}
+          locked={Boolean(busy)}
+          savedOriginal={props.savedOriginal}
         />
       )}
       <div className="gate-actions">
