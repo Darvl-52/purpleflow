@@ -1090,21 +1090,34 @@ function DesignEditor({ chatId }: { chatId: string }) {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- систему пересобираем с каждой её правкой (libState)
   }, [libState, resources]);
+  // Превью перерисовываются и когда система или картинки догрузились: до этого рисовать было нечего.
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- новый признак при любой из перемен, сами значения не нужны
+  const thumbVersion = useMemo(() => ({}), [sysVersion, libDoc, resources]);
   const componentThumb = async (c: ComponentItem, fromSystem: boolean): Promise<Uint8Array | null> => {
     if (!resources) return null;
-    let d = fromSystem ? libDoc : (doc ?? null);
-    let n = d ? nodeAt(d, c.id) : null;
-    // Компонент макета может стоять внутри экрана: рисуем его одного, иначе в превью попадёт всё, что вокруг.
-    if (!fromSystem && raw.current && n) {
-      const src = findRaw(raw.current.children, c.id);
-      if (!src) return null;
-      const alone: RawNode = { ...structuredClone(src), x: 0, y: 0, width: n.$.w, height: n.$.h };
-      d = await buildDoc({ ...raw.current, children: [alone] }, resources, undefined, libImports);
-      n = d.children[0] ?? null;
-    }
+    const whole = fromSystem ? libDoc : (doc ?? null);
+    const src = fromSystem ? lib?.raw : raw.current;
+    const at = whole ? nodeAt(whole, c.id) : null;
+    if (!whole || !src || !at) return null;
+    // Рисуем компонент одного: вынимаем его из экрана и ставим правее всего, что есть в файле, — иначе в превью
+    // попадут соседи (компоненты системы часто лежат друг на друге). Остальные узлы остаются: на них ссылаются
+    // вложенные экземпляры.
+    const rest = structuredClone(src.children);
+    const found = findRaw(rest, c.id);
+    if (!found) return null;
+    const drop = (list: RawNode[]): RawNode[] =>
+      list.filter((x) => x.id !== c.id).map((x) => (x.children ? { ...x, children: drop(x.children) } : x));
+    const right = Math.max(0, ...whole.children.map((x) => x.$.x + x.$.w));
+    const alone: RawNode = { ...found, x: right + 1000, y: 0, width: at.$.w, height: at.$.h };
+    const d = await buildDoc({ ...src, children: [...drop(rest), alone] }, resources, undefined, fromSystem ? undefined : libImports);
+    const n = d.children[d.children.length - 1] ?? null;
     if (!d || !n) return null;
     await resources.preload(n);
-    return exportPng(d, n, resources, Math.min(2, 160 / Math.max(1, n.$.ow), 96 / Math.max(1, n.$.oh)));
+    const w = Math.max(1, n.$.ow);
+    const h = Math.max(1, n.$.oh);
+    // Широкий (логотип с подписью) — по высоте, превью обрежет справа; иначе от него осталась бы точка.
+    const scale = w / h > 3.5 ? Math.min(2, 96 / h, 960 / w) : Math.min(2, 160 / w, 96 / h);
+    return exportPng(d, n, resources, scale);
   };
 
   // Агент на холсте: узлы, за которые он взялся в этом ходе, — светятся переливом прямо в рисунке холста.
@@ -1269,8 +1282,9 @@ function DesignEditor({ chatId }: { chatId: string }) {
                 components={{
                   system: components.system,
                   local: components.local,
-                  version: sysVersion,
+                  version: thumbVersion,
                   thumb: componentThumb,
+                  scope: file ?? '',
                   insert: insertInstance,
                   toSystem: (id) => {
                     const n = doc ? nodeAt(doc, id) : null;

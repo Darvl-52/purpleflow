@@ -1,9 +1,10 @@
 // Вкладка «Система»: токены макета (цвета, числа, шрифты), темы и стили текста. Меняешь значение —
 // меняется весь макет; правки — операциями, одна правка — один ⌘Z.
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { Component, FolderOpen, FileCode, Library, Link2, Moon, Plus, Trash2, Type, X } from 'lucide-react';
+import { ChevronRight, Component, FolderOpen, FileCode, Library, Link2, Moon, Plus, Search, Trash2, Type, X } from 'lucide-react';
 import type { DesignOp, PenNode, RawPen } from '@purpleflow/design';
 import { pathOf } from '../lib/designDoc';
+import { groupComponents, matchesQuery } from '../lib/designComponents';
 import {
   cleanName,
   deleteToken,
@@ -325,6 +326,8 @@ export function DesignSystem({
     thumb: (c: ComponentItem, fromSystem: boolean) => Promise<Uint8Array | null>;
     insert: (ref: string) => void;
     toSystem: (id: string) => void;
+    /** Файл макета — у каждого свои свёрнутые группы. */
+    scope: string;
   };
   /** Выгрузить токены для кода (CSS-переменные, тема Tailwind, JSON). */
   onExportTokens: (format: 'css' | 'tailwind' | 'json') => void;
@@ -392,6 +395,7 @@ export function DesignSystem({
           fromSystem={Boolean(library)}
           api={components}
           library={library}
+          scope={library ? library.file : components.scope}
           onSelect={onSelect}
         />
       )}
@@ -402,6 +406,7 @@ export function DesignSystem({
           fromSystem={false}
           api={components}
           library={library}
+          scope={components.scope}
           onSelect={onSelect}
         />
       )}
@@ -576,17 +581,24 @@ function LibraryRow({ file, onDetach }: { file: string; onDetach: () => void }) 
   );
 }
 
-/** Превью компонента: рисуется по запросу, с каждой правкой — заново. */
+/**
+ * Превью компонента: рисуется по запросу, с каждой правкой — заново. Подложка — по яркости самого компонента:
+ * светлую звезду не видно на светлом, тёмный текст — на тёмном. Очень широкий (логотип с подписью) вписывается
+ * по высоте и обрезается справа, иначе от него остаётся точка.
+ */
 function ComponentThumb({ make, version }: { make: () => Promise<Uint8Array | null>; version: unknown }) {
-  const [url, setUrl] = useState<string | null>(null);
+  const [shot, setShot] = useState<{ url: string; light: boolean; wide: boolean } | null>(null);
   useEffect(() => {
     let alive = true;
     let made: string | null = null;
     void make()
-      .then((data) => {
+      .then(async (data) => {
         if (!alive || !data) return;
-        made = URL.createObjectURL(new Blob([data as BlobPart], { type: 'image/png' }));
-        setUrl(made);
+        const blob = new Blob([data as BlobPart], { type: 'image/png' });
+        const look = await thumbLook(blob).catch(() => ({ light: false, wide: false }));
+        if (!alive) return;
+        made = URL.createObjectURL(blob);
+        setShot({ url: made, ...look });
       })
       .catch(() => {});
     return () => {
@@ -595,12 +607,65 @@ function ComponentThumb({ make, version }: { make: () => Promise<Uint8Array | nu
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- перерисовываем по признаку правки, а не по новой функции
   }, [version]);
-  return <span className="ds-comp-thumb">{url ? <img src={url} alt="" draggable={false} /> : <Component size={16} />}</span>;
+  return (
+    <span className={`ds-comp-thumb${shot?.light ? ' is-dark' : ''}${shot?.wide ? ' is-wide' : ''}`}>
+      {shot ? <img src={shot.url} alt="" draggable={false} /> : <Component size={16} />}
+    </span>
+  );
+}
+
+/** Средняя яркость непрозрачных пикселей и пропорции: светлому компоненту — тёмная подложка. */
+async function thumbLook(blob: Blob): Promise<{ light: boolean; wide: boolean }> {
+  const bmp = await createImageBitmap(blob);
+  const wide = bmp.width / Math.max(1, bmp.height) > 3.5;
+  const w = Math.min(64, bmp.width);
+  const h = Math.max(1, Math.round((bmp.height * w) / Math.max(1, bmp.width)));
+  const ctx = new OffscreenCanvas(w, h).getContext('2d');
+  if (!ctx) return { light: false, wide };
+  ctx.drawImage(bmp, 0, 0, w, h);
+  bmp.close();
+  const px = ctx.getImageData(0, 0, w, h).data;
+  let sum = 0;
+  let weight = 0;
+  for (let i = 0; i < px.length; i += 4) {
+    const a = px[i + 3] / 255;
+    if (a < 0.1) continue;
+    sum += a * (0.2126 * px[i] + 0.7152 * px[i + 1] + 0.0722 * px[i + 2]);
+    weight += a;
+  }
+  return { light: weight > 0 && sum / weight / 255 > 0.82, wide };
+}
+
+/** Свёрнутые группы — свои у каждого файла; кто их не трогал, видит длинный список свёрнутым. */
+function useOpenGroups(scope: string, total: number): [(name: string) => boolean, (name: string) => void] {
+  const key = `pf.design.componentGroups:${scope}`;
+  const read = (): Record<string, boolean> => {
+    try {
+      return JSON.parse(localStorage.getItem(key) ?? '{}') as Record<string, boolean>;
+    } catch {
+      return {};
+    }
+  };
+  const [state, setState] = useState(read);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- другой файл — его состояние
+  useEffect(() => setState(read()), [key]);
+  const isOpen = (name: string) => state[name] ?? total <= 12;
+  const toggle = (name: string) => {
+    const next = { ...state, [name]: !isOpen(name) };
+    setState(next);
+    try {
+      localStorage.setItem(key, JSON.stringify(next));
+    } catch {
+      /* нет места — просто не запомним */
+    }
+  };
+  return [isOpen, toggle];
 }
 
 /**
  * Компоненты файла: превью, имя, сколько экземпляров в макете. Вставить экземпляр — на холст; у компонента макета —
  * ещё «В систему»; у компонента системы — переименовать и удалить (с вопросом: его экземпляры во всех макетах опустеют).
+ * Компоненты с общим префиксом имени («Icon tool · Чат») собраны в сворачиваемые группы; от восьми — поиск.
  */
 function ComponentList({
   title,
@@ -608,6 +673,7 @@ function ComponentList({
   fromSystem,
   api,
   library,
+  scope,
   onSelect,
 }: {
   title: string;
@@ -615,9 +681,76 @@ function ComponentList({
   fromSystem: boolean;
   api: NonNullable<Parameters<typeof DesignSystem>[0]['components']>;
   library: { commit: (ops: DesignOp[]) => void } | null;
+  scope: string;
   onSelect: (path: string) => void;
 }) {
   const [deleting, setDeleting] = useState<string | null>(null);
+  const [query, setQuery] = useState('');
+  const [isOpen, toggle] = useOpenGroups(scope, items.length);
+  const entries = useMemo(() => groupComponents(items), [items]);
+  const found = query.trim() ? items.filter((c) => matchesQuery(c.name, query)) : null;
+  const row = (c: ComponentItem, short = c.name) => (
+    <li key={c.ref} className="ds-comp">
+      <ComponentThumb make={() => api.thumb(c, fromSystem)} version={api.version} />
+      <div className="ds-comp-main">
+        {fromSystem ? (
+          <TextField
+            label={`Имя компонента ${c.name}`}
+            value={short}
+            onCommit={(v) => {
+              // В группе правим короткое имя, префикс группы остаётся.
+              const name = c.name.trimEnd().slice(0, c.name.trimEnd().length - short.length) + v.trim();
+              if (v.trim() && name !== c.name) library?.commit([{ op: 'set', path: c.id, props: { name } }]);
+            }}
+          />
+        ) : (
+          <button type="button" className="ds-comp-name" title={`${c.name} — показать на холсте`} onClick={() => onSelect(c.id)}>
+            {short}
+          </button>
+        )}
+        <span className="ds-comp-used">{c.used ? `В макете: ${c.used}` : 'Не используется'}</span>
+      </div>
+      <div className="ds-comp-actions">
+        <button type="button" className="ds-link" aria-label={`Вставить ${c.name}`} onClick={() => api.insert(c.ref)}>
+          Вставить
+        </button>
+        {!fromSystem && library && (
+          <button type="button" className="ds-link" aria-label={`В систему: ${c.name}`} onClick={() => api.toSystem(c.id)}>
+            В систему
+          </button>
+        )}
+        {fromSystem &&
+          (deleting === c.ref ? (
+            <span className="ds-lib-ask" role="group" aria-label={`Удалить компонент ${c.name}`}>
+              <button
+                type="button"
+                className="ds-link is-danger"
+                title="Экземпляры во всех макетах, где он стоит, станут пустыми рамками"
+                onClick={() => {
+                  setDeleting(null);
+                  library?.commit([{ op: 'remove', path: c.id }]);
+                }}
+              >
+                Удалить
+              </button>
+              <button type="button" className="ds-link" onClick={() => setDeleting(null)}>
+                Нет
+              </button>
+            </span>
+          ) : (
+            <button
+              type="button"
+              className="insp-icon-btn"
+              aria-label={`Удалить компонент ${c.name}`}
+              title={c.used ? `В этом макете экземпляров: ${c.used} — они станут пустыми рамками` : 'Удалить компонент'}
+              onClick={() => setDeleting(c.ref)}
+            >
+              <Trash2 size={13} />
+            </button>
+          ))}
+      </div>
+    </li>
+  );
   return (
     <DsGroup title={`${title}${items.length ? ` · ${items.length}` : ''}`}>
       {items.length === 0 ? (
@@ -625,66 +758,46 @@ function ComponentList({
           Пока нет. Выберите блок на холсте и в свойствах нажмите «В общую систему» — он станет компонентом для всех макетов папки.
         </p>
       ) : (
-        <ul className="ds-comps">
-          {items.map((c) => (
-            <li key={c.ref} className="ds-comp">
-              <ComponentThumb make={() => api.thumb(c, fromSystem)} version={api.version} />
-              <div className="ds-comp-main">
-                {fromSystem ? (
-                  <TextField
-                    label={`Имя компонента ${c.name}`}
-                    value={c.name}
-                    onCommit={(v) => v.trim() && v !== c.name && library?.commit([{ op: 'set', path: c.id, props: { name: v.trim() } }])}
-                  />
+        <>
+          {items.length >= 8 && (
+            <label className="insp-input ds-comp-search">
+              <Search size={13} aria-hidden />
+              <input
+                type="search"
+                value={query}
+                placeholder="Найти компонент"
+                aria-label={`Найти: ${title}`}
+                spellCheck={false}
+                onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={(e) => e.key === 'Escape' && setQuery('')}
+              />
+            </label>
+          )}
+          {found ? (
+            found.length ? (
+              <ul className="ds-comps">{found.map((c) => row(c))}</ul>
+            ) : (
+              <p className="ds-note">Ничего не нашлось.</p>
+            )
+          ) : (
+            <ul className="ds-comps">
+              {entries.map((e) =>
+                e.kind === 'item' ? (
+                  row(e.item)
                 ) : (
-                  <button type="button" className="ds-comp-name" title="Показать на холсте" onClick={() => onSelect(c.id)}>
-                    {c.name}
-                  </button>
-                )}
-                <span className="ds-comp-used">{c.used ? `В макете: ${c.used}` : 'Не используется'}</span>
-              </div>
-              <div className="ds-comp-actions">
-                <button type="button" className="ds-link" aria-label={`Вставить ${c.name}`} onClick={() => api.insert(c.ref)}>
-                  Вставить
-                </button>
-                {!fromSystem && library && (
-                  <button type="button" className="ds-link" aria-label={`В систему: ${c.name}`} onClick={() => api.toSystem(c.id)}>
-                    В систему
-                  </button>
-                )}
-                {fromSystem &&
-                  (deleting === c.ref ? (
-                    <span className="ds-lib-ask" role="group" aria-label={`Удалить компонент ${c.name}`}>
-                      <button
-                        type="button"
-                        className="ds-link is-danger"
-                        title="Экземпляры во всех макетах, где он стоит, станут пустыми рамками"
-                        onClick={() => {
-                          setDeleting(null);
-                          library?.commit([{ op: 'remove', path: c.id }]);
-                        }}
-                      >
-                        Удалить
-                      </button>
-                      <button type="button" className="ds-link" onClick={() => setDeleting(null)}>
-                        Нет
-                      </button>
-                    </span>
-                  ) : (
-                    <button
-                      type="button"
-                      className="insp-icon-btn"
-                      aria-label={`Удалить компонент ${c.name}`}
-                      title={c.used ? `В этом макете экземпляров: ${c.used} — они станут пустыми рамками` : 'Удалить компонент'}
-                      onClick={() => setDeleting(c.ref)}
-                    >
-                      <Trash2 size={13} />
+                  <li key={`group:${e.name}`} className="ds-comp-group">
+                    <button type="button" className="ds-comp-group-head" aria-expanded={isOpen(e.name)} onClick={() => toggle(e.name)}>
+                      <ChevronRight size={13} className="ds-comp-chevron" aria-hidden />
+                      <span>{e.name}</span>
+                      <span className="ds-comp-count">{e.items.length}</span>
                     </button>
-                  ))}
-              </div>
-            </li>
-          ))}
-        </ul>
+                    {isOpen(e.name) && <ul className="ds-comps">{e.items.map((g) => row(g.item, g.short))}</ul>}
+                  </li>
+                ),
+              )}
+            </ul>
+          )}
+        </>
       )}
     </DsGroup>
   );

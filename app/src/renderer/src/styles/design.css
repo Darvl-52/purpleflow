@@ -1954,6 +1954,72 @@ body.is-scrubbing {
   max-height: 100%;
   object-fit: contain;
 }
+.ds-comp-thumb.is-dark {
+  background: #27272a;
+}
+/* Широкий — по высоте, лишнее справа обрезано: логотип с подписью узнаётся по началу. */
+.ds-comp-thumb.is-wide {
+  justify-items: start;
+  padding-left: 4px;
+}
+.ds-comp-thumb.is-wide img {
+  max-width: none;
+  height: 100%;
+}
+.ds-comp-search {
+  margin-bottom: 6px;
+  color: var(--text-3);
+}
+.ds-comp-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: var(--text-1);
+  font: inherit;
+  font-size: var(--fs-13);
+}
+.ds-comp-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.ds-comp-group-head {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  height: 30px;
+  padding: 0 6px;
+  border-radius: 8px;
+  color: var(--text-2);
+  font-size: var(--fs-13);
+  text-align: left;
+}
+.ds-comp-group-head:hover {
+  background: var(--bg-3);
+  color: var(--text-1);
+}
+.ds-comp-chevron {
+  flex: none;
+  color: var(--text-3);
+  transition: transform 0.15s ease;
+}
+.ds-comp-group-head[aria-expanded='true'] .ds-comp-chevron {
+  transform: rotate(90deg);
+}
+.ds-comp-count {
+  color: var(--text-3);
+  font-size: 11px;
+}
+.ds-comp-group > .ds-comps {
+  padding-left: 12px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ds-comp-chevron {
+    transition: none;
+  }
+}
 .ds-comp-main {
   display: flex;
   flex: 1;
@@ -1973,8 +2039,11 @@ body.is-scrubbing {
   color: var(--accent);
 }
 .ds-comp-used {
+  overflow: hidden;
   color: var(--text-3);
   font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .ds-comp-actions {
   display: flex;

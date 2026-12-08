@@ -567,6 +567,101 @@ test('дизайн: компоненты — сделать, перенести 
     await quit(l);
   }
 });
+test('дизайн: компоненты системы — группы по префиксу имени, свернуть, поиск, переименование в группе', async () => {
+  const box = makeSandbox();
+  const dir = path.join(box.repo, 'design');
+  fs.mkdirSync(dir);
+  const file = path.join(dir, 'screen.pen');
+  const libFile = path.join(dir, 'design-system.lib.pen');
+  const comp = (id: string, name: string, extra: Record<string, unknown> = {}) => ({
+    id,
+    type: 'frame',
+    name,
+    reusable: true,
+    x: 0,
+    y: 0,
+    width: 40,
+    height: 40,
+    fill: '#5B8DEF',
+    ...extra,
+  });
+  fs.writeFileSync(
+    libFile,
+    JSON.stringify({
+      version: '2.25',
+      children: [
+        comp('star1', 'Icon Star', { fill: '#FAFAFA' }),
+        comp('logo1', 'Logo+labels', { width: 600, height: 40, fill: '#111111' }),
+        comp('tchat', 'Icon tool · Чат'),
+        comp('timg1', 'Icon tool · Изображения'),
+        comp('tspel', 'Icon tool · Орфография'),
+        comp('btnp1', 'Button/Primary'),
+        comp('btns1', 'Button/Secondary'),
+        comp('cardx', 'Card · одна'),
+      ],
+    }),
+  );
+  fs.writeFileSync(
+    file,
+    JSON.stringify({
+      version: '2.25',
+      imports: { ds: 'design-system.lib.pen' },
+      children: [{ id: 'home1', type: 'frame', name: 'Главная', x: 0, y: 0, width: 400, height: 300, fill: '#FFFFFF' }],
+    }),
+  );
+  const l = await launch(box);
+  const { page } = l;
+  try {
+    await page.getByRole('button', { name: 'Проекты' }).click();
+    await openRepoProject(page);
+    await page.getByRole('button', { name: 'Создать', exact: true }).first().click();
+    await page.getByRole('menuitem', { name: /Дизайн/ }).click();
+    await page
+      .getByRole('list', { name: 'Макеты в проекте' })
+      .getByRole('button', { name: /screen\.pen/ })
+      .click();
+    await panel(page, 'Система');
+
+    // Две группы на месте первого своего; одиночка «Card · одна» — под полным именем.
+    const heads = page.locator('.ds-comp-group-head');
+    await expect(heads).toHaveText(['Icon tool3', 'Button2']);
+    const names = page.locator('.ds-comps .ds-comp input');
+    const values = () => names.evaluateAll((els) => els.map((e) => (e as HTMLInputElement).value));
+    await expect
+      .poll(values)
+      .toEqual(['Icon Star', 'Logo+labels', 'Чат', 'Изображения', 'Орфография', 'Primary', 'Secondary', 'Card · одна']);
+    // Светлой звезде — тёмная подложка, широкому логотипу — по высоте.
+    await expect(page.locator('.ds-comp-thumb').first()).toHaveClass(/is-dark/);
+    await expect(page.locator('.ds-comp-thumb').nth(1)).toHaveClass(/is-wide/);
+    if (process.env.PF_SHOT) await page.screenshot({ path: `${process.env.PF_SHOT}-groups.png` });
+
+    // Свернуть группу — её строки прячутся, и это помнится.
+    await heads.first().click();
+    await expect(heads.first()).toHaveAttribute('aria-expanded', 'false');
+    await expect(names).toHaveCount(5);
+
+    // Поиск — по полному имени, плоским списком, свёрнутое не мешает.
+    await page.getByRole('searchbox', { name: /Найти/ }).fill('орф');
+    await expect.poll(values).toEqual(['Icon tool · Орфография']);
+    await page.getByRole('searchbox', { name: /Найти/ }).fill('');
+    await expect(names).toHaveCount(5);
+
+    // Переименование в группе меняет короткое имя, префикс остаётся.
+    const primary = page.getByRole('textbox', { name: 'Имя компонента Button/Primary' });
+    await primary.fill('Main');
+    await primary.press('Enter');
+    await expect
+      .poll(
+        async () =>
+          (JSON.parse(await onDisk(page, libFile)) as { children: { id: string; name: string }[] }).children.find((c) => c.id === 'btnp1')
+            ?.name,
+      )
+      .toBe('Button/Main');
+    expect(l.errors).toEqual([]);
+  } finally {
+    await quit(l);
+  }
+});
 test('дизайн: общая система — создать из токенов макета, правка и ⌘Z в её файле, подключить в другом макете', async () => {
   const box = makeSandbox();
   const dir = path.join(box.repo, 'design');
