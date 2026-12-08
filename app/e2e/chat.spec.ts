@@ -780,20 +780,38 @@ test('поиск плавно появляется и уходит, а при у
     const search = page.getByRole('button', { name: 'Поиск', exact: true });
     const transition = (opening: boolean) =>
       dialog.evaluate(async (element, opening) => {
+        // В скрытом окне CI следующий кадр может прийти уже после конца перехода.
+        const changed = new Promise<void>((resolve, reject) => {
+          const observer = new MutationObserver(() => {
+            if (element.hasAttribute('open') !== opening) return;
+            clearTimeout(timeout);
+            observer.disconnect();
+            resolve();
+          });
+          const timeout = setTimeout(() => {
+            observer.disconnect();
+            reject(new Error(`Палитра не ${opening ? 'открылась' : 'закрылась'}`));
+          }, 3000);
+          observer.observe(element, { attributeFilter: ['open'] });
+        });
         if (opening) {
           document.querySelector<HTMLButtonElement>('.side-nav [aria-haspopup="dialog"]')?.click();
         } else {
           element.querySelector<HTMLButtonElement>('[aria-label="Закрыть быстрый переход"]')?.click();
         }
-        for (let frame = 0; frame < 25; frame++) {
-          await new Promise(requestAnimationFrame);
-          const style = getComputedStyle(element);
-          const opacity = Number(style.opacity);
-          if (style.display !== 'none' && opacity > 0 && opacity < 1) {
-            return { animating: true, pointerEvents: style.pointerEvents };
-          }
+        await changed;
+        const transitions = element.getAnimations().filter((item) => item instanceof CSSTransition);
+        const opacityTransition = transitions.find((item) => item.transitionProperty === 'opacity');
+        const duration = opacityTransition?.effect?.getComputedTiming().activeDuration;
+        if (typeof duration !== 'number' || duration <= 0) return { animating: false };
+        for (const transition of transitions) {
+          transition.pause();
+          transition.currentTime = duration / 2;
         }
-        return { animating: false };
+        const { opacity, display, pointerEvents } = getComputedStyle(element);
+        const animating = display !== 'none' && Number(opacity) > 0 && Number(opacity) < 1;
+        for (const transition of transitions) transition.finish();
+        return { animating, pointerEvents };
       }, opening);
     await search.focus();
     expect(await transition(true)).toMatchObject({ animating: true });
