@@ -1155,7 +1155,10 @@ function DesignEditor({ chatId }: { chatId: string }) {
             leaving: !working,
             name: agentName(chat?.agent),
           }
-        : null,
+        : // Ход начался, а агент ещё ни за что не взялся — курсор уже на холсте: видно, что работа пошла.
+          working
+          ? { nodes: [], paths: [], edit: false, leaving: false, name: agentName(chat?.agent) }
+          : null,
     [doc, agentAt, working, chat?.agent],
   );
   const root = rootOf(selected);

@@ -8,7 +8,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { Orchestrator } from './orchestrator.js';
 import { setChatWebBridge } from './webbridge.js';
-import { COMPACT_STUCK, DESIGN_COMPACT_AT, cleanTitle, compactWatch, needsCompact, wantsImage } from './services/chat.js';
+import { COMPACT_STUCK, DESIGN_COMPACT_AT, cleanTitle, compactWatch, designCompactAt, needsCompact, wantsImage } from './services/chat.js';
 import { run } from './proc.js';
 import { REF_TTL_MS, uploadRefs, type RefCacheEntry } from './services/mediarefs.js';
 import type { CoreSettings } from './types.js';
@@ -1210,4 +1210,9 @@ test('чат: сессию «Дизайна» сжимаем перед ходо
   assert.equal(needsCompact(chat({}, big, undefined)), false);
   assert.equal(needsCompact(chat({ design: undefined }, big)), false, 'обычный чат — нет');
   assert.equal(needsCompact(chat({ agent: 'codex', session: { agent: 'codex', id: 's' } }, big)), false, 'codex сжимает сам');
+  // Порог — из настроек моделей: тыс. токенов, 0 — не сжимать, нет — по умолчанию.
+  assert.equal(designCompactAt({}), DESIGN_COMPACT_AT);
+  assert.equal(designCompactAt({ designCompactK: 300 }), 300_000);
+  assert.equal(needsCompact(chat({}, big), designCompactAt({ designCompactK: 300 })), false);
+  assert.equal(needsCompact(chat({}, 10_000_000), designCompactAt({ designCompactK: 0 })), false);
 });

@@ -44,6 +44,7 @@ export function ModelsTab({ draft }: { draft: SettingsDraft }) {
     agentTimeout,
     testTimeout,
     parallel,
+    compactK,
   } = draft;
   const modelField = (slot: keyof Models) => ({
     value: modelText[slot] ?? models[slot] ?? '',
@@ -268,6 +269,19 @@ export function ModelsTab({ draft }: { draft: SettingsDraft }) {
         </Field>
         <Field label="Одновременно прогонов" hint="Остальные ждут в очереди. Ожидание вашего решения место не занимает.">
           <NumberInput min={1} max={8} fallback={2} value={parallel} commitOnBlur onValue={(n) => void saveModels({ maxParallel: n })} />
+        </Field>
+        <Field
+          label="Сжимать «Дизайн» после, тыс. токенов"
+          hint="Когда контекст сессии «Дизайна» у claude больше порога, перед следующим сообщением он сжимается: шаги снова быстрые, но подробности работы агент помнит в пересказе. 0 — не сжимать."
+        >
+          <NumberInput
+            min={0}
+            max={1000}
+            fallback={200}
+            value={compactK}
+            commitOnBlur
+            onValue={(n) => void saveModels({ designCompactK: n })}
+          />
         </Field>
       </div>
     </section>

@@ -23,6 +23,8 @@ interface StoredSettings {
   enabledAgents: AgentKind[];
   agentTimeoutMin: number;
   testTimeoutMin: number;
+  /** С какого контекста сжимать сессию «Дизайна», тыс. токенов; 0 — не сжимать. */
+  designCompactK: number;
   maxParallel: number;
   onboarded: boolean;
   windowGlass: boolean;
@@ -60,6 +62,7 @@ const DEFAULTS: StoredSettings = {
   agents: { planner: 'claude', executor: 'claude', reviewer: 'codex' },
   enabledAgents: ['claude', 'codex'],
   agentTimeoutMin: 30,
+  designCompactK: 200,
   maxParallel: 2,
   testTimeoutMin: 10,
   onboarded: false,
@@ -254,6 +257,7 @@ export function publicSettings(): PublicSettings {
     enabledAgents: s.enabledAgents,
     agentTimeoutMin: s.agentTimeoutMin,
     testTimeoutMin: s.testTimeoutMin,
+    designCompactK: s.designCompactK,
     maxParallel: s.maxParallel,
     onboarded: s.onboarded,
     windowGlass: s.windowGlass,
@@ -305,6 +309,7 @@ export function coreSettings(): CoreSettings {
     mediaOffer: mediaOffer(s),
     agentTimeoutMin: s.agentTimeoutMin,
     testTimeoutMin: s.testTimeoutMin,
+    designCompactK: s.designCompactK,
     maxParallel: s.maxParallel,
   };
 }
@@ -338,6 +343,7 @@ export function updateSettings(patch: SettingsPatch): PublicSettings {
   if (patch.agentTimeoutMin !== undefined) s.agentTimeoutMin = patch.agentTimeoutMin;
   if (patch.testTimeoutMin !== undefined) s.testTimeoutMin = patch.testTimeoutMin;
   if (patch.maxParallel !== undefined) s.maxParallel = patch.maxParallel;
+  if (patch.designCompactK !== undefined) s.designCompactK = patch.designCompactK;
   if (patch.onboarded !== undefined) s.onboarded = patch.onboarded;
   if (patch.windowGlass !== undefined) s.windowGlass = patch.windowGlass;
   if (patch.windowTheme !== undefined) s.windowTheme = themeOf(patch.windowTheme).id;

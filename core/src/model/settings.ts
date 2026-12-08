@@ -122,6 +122,8 @@ export interface CoreSettings {
   maxParallel?: number;
   /** Таймаут одной стадии агента, минуты. */
   agentTimeoutMin: number;
+  /** С какого контекста сжимать сессию «Дизайна», тыс. токенов; 0 — не сжимать. По умолчанию 200. */
+  designCompactK?: number;
   /** Таймаут команды тестов, минуты. */
   testTimeoutMin: number;
 }

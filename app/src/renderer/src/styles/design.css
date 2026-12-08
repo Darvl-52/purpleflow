@@ -1921,8 +1921,8 @@ body.is-scrubbing {
   height: 40px;
   overflow: hidden;
   border-radius: 7px;
-  /* Светлая подложка, как у холста: тёмный текст компонента на тёмном фоне не видно. */
-  background: #f4f4f5;
+  /* Тёмная подложка, как всё окно: светлая плашка в тёмном интерфейсе слепит. */
+  background: #27272a;
   color: #a1a1aa;
 }
 .ds-comp-thumb img {
@@ -1930,8 +1930,9 @@ body.is-scrubbing {
   max-height: 100%;
   object-fit: contain;
 }
-.ds-comp-thumb.is-dark {
-  background: #27272a;
+/* Тёмный компонент (чёрный текст, тёмная иконка) на тёмном не виден — ему светлая. */
+.ds-comp-thumb.is-light {
+  background: #f4f4f5;
 }
 /* Широкий — по высоте, лишнее справа обрезано: логотип с подписью узнаётся по началу. */
 .ds-comp-thumb.is-wide {

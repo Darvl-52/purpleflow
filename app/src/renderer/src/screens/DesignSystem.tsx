@@ -615,12 +615,12 @@ function LibraryRow({ file, onDetach }: { file: string; onDetach: () => void }) 
 }
 
 /**
- * Превью компонента: рисуется по запросу, с каждой правкой — заново. Подложка — по яркости самого компонента:
- * светлую звезду не видно на светлом, тёмный текст — на тёмном. Очень широкий (логотип с подписью) вписывается
+ * Превью компонента: рисуется по запросу, с каждой правкой — заново. Подложка тёмная, как всё окно: светлая
+ * плашка среди тёмного интерфейса слепит. Светлая — только тёмному компоненту (чёрный текст, тёмная иконка), иначе его не видно. Очень широкий (логотип с подписью) вписывается
  * по высоте и обрезается справа, иначе от него остаётся точка.
  */
 function ComponentThumb({ make, version }: { make: () => Promise<Uint8Array | null>; version: unknown }) {
-  const [shot, setShot] = useState<{ url: string; light: boolean; wide: boolean } | null>(null);
+  const [shot, setShot] = useState<{ url: string; dark: boolean; wide: boolean } | null>(null);
   useEffect(() => {
     let alive = true;
     let made: string | null = null;
@@ -628,7 +628,7 @@ function ComponentThumb({ make, version }: { make: () => Promise<Uint8Array | nu
       .then(async (data) => {
         if (!alive || !data) return;
         const blob = new Blob([data as BlobPart], { type: 'image/png' });
-        const look = await thumbLook(blob).catch(() => ({ light: false, wide: false }));
+        const look = await thumbLook(blob).catch(() => ({ dark: false, wide: false }));
         if (!alive) return;
         made = URL.createObjectURL(blob);
         setShot({ url: made, ...look });
@@ -641,20 +641,20 @@ function ComponentThumb({ make, version }: { make: () => Promise<Uint8Array | nu
     // eslint-disable-next-line react-hooks/exhaustive-deps -- перерисовываем по признаку правки, а не по новой функции
   }, [version]);
   return (
-    <span className={`ds-comp-thumb${shot?.light ? ' is-dark' : ''}${shot?.wide ? ' is-wide' : ''}`}>
+    <span className={`ds-comp-thumb${shot?.dark ? ' is-light' : ''}${shot?.wide ? ' is-wide' : ''}`}>
       {shot ? <img src={shot.url} alt="" draggable={false} /> : <Component size={16} />}
     </span>
   );
 }
 
-/** Средняя яркость непрозрачных пикселей и пропорции: светлому компоненту — тёмная подложка. */
-async function thumbLook(blob: Blob): Promise<{ light: boolean; wide: boolean }> {
+/** Средняя яркость непрозрачных пикселей и пропорции: тёмному компоненту — светлая подложка. */
+async function thumbLook(blob: Blob): Promise<{ dark: boolean; wide: boolean }> {
   const bmp = await createImageBitmap(blob);
   const wide = bmp.width / Math.max(1, bmp.height) > 3.5;
   const w = Math.min(64, bmp.width);
   const h = Math.max(1, Math.round((bmp.height * w) / Math.max(1, bmp.width)));
   const ctx = new OffscreenCanvas(w, h).getContext('2d');
-  if (!ctx) return { light: false, wide };
+  if (!ctx) return { dark: false, wide };
   ctx.drawImage(bmp, 0, 0, w, h);
   bmp.close();
   const px = ctx.getImageData(0, 0, w, h).data;
@@ -666,7 +666,7 @@ async function thumbLook(blob: Blob): Promise<{ light: boolean; wide: boolean }>
     sum += a * (0.2126 * px[i] + 0.7152 * px[i + 1] + 0.0722 * px[i + 2]);
     weight += a;
   }
-  return { light: weight > 0 && sum / weight / 255 > 0.82, wide };
+  return { dark: weight > 0 && sum / weight / 255 < 0.3, wide };
 }
 
 /** Свёрнутые группы — свои у каждого файла; кто их не трогал, видит длинный список свёрнутым. */

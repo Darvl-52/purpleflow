@@ -174,7 +174,13 @@ export const DesignCanvas = forwardRef<DesignCanvasApi, Props>(function DesignCa
   const agentRef = useRef(agent);
   agentRef.current = agent;
   /** Где подсветка сейчас — в мировых координатах: плавно догоняет цель и не отстаёт от пана и масштаба. */
-  const glow = useRef<{ box: { x: number; y: number; w: number; h: number } | null; alpha: number; last: number }>({
+  const glow = useRef<{
+    box: { x: number; y: number; w: number; h: number } | null;
+    alpha: number;
+    last: number;
+    /** Где курсор ждёт, пока агент ни за что не взялся: точка в мире, выбранная один раз — за пользователем не ездит. */
+    wait?: { x: number; y: number } | null;
+  }>({
     box: null,
     alpha: 0,
     last: 0,
@@ -356,6 +362,18 @@ export const DesignCanvas = forwardRef<DesignCanvasApi, Props>(function DesignCa
           }
         : b;
     }
+    // Агент взялся за ход, но ещё ни к чему не прикоснулся — курсор встаёт посреди видимой части холста и там
+    // остаётся (пан и масштаб его не двигают), а к первому блоку потом перелетает оттуда.
+    if (target) g.wait = null;
+    else if (a && !a.leaving) {
+      if (!g.wait) {
+        const i = insetsRef.current;
+        const { w: vw, h: vh } = view.current;
+        const top = i.top ?? 0;
+        g.wait = toWorld(i.left + (vw - i.left - i.right) / 2, top + (vh - top - (i.bottom ?? 0)) / 2);
+      }
+      target = { x: g.wait.x, y: g.wait.y, w: 0, h: 0 };
+    }
     // Перелетает к следующему блоку за ~250 мс; в мире, а не на экране — поэтому не дёргается при прокрутке.
     if (target) {
       const q = g.box ? 1 - Math.exp(-dt / 90) : 1;
@@ -380,48 +398,52 @@ export const DesignCanvas = forwardRef<DesignCanvasApi, Props>(function DesignCa
     const r = Math.min(8, w / 4, h / 4);
     const still = REDUCED_MOTION();
     const t = still ? 0 : now;
-    // Перелив внутри блока: лёгкий тон и светлая полоса, которая проходит наискосок.
-    ctx.save();
-    ctx.beginPath();
-    ctx.roundRect(p.x, p.y, w, h, r);
-    ctx.clip();
-    ctx.fillStyle = 'rgba(138, 116, 238, 0.07)';
-    ctx.fillRect(p.x, p.y, w, h);
-    if (!still) {
-      const band = Math.max(60, (w + h) * 0.22);
-      // Полоса идёт слева направо и уходит за край целиком, потом — снова.
-      const at = p.x - band - h * 0.6 + ((t / 2200) % 1) * (w + h * 0.6 + band * 2);
-      const sweep = ctx.createLinearGradient(at, p.y, at + band, p.y + band * 0.6);
-      sweep.addColorStop(0, 'rgba(167, 139, 250, 0)');
-      sweep.addColorStop(0.5, 'rgba(196, 181, 253, 0.2)');
-      sweep.addColorStop(1, 'rgba(167, 139, 250, 0)');
-      ctx.fillStyle = sweep;
+    // Ждёт без блока — только курсор с именем.
+    const point = g.box.w * k.zoom < 4 && g.box.h * k.zoom < 4;
+    if (!point) {
+      // Перелив внутри блока: лёгкий тон и светлая полоса, которая проходит наискосок.
+      ctx.save();
+      ctx.beginPath();
+      ctx.roundRect(p.x, p.y, w, h, r);
+      ctx.clip();
+      ctx.fillStyle = 'rgba(138, 116, 238, 0.07)';
       ctx.fillRect(p.x, p.y, w, h);
+      if (!still) {
+        const band = Math.max(60, (w + h) * 0.22);
+        // Полоса идёт слева направо и уходит за край целиком, потом — снова.
+        const at = p.x - band - h * 0.6 + ((t / 2200) % 1) * (w + h * 0.6 + band * 2);
+        const sweep = ctx.createLinearGradient(at, p.y, at + band, p.y + band * 0.6);
+        sweep.addColorStop(0, 'rgba(167, 139, 250, 0)');
+        sweep.addColorStop(0.5, 'rgba(196, 181, 253, 0.2)');
+        sweep.addColorStop(1, 'rgba(167, 139, 250, 0)');
+        ctx.fillStyle = sweep;
+        ctx.fillRect(p.x, p.y, w, h);
+      }
+      ctx.restore();
+      // Рамка — бегущий по кругу фиолетовый перелив, со свечением, которое дышит.
+      const cx = p.x + w / 2;
+      const cy = p.y + h / 2;
+      const ring = ctx.createConicGradient(t / 900, cx, cy);
+      ring.addColorStop(0, '#8a74ee');
+      ring.addColorStop(0.25, '#d8b4fe');
+      ring.addColorStop(0.5, '#6d5ae6');
+      ring.addColorStop(0.75, '#c084fc');
+      ring.addColorStop(1, '#8a74ee');
+      const breath = still ? 0.5 : 0.5 + 0.5 * Math.sin(t / 420);
+      ctx.save();
+      ctx.shadowColor = 'rgba(138, 116, 238, 0.9)';
+      ctx.shadowBlur = (a?.edit ? 18 : 12) + breath * 10;
+      ctx.strokeStyle = ring;
+      ctx.lineWidth = a?.edit ? 2.5 : 2;
+      ctx.beginPath();
+      ctx.roundRect(p.x - 2, p.y - 2, w + 4, h + 4, r + 2);
+      ctx.stroke();
+      ctx.restore();
     }
-    ctx.restore();
-    // Рамка — бегущий по кругу фиолетовый перелив, со свечением, которое дышит.
-    const cx = p.x + w / 2;
-    const cy = p.y + h / 2;
-    const ring = ctx.createConicGradient(t / 900, cx, cy);
-    ring.addColorStop(0, '#8a74ee');
-    ring.addColorStop(0.25, '#d8b4fe');
-    ring.addColorStop(0.5, '#6d5ae6');
-    ring.addColorStop(0.75, '#c084fc');
-    ring.addColorStop(1, '#8a74ee');
-    const breath = still ? 0.5 : 0.5 + 0.5 * Math.sin(t / 420);
-    ctx.save();
-    ctx.shadowColor = 'rgba(138, 116, 238, 0.9)';
-    ctx.shadowBlur = (a?.edit ? 18 : 12) + breath * 10;
-    ctx.strokeStyle = ring;
-    ctx.lineWidth = a?.edit ? 2.5 : 2;
-    ctx.beginPath();
-    ctx.roundRect(p.x - 2, p.y - 2, w + 4, h + 4, r + 2);
-    ctx.stroke();
-    ctx.restore();
     // Курсор с именем — у правого нижнего угла блока, как будто агент только что по нему щёлкнул.
     const name = a?.name ?? '';
-    const mx = p.x + Math.min(w * 0.85, w - 6);
-    const my = p.y + Math.min(h * 0.8, h - 4);
+    const mx = point ? p.x : p.x + Math.min(w * 0.85, w - 6);
+    const my = point ? p.y : p.y + Math.min(h * 0.8, h - 4);
     ctx.save();
     ctx.translate(mx, my);
     ctx.shadowColor = 'rgba(0, 0, 0, 0.5)';
@@ -912,7 +934,14 @@ export const DesignCanvas = forwardRef<DesignCanvasApi, Props>(function DesignCa
           request();
         }}
       />
-      <canvas ref={layer} className="design-agent-layer" aria-hidden data-agent={agent?.name} data-agent-at={agent?.paths.join(' ')} />
+      <canvas
+        ref={layer}
+        className="design-agent-layer"
+        aria-hidden
+        data-agent={agent?.name}
+        data-agent-at={agent?.paths.join(' ')}
+        data-agent-waiting={agent && !agent.nodes.length && !agent.leaving ? '' : undefined}
+      />
     </div>
   );
 });

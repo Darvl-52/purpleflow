@@ -13,7 +13,7 @@ export type SettingsDraft = ReturnType<typeof useSettingsDraft>;
 
 type ModelPatch = Pick<
   SettingsPatch,
-  'models' | 'efforts' | 'agents' | 'enabledAgents' | 'agentTimeoutMin' | 'testTimeoutMin' | 'maxParallel' | 'userConfig' | 'claudeAuth'
+  'models' | 'efforts' | 'agents' | 'enabledAgents' | 'agentTimeoutMin' | 'testTimeoutMin' | 'designCompactK' | 'maxParallel' | 'userConfig' | 'claudeAuth'
 >;
 
 const emptyModels: Models = { planner: '', executor: '', reviewer: '', visual: '', manager: '', scan: '' };
@@ -36,6 +36,7 @@ export function useSettingsDraft() {
   const agentTimeout = pending?.agentTimeoutMin ?? s?.agentTimeoutMin ?? 30;
   const testTimeout = pending?.testTimeoutMin ?? s?.testTimeoutMin ?? 10;
   const parallel = pending?.maxParallel ?? s?.maxParallel ?? 2;
+  const compactK = pending?.designCompactK ?? s?.designCompactK ?? 200;
   const savedPaths = useRef(s?.toolPaths);
   const pendingPaths = useRef<ToolPaths | null>(null);
   const pathWrite = useRef<Promise<void> | null>(null);
@@ -240,6 +241,7 @@ export function useSettingsDraft() {
     agentTimeout,
     testTimeout,
     parallel,
+    compactK,
     userConfig: pending?.userConfig ?? s?.userConfig ?? false,
     error,
     setError,

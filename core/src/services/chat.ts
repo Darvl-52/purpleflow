@@ -490,15 +490,23 @@ export async function compactChat(k: Kernel, id: string): Promise<void> {
  * С какого контекста сессию «Дизайна» сжимать перед следующим сообщением. Каждый шаг агента — весь контекст заново:
  * на 250 тыс. токенов шаг шёл ~27 с против ~5 с в начале, а пауза дольше жизни кэша (5 минут) пересылала его целиком.
  * Дизайн копит контекст быстро — скриншоты и ответы инструментов; окно в 1 млн токенов само сжатие не запустит.
+ * 120 тыс. оказалось мало: сжатие шло уже после нескольких небольших правок и стирало подробности работы.
  */
-export const DESIGN_COMPACT_AT = 120_000;
+export const DESIGN_COMPACT_AT = 200_000;
+
+/** Порог сжатия из настроек моделей: тыс. токенов, 0 — не сжимать. */
+export function designCompactAt(s: { designCompactK?: number }): number {
+  const k = s.designCompactK;
+  if (k === 0) return Infinity;
+  return typeof k === 'number' && k > 0 ? k * 1000 : DESIGN_COMPACT_AT;
+}
 
 /** Сжать перед ходом: сессия «Дизайна» у claude, и последний ответ оставил контекст больше порога. */
-export function needsCompact(chat: ChatFile): boolean {
+export function needsCompact(chat: ChatFile, at = DESIGN_COMPACT_AT): boolean {
   if (!chat.design || chat.agent !== 'claude' || chat.session?.agent !== 'claude') return false;
   // Последний ответ, а не последний с числом: у ответа-сжатия числа может не быть — иначе сжимали бы каждый ход.
   const last = [...chat.messages].reverse().find((m) => m.role === 'assistant' && !m.queued);
-  return (last?.info?.context ?? 0) > DESIGN_COMPACT_AT;
+  return (last?.info?.context ?? 0) > at;
 }
 
 /** Ходы чата, пока есть очередь; compact — сначала сжать контекст. */
@@ -513,7 +521,7 @@ async function drive(k: Kernel, chat: ChatFile, compact = false): Promise<void> 
     for (;;) {
       const next = chat.messages.find((m) => m.queued);
       if (!next || !liveOf(k).has(id)) break;
-      if (needsCompact(chat)) await turn(k, chat, [], true);
+      if (needsCompact(chat, designCompactAt(k.opts.getSettings()))) await turn(k, chat, [], true);
       await turn(k, chat, [next]);
     }
   } finally {

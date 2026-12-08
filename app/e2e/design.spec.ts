@@ -630,9 +630,12 @@ test('дизайн: компоненты системы — группы по п
     await expect
       .poll(values)
       .toEqual(['Icon Star', 'Logo+labels', 'Чат', 'Изображения', 'Орфография', 'Primary', 'Secondary', 'Card · одна']);
-    // Светлой звезде — тёмная подложка, широкому логотипу — по высоте.
-    await expect(page.locator('.ds-comp-thumb').first()).toHaveClass(/is-dark/);
+    // Подложка тёмная, как окно: светлой звезде и синим иконкам — она. Чёрному логотипу — светлая, и он широкий — по высоте.
+    await expect(page.locator('.ds-comp-thumb img').first()).toBeVisible();
+    await expect(page.locator('.ds-comp-thumb').first()).not.toHaveClass(/is-light/);
+    await expect(page.locator('.ds-comp-thumb').nth(1)).toHaveClass(/is-light/);
     await expect(page.locator('.ds-comp-thumb').nth(1)).toHaveClass(/is-wide/);
+    await expect(page.locator('.ds-comp-thumb').nth(2)).not.toHaveClass(/is-light/);
     if (process.env.PF_SHOT) await page.screenshot({ path: `${process.env.PF_SHOT}-groups.png` });
 
     // Свернуть группу — её строки прячутся, и это помнится.
@@ -1535,6 +1538,8 @@ test('дизайн: очередь сообщений — в ленте чата
     await input.fill('Подумай ДОЛГИЙ_ОТВЕТ');
     await input.press('Enter');
     await expect(page.locator('.design-compose').getByRole('button', { name: 'Остановить ответ' })).toBeVisible();
+    // Агент ещё ни за что не взялся, а курсор уже на холсте — видно, что работа пошла.
+    await expect(page.locator('canvas.design-agent-layer[data-agent="Claude"][data-agent-waiting]')).toBeAttached();
     await input.fill('Поправь кнопку');
     await input.press('ControlOrMeta+Enter');
     // Очередь — в ленте слева, не над полем на холсте.

@@ -130,6 +130,12 @@ test('настройки моделей применяются сразу и с�
     await page.getByRole('tab', { name: 'Модели' }).click();
     await expect(page.getByRole('spinbutton', { name: /Одновременно прогонов/ })).toHaveValue('6');
     await expect.poll(settings).toMatchObject({ maxParallel: 6 });
+    // Порог сжатия «Дизайна» — тоже здесь: по умолчанию 200 тыс. токенов.
+    const compact = page.getByRole('spinbutton', { name: /Сжимать «Дизайн» после/ });
+    await expect(compact).toHaveValue('200');
+    await compact.fill('350');
+    await compact.blur();
+    await expect.poll(settings).toMatchObject({ designCompactK: 350 });
 
     expect(launched.errors).toEqual([]);
     await quit(launched);
@@ -142,6 +148,7 @@ test('настройки моделей применяются сразу и с�
       launched.page.getByRole('radiogroup', { name: 'Уровень рассуждений: Ревьюер' }).getByRole('radio', { name: 'CLI', exact: true }),
     ).toHaveAttribute('aria-checked', 'true');
     await expect(launched.page.getByRole('spinbutton', { name: /Одновременно прогонов/ })).toHaveValue('6');
+    await expect(launched.page.getByRole('spinbutton', { name: /Сжимать «Дизайн» после/ })).toHaveValue('350');
     const reopened = launched.page;
     await reopened.getByRole('button', { name: 'Быстрая настройка' }).click();
     const dialog = reopened.getByRole('dialog');

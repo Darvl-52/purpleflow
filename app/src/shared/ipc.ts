@@ -22,6 +22,8 @@ export interface PublicSettings {
   enabledAgents: AgentKind[];
   agentTimeoutMin: number;
   testTimeoutMin: number;
+  /** С какого контекста сжимать сессию «Дизайна», тыс. токенов; 0 — не сжимать. */
+  designCompactK: number;
   maxParallel: number;
   onboarded: boolean;
   windowGlass: boolean;
@@ -51,6 +53,7 @@ export interface SettingsPatch {
   enabledAgents?: AgentKind[];
   agentTimeoutMin?: number;
   testTimeoutMin?: number;
+  designCompactK?: number;
   maxParallel?: number;
   onboarded?: boolean;
   windowGlass?: boolean;
