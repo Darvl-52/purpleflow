@@ -251,8 +251,8 @@ export async function learn(k: Kernel, run: RunFile) {
   k.log(run, c.violet(`✦ уроки для следующих прогонов (+${fresh.length}):\n`) + fresh.map((t) => `  • ${t}`).join('\n') + '\n');
 }
 
-/** Проекты, с которыми работали: настроенные и те, где были прогоны. Сначала недавние. */
-export function listProjects(k: Kernel): ProjectListItem[] {
+/** Настроенные проекты, проекты с прогонами и дополнительные папки для дерева чатов. Сначала недавние. */
+export function listProjects(k: Kernel, extraPaths: string[] = []): ProjectListItem[] {
   const map = new Map<string, ProjectListItem>();
   for (const [p, cfg] of Object.entries(k.store.readProjects())) {
     map.set(p, {
@@ -273,6 +273,17 @@ export function listProjects(k: Kernel): ProjectListItem[] {
     if (r.status === 'running' || r.status === 'waiting' || r.status === 'queued') it.active++;
     if (!it.lastRunAt || r.createdAt > it.lastRunAt) it.lastRunAt = r.createdAt;
     map.set(p, it);
+  }
+  const roots = new Set([...map.values()].flatMap((project) => (project.root ? [project.root] : [])));
+  for (const dir of extraPaths) {
+    if (!dir || map.has(dir) || roots.has(dir)) continue;
+    let exists = false;
+    try {
+      exists = fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory() ?? false;
+    } catch {
+      // Например, у сохранённого пути больше нет прав на чтение. Остальные проекты всё равно нужны.
+    }
+    map.set(dir, { path: dir, exists, configured: false, runs: 0, active: 0, lastRunAt: null });
   }
   const at = (x: ProjectListItem) => x.lastRunAt ?? x.updatedAt ?? '';
   return [...map.values()].sort((a, b) => at(b).localeCompare(at(a)));

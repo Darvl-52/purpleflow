@@ -719,6 +719,103 @@ test('дерево проектов: длинный заголовок обре�
   }
 });
 
+test('дерево проектов: доступная папка старого чата выбирается, недоступная открывает только историю', async () => {
+  const box = makeSandbox();
+  const dir = path.join(box.profile, 'data', 'chats');
+  fs.mkdirSync(dir, { recursive: true });
+  const at = new Date().toISOString();
+  fs.writeFileSync(
+    path.join(dir, 'archive.json'),
+    JSON.stringify({
+      id: 'archive',
+      title: 'Старый чат',
+      agent: 'claude',
+      edits: false,
+      projectPath: path.join(box.root, 'перемещённый-проект'),
+      createdAt: at,
+      updatedAt: at,
+      messages: [],
+    }),
+  );
+  const old = JSON.parse(fs.readFileSync(path.join(dir, 'archive.json'), 'utf8'));
+  fs.writeFileSync(
+    path.join(dir, 'available.json'),
+    JSON.stringify({ ...old, id: 'available', title: 'Чат с папкой', projectPath: box.repo }),
+  );
+  const l = await launch(box);
+  try {
+    const { page } = l;
+    await page.getByRole('button', { name: 'перемещённый-проект', exact: true }).click();
+    const archive = page.locator('.side-tree').getByRole('button', { name: /Старый чат/ });
+    await expect(archive).toBeVisible();
+    await expect(page.locator('.home-context')).toHaveCount(0);
+    await page.getByRole('button', { name: /^Новый чат/ }).click();
+    await expect(page.getByRole('heading', { name: 'О чём поговорим?' })).toBeVisible();
+    await archive.click();
+    await expect(page.getByLabel('Название чата')).toHaveValue('Старый чат');
+    await page.getByRole('button', { name: 'Старт', exact: true }).click();
+    await page.locator('.side-tree').getByRole('button', { name: 'demo', exact: true }).click();
+    const context = page.locator('.home-context');
+    await expect(context).toHaveText('demo');
+    const archivedBranch = page.getByRole('button', { name: 'перемещённый-проект', exact: true });
+    if ((await archivedBranch.getAttribute('aria-expanded')) === 'true') await archivedBranch.click();
+    await archivedBranch.click();
+    await expect(archive).toBeVisible();
+    await expect(context).toHaveText('demo');
+    await page.getByRole('button', { name: /^Новый чат/ }).click();
+    await expect(page.getByRole('heading', { name: 'Спросите о demo' })).toBeVisible();
+  } finally {
+    await quit(l);
+    box.cleanup();
+  }
+});
+
+test('поиск плавно появляется и уходит, а при уменьшении движения открывается сразу', async () => {
+  const box = makeSandbox();
+  const l = await launch(box);
+  try {
+    const { page } = l;
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    const dialog = page.locator('dialog.command-palette');
+    const search = page.getByRole('button', { name: 'Поиск', exact: true });
+    const transition = (opening: boolean) =>
+      dialog.evaluate(async (element, opening) => {
+        if (opening) {
+          document.querySelector<HTMLButtonElement>('.side-nav [aria-haspopup="dialog"]')?.click();
+        } else {
+          element.querySelector<HTMLButtonElement>('[aria-label="Закрыть быстрый переход"]')?.click();
+        }
+        for (let frame = 0; frame < 25; frame++) {
+          await new Promise(requestAnimationFrame);
+          const style = getComputedStyle(element);
+          const opacity = Number(style.opacity);
+          if (style.display !== 'none' && opacity > 0 && opacity < 1) {
+            return { animating: true, pointerEvents: style.pointerEvents };
+          }
+        }
+        return { animating: false };
+      }, opening);
+    await search.focus();
+    expect(await transition(true)).toMatchObject({ animating: true });
+    await expect(dialog.getByRole('combobox')).toBeFocused();
+    await expect(dialog).toHaveCSS('opacity', '1');
+    expect(await transition(false)).toEqual({ animating: true, pointerEvents: 'none' });
+    await expect(dialog).toBeHidden();
+    await expect(search).toBeFocused();
+
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await search.click();
+    await expect(dialog).toHaveCSS('transition-property', 'none');
+    await expect(dialog).toHaveCSS('transform', 'none');
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    expect(l.errors).toEqual([]);
+  } finally {
+    await quit(l);
+    box.cleanup();
+  }
+});
+
 test('вся строка проекта раскрывает и сворачивает записи, центральные действия сохраняют проект', async () => {
   const box = makeSandbox();
   // Подключённый проект — как после настройки команд.
@@ -1177,7 +1274,7 @@ test('клавиатура: палитра команд, справка по к�
   const at = new Date().toISOString();
   const chat = {
     id: 'kbd',
-    title: 'Разбор миграций',
+    title: 'Разбор расчётов',
     agent: 'claude',
     model: '',
     edits: false,
@@ -1191,7 +1288,7 @@ test('клавиатура: палитра команд, справка по к�
   const mod = process.platform === 'darwin' ? 'Meta' : 'Control';
   try {
     const history = page.getByRole('navigation', { name: 'История' });
-    const row = history.getByRole('button', { name: /Разбор миграций/ });
+    const row = history.getByRole('button', { name: /Разбор расчётов/ });
     await expect(row).toBeVisible();
 
     // ⌘K — палитра: поле в фокусе, пустой запрос — действия с подсказками клавиш и свежая история.
@@ -1200,10 +1297,15 @@ test('клавиатура: палитра команд, справка по к�
     const input = palette.getByRole('combobox');
     await expect(input).toBeFocused();
     await expect(palette.getByRole('option', { name: /Новый чат/ })).toContainText(process.platform === 'darwin' ? '⌘N' : 'Ctrl+N');
-    await expect(palette.getByRole('option', { name: /Разбор миграций/ })).toBeVisible();
+    await expect(palette.getByRole('option', { name: /Разбор расчётов/ })).toBeVisible();
     if (process.env.PURPLEFLOW_SHOTS) await page.screenshot({ path: path.join(box.root, '..', 'pf-palette.png') });
+    if (process.platform === 'darwin') {
+      await input.fill('расчёты');
+      await input.press('Control+b');
+      await expect(input).toBeFocused();
+    }
     // Поиск и Enter — открыть чат.
-    await input.fill('миграц');
+    await input.fill('расчетов');
     await expect(palette.getByRole('option')).toHaveCount(1);
     await input.press('Enter');
     await expect(palette).toBeHidden();
@@ -1259,7 +1361,10 @@ test('клавиатура: палитра команд, справка по к�
 
     // ⌘N — новый чат, ⌘, — настройки, ⌘⇧F — поиск по истории.
     await row.click();
+    await page.keyboard.press(`${mod}+k`);
+    await expect(palette).toBeVisible();
     await page.keyboard.press(`${mod}+n`);
+    await expect(palette).toBeHidden();
     await expect(page.locator('.chat-compose textarea')).toBeVisible();
     await expect(row).not.toHaveClass(/is-on/);
     await page.keyboard.press(`${mod}+Comma`);
@@ -1290,15 +1395,16 @@ test('папки и закреплённые: в папку из меню и п�
   let l = await launch(box);
   try {
     let page = l.page;
-    await page.getByRole('button', { name: 'Вся история', exact: true }).click();
     const history = () => page.getByRole('navigation', { name: 'История' });
     const row = (t: string) => history().getByRole('button', { name: new RegExp(t) });
     const folder = () => history().getByRole('region', { name: 'Папка «Клиенты»' });
     const pinned = () => history().getByRole('region', { name: 'Закреплённые' });
-    await expect(row('Счета клиентов')).toBeVisible();
+    const tree = page.locator('.side-tree');
+    const fromTree = tree.getByRole('button', { name: /Счета клиентов/ });
+    await expect(fromTree).toBeVisible();
 
     // Меню записи → «В новую папку»: имя вводится сразу.
-    await row('Счета клиентов').click({ button: 'right' });
+    await fromTree.click({ button: 'right' });
     await page.getByRole('menuitem', { name: 'В новую папку' }).click();
     const name = () => history().getByRole('textbox', { name: 'Название папки' });
     await expect(name()).toBeFocused();
@@ -2141,8 +2247,7 @@ test('чат: картинки — прямо в сообщении агенту
   const l = await launch(box);
   const { page } = l;
   try {
-    await page.getByRole('button', { name: 'Создать', exact: true }).first().click();
-    await page.getByRole('menuitem', { name: /Чат/ }).click();
+    await openFromHome(page, 'chat');
     const small = path.join(box.root, 'small.png');
     const big = path.join(box.root, 'retina.png');
     const note = path.join(box.root, 'заметка.txt');

@@ -515,10 +515,8 @@ test('дизайн: компоненты — сделать, перенести 
   };
   const mod = process.platform === 'darwin' ? 'Meta' : 'Control';
   try {
-    await page.getByRole('button', { name: 'Проекты' }).click();
-    await openRepoProject(page);
-    await page.getByRole('button', { name: 'Создать', exact: true }).first().click();
-    await page.getByRole('menuitem', { name: /Дизайн/ }).click();
+    await connectDesignProject(page);
+    await openFromHome(page, 'design');
     await page
       .getByRole('list', { name: 'Макеты в проекте' })
       .getByRole('button', { name: /cards\.pen/ })
@@ -618,10 +616,8 @@ test('дизайн: компоненты системы — группы по п
   const l = await launch(box);
   const { page } = l;
   try {
-    await page.getByRole('button', { name: 'Проекты' }).click();
-    await openRepoProject(page);
-    await page.getByRole('button', { name: 'Создать', exact: true }).first().click();
-    await page.getByRole('menuitem', { name: /Дизайн/ }).click();
+    await connectDesignProject(page);
+    await openFromHome(page, 'design');
     await page
       .getByRole('list', { name: 'Макеты в проекте' })
       .getByRole('button', { name: /screen\.pen/ })
@@ -1741,10 +1737,8 @@ test('дизайн: агент — сводка стиля экрана, узл�
   const l = await launch(box);
   const { page } = l;
   try {
-    await page.getByRole('button', { name: 'Проекты' }).click();
-    await openRepoProject(page);
-    await page.getByRole('button', { name: 'Создать', exact: true }).first().click();
-    await page.getByRole('menuitem', { name: /Дизайн/ }).click();
+    await connectDesignProject(page);
+    await openFromHome(page, 'design');
     await page
       .getByRole('list', { name: 'Макеты в проекте' })
       .getByRole('button', { name: /tools\.pen/ })
@@ -1800,10 +1794,8 @@ test('дизайн: design_execute — копия, проверка раскла
   const l = await launch(box);
   const { page } = l;
   try {
-    await page.getByRole('button', { name: 'Проекты' }).click();
-    await openRepoProject(page);
-    await page.getByRole('button', { name: 'Создать', exact: true }).first().click();
-    await page.getByRole('menuitem', { name: /Дизайн/ }).click();
+    await connectDesignProject(page);
+    await openFromHome(page, 'design');
     await page
       .getByRole('list', { name: 'Макеты в проекте' })
       .getByRole('button', { name: /exec\.pen/ })
@@ -1883,10 +1875,8 @@ test('дизайн: «Собрать дизайн-систему» — аген�
   const l = await launch(box);
   const { page } = l;
   try {
-    await page.getByRole('button', { name: 'Проекты' }).click();
-    await openRepoProject(page);
-    await page.getByRole('button', { name: 'Создать', exact: true }).first().click();
-    await page.getByRole('menuitem', { name: /Дизайн/ }).click();
+    await connectDesignProject(page);
+    await openFromHome(page, 'design');
     await page
       .getByRole('list', { name: 'Макеты в проекте' })
       .getByRole('button', { name: /build\.pen/ })

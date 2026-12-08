@@ -128,7 +128,8 @@ export function App() {
       const target = e.target instanceof Element ? e.target : null;
       // Чужое модальное окно (диалог подписки, подтверждение) — клавиши окна не уводят из-под него.
       // ⌘B работает и над ним, как раньше: диалог из боковой панели закрывается вместе с ней.
-      const modal = document.querySelector('[aria-modal]:not(.palette):not(.keys-help), dialog[open]');
+      const nativeModal = document.querySelector('dialog:modal');
+      const modal = nativeModal || document.querySelector('[aria-modal]:not(.palette):not(.keys-help)');
       // ⌘1…⌘8 — вкладки правой панели чата; откроет их полоса, если она на экране.
       const pane = matchPane(e);
       if (pane) {
@@ -140,7 +141,7 @@ export function App() {
       }
       const id = matchShortcut(e);
       if (!id || yieldsTo(target, id, mac, e.ctrlKey)) return;
-      if (document.querySelector('dialog:modal') || (modal && id !== 'help' && id !== 'toggleSidebar')) return;
+      if (id !== 'toggleSidebar' && (nativeModal || (modal && id !== 'help'))) return;
       e.preventDefault();
       // Палитра и справка закрываются, когда действие уводит на другой экран.
       if (id !== 'palette' && id !== 'help') setOverlay(null);
@@ -189,7 +190,7 @@ export function App() {
         </div>
       </main>
       <WhatsNewHost />
-      {overlay === 'palette' && <CommandPalette actions={actions} onClose={() => setOverlay(null)} onNavigate={navigateFromSearch} />}
+      <CommandPalette open={overlay === 'palette'} actions={actions} onClose={() => setOverlay(null)} onNavigate={navigateFromSearch} />
       {overlay === 'help' && <ShortcutsHelp onClose={() => setOverlay(null)} />}
     </div>
   );

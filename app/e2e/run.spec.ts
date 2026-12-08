@@ -159,6 +159,9 @@ test('история: меню задачи подтверждает удале�
   if (process.env.PURPLEFLOW_SHOTS) {
     await dialog.screenshot({ path: path.join(box.root, '..', 'pf-history-confirm.png'), animations: 'disabled' });
   }
+  await page.keyboard.press('Control+Slash');
+  await expect(page.getByRole('dialog', { name: 'Горячие клавиши', includeHidden: true })).toHaveCount(0);
+  await expect(dialog).toBeVisible();
   await dialog.getByRole('button', { name: 'Отмена' }).click();
   await expect(dialog).toBeHidden();
   await expect(row).toBeFocused();

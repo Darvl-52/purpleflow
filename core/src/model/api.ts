@@ -106,7 +106,8 @@ export interface CoreApi {
   saveProjectConfig(dir: string, cfg: ProjectConfigInput): Promise<ProjectConfig>;
   /** Провайдер PR/MR по origin проекта и сохранённые настройки. */
   detectForge(dir: string): Promise<ForgeDetectionInfo>;
-  listProjects(): Promise<ProjectListItem[]>;
+  /** Дополнительные папки нужны дереву для чатов, созданных без подключения проекта. */
+  listProjects(extraPaths?: string[]): Promise<ProjectListItem[]>;
   projectOverview(dir: string): Promise<ProjectOverview>;
   forgetProject(dir: string): Promise<void>;
   projectBranches(dir: string, fetch?: boolean): Promise<ProjectBranches>;

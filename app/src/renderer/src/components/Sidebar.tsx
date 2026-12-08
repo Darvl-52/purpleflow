@@ -1,3 +1,4 @@
+import { indexProjects, onProjectSaved } from '../lib/projectPaths';
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import {
   Bug,
@@ -77,7 +78,7 @@ const EMPTY: Record<Filter, string> = {
   all: 'Пока пусто. Создайте задачу или чат — они появятся здесь.',
   chats: 'Чатов пока нет.',
   tasks: 'Задач пока нет.',
-  design: 'Макетов пока нет. «Создать → Дизайн» — откройте или создайте макет .pen.',
+  design: 'Макетов пока нет. На экране «Старт» нажмите «Новый макет».',
 };
 
 type Item = { kind: 'run'; at: string; run: RunSummary } | { kind: 'chat'; at: string; chat: ChatSummary };
@@ -321,7 +322,7 @@ function SideResize() {
   );
 }
 
-/** Левая панель: «Создать» (задача или чат), история прогонов и чатов, настройки и инструменты. Сворачивается (⌘B). */
+/** Левая панель: дерево проектов, история, настройки и инструменты. Сворачивается (⌘B). */
 export function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => void }) {
   const { state, go } = useStore();
   const v = state.view;
@@ -397,6 +398,9 @@ export function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle:
       const next = addFolder(o, 'Новая папка', id).org;
       return key ? setPinned(moveTo(next, key, id), key, false) : next;
     });
+    closeSearch();
+    setFilterState('all');
+    setHistoryOpen(true);
     setRenaming(id);
   };
   // Куда бросили запись: в папку (и открепить — чтобы было видно, куда она легла), в «Закреплённые» или обратно в историю.
@@ -432,21 +436,23 @@ export function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle:
   const showEmptyFolders = !query.trim() && filter === 'all';
   const allGroups = useMemo(
     () =>
-      groupItems(
-        filter === 'chats' || filter === 'design' ? [] : state.runs.filter((r) => matchesQuery(query, r.title, r.projectPath)),
-        // «Чаты» — без сессий дизайна, «Дизайн» — только они.
-        filter === 'tasks'
-          ? []
-          : state.chats.filter(
-              (c) =>
-                (filter === 'chats' ? !c.design : filter === 'design' ? Boolean(c.design) : true) &&
-                matchesQuery(query, c.title, c.projectPath),
-            ),
-        groupBy,
-        org,
-        showEmptyFolders,
-      ),
-    [state.runs, state.chats, filter, query, groupBy, org, showEmptyFolders],
+      historyOpen
+        ? groupItems(
+            filter === 'chats' || filter === 'design' ? [] : state.runs.filter((r) => matchesQuery(query, r.title, r.projectPath)),
+            // «Чаты» — без сессий дизайна, «Дизайн» — только они.
+            filter === 'tasks'
+              ? []
+              : state.chats.filter(
+                  (c) =>
+                    (filter === 'chats' ? !c.design : filter === 'design' ? Boolean(c.design) : true) &&
+                    matchesQuery(query, c.title, c.projectPath),
+                ),
+            groupBy,
+            org,
+            showEmptyFolders,
+          )
+        : [],
+    [historyOpen, state.runs, state.chats, filter, query, groupBy, org, showEmptyFolders],
   );
   // Длинная история рисуется частями: сначала PAGE строк, ещё PAGE — когда низ списка показался на экране.
   const [limit, setLimit] = useState(PAGE);
@@ -463,27 +469,53 @@ export function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle:
     io.observe(el);
     return () => io.disconnect();
   }, [total, limit, historyOpen]);
-  // Пока не подключён ни один проект — кнопка «Как начать?» открывает онбординг первого проекта.
+  // Ключ не меняется с каждым обновлением ответа агента. NUL не встречается в путях на диске.
+  const chatPathKey = useMemo(
+    () => [...new Set(state.chats.flatMap((chat) => (chat.projectPath ? [chat.projectPath] : [])))].sort().join('\0'),
+    [state.chats],
+  );
   const [projects, setProjects] = useState<ProjectListItem[] | null>(null);
+  const [checkedChatPaths, setCheckedChatPaths] = useState<ReadonlySet<string>>(() => new Set());
+  const [projectsFailed, setProjectsFailed] = useState(false);
   useEffect(() => {
-    void bridge.core
-      .listProjects()
-      .then(setProjects)
-      .catch(() => {});
-  }, [v.name, state.runs]);
+    const chatPaths = chatPathKey ? chatPathKey.split('\0') : [];
+    let request = 0;
+    const refresh = () => {
+      const current = ++request;
+      void bridge.core.listProjects(chatPaths).then(
+        (items) => {
+          if (current !== request) return;
+          setProjects(items);
+          setCheckedChatPaths(new Set(chatPaths));
+          setProjectsFailed(false);
+        },
+        () => {
+          if (current !== request) return;
+          setCheckedChatPaths(new Set(chatPaths));
+          setProjectsFailed(true);
+        },
+      );
+    };
+    refresh();
+    const unsubscribe = onProjectSaved(refresh);
+    return () => {
+      request++;
+      unsubscribe();
+    };
+  }, [v.name, state.runs, chatPathKey]);
   const activePath = contextProject(state.view, state.chats, state.runs);
   const branches = useMemo(() => projectBranches(projects ?? [], state.runs, state.chats), [projects, state.runs, state.chats]);
-  const activeBranch =
-    branches.find((branch) => branch.path === activePath)?.path ?? branches.find((branch) => branch.root === activePath)?.path;
+  const activeBranch = activePath && indexProjects(branches).get(activePath)?.path;
   useEffect(() => {
     if (!activeBranch) return;
     setDisclosures((prev) => (Object.hasOwn(prev, activeBranch) ? prev : { ...prev, [activeBranch]: true }));
   }, [activeBranch]);
-  const noProjects = projects?.length === 0;
+  const noProjects = projects?.every((project) => !project.configured && project.runs === 0);
   const toggleBranch = (branch: Branch, open: boolean) => {
     setDisclosures((prev) => ({ ...prev, [branch.path]: !open }));
     // Раскрытие дерева не должно закрывать редактор или сбрасывать черновик.
-    if (!open && branch.path && v.name === 'home') go({ name: 'home', project: branch.path, projectLabel: branch.title });
+    if (open || v.name !== 'home') return;
+    if (branch.exists) go({ name: 'home', project: branch.path, projectLabel: branch.title });
   };
   const waiting = state.runs.filter((r) => r.status === 'waiting').length;
   const active = useMemo(() => {
@@ -688,14 +720,7 @@ export function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle:
                   onChange={(e) => setQuery(e.target.value)}
                   onKeyDown={(e) => e.key === 'Escape' && closeSearch()}
                 />
-                <button
-                  type="button"
-                  className="side-search-clear"
-                  aria-label="Закрыть поиск"
-                  // Не терять фокус до клика: иначе blur закроет поиск раньше.
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={closeSearch}
-                >
+                <button type="button" className="side-search-clear" aria-label="Закрыть поиск" onClick={closeSearch}>
                   <X size={13} />
                 </button>
               </div>
@@ -816,6 +841,11 @@ export function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle:
               <Plus size={16} aria-hidden />
             </button>
           </div>
+          {projectsFailed && (
+            <p className="side-tree-empty" role="status">
+              Не удалось обновить список проектов.
+            </p>
+          )}
           {projects?.length === 0 && !branches.some((branch) => branch.path) && (
             <p className="side-tree-empty">Подключите папку проекта, чтобы видеть его чаты, задачи и макеты.</p>
           )}
@@ -824,6 +854,13 @@ export function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle:
               key={branch.path}
               branch={branch}
               selected={branch.path === activeBranch}
+              checking={
+                v.name === 'home' &&
+                Boolean(branch.path) &&
+                branch.exists === undefined &&
+                !projectsFailed &&
+                !checkedChatPaths.has(branch.path)
+              }
               open={disclosures[branch.path] ?? (!branch.path || branch.path === activeBranch)}
               onToggle={(open) => toggleBranch(branch, open)}
               view={v}
@@ -975,15 +1012,13 @@ export function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle:
   );
 }
 
-/** Заголовок папки: свернуть или развернуть, число записей, меню (⋯, правая кнопка, Shift+F10); имя меняется прямо здесь. */
-type Branch = { path: string; root: string; title: string; items: Item[] };
+type Branch = { path: string; root: string; title: string; items: Item[]; exists?: boolean };
 
 function projectBranches(projects: ProjectListItem[], runs: RunSummary[], chats: ChatSummary[]): Branch[] {
   const branches = new Map<string, Branch>();
-  const aliases = new Map<string, string>();
-  for (const { path, root = path } of projects) {
-    branches.set(path, { path, root, title: projectName(root), items: [] });
-    if (root !== path) aliases.set(root, path);
+  const paths = indexProjects(projects);
+  for (const { path, root = path, exists } of projects) {
+    branches.set(path, { path, root, title: projectName(root), items: [], exists });
   }
   const items: Item[] = [
     ...runs.map((run): Item => ({ kind: 'run', run, at: run.updatedAt })),
@@ -991,7 +1026,7 @@ function projectBranches(projects: ProjectListItem[], runs: RunSummary[], chats:
   ].sort((a, b) => b.at.localeCompare(a.at));
   for (const item of items) {
     const sourcePath = (item.kind === 'run' ? item.run.projectPath : item.chat.projectPath) ?? '';
-    const path = branches.has(sourcePath) ? sourcePath : (aliases.get(sourcePath) ?? sourcePath);
+    const path = paths.get(sourcePath)?.path ?? sourcePath;
     let branch = branches.get(path);
     if (!branch) {
       branch = { path, root: path, title: path ? projectName(path) : NO_PROJECT, items: [] };
@@ -1007,6 +1042,7 @@ function projectBranches(projects: ProjectListItem[], runs: RunSummary[], chats:
 function ProjectBranch({
   branch,
   selected,
+  checking,
   open,
   onToggle,
   view,
@@ -1014,6 +1050,7 @@ function ProjectBranch({
 }: {
   branch: Branch;
   selected: boolean;
+  checking: boolean;
   open: boolean;
   onToggle: (open: boolean) => void;
   view: State['view'];
@@ -1034,7 +1071,15 @@ function ProjectBranch({
         className={`side-branch-button ${selected ? 'is-on' : ''}`}
         aria-expanded={open}
         aria-controls={id}
-        title={branch.path ? shortPath(branch.root) : undefined}
+        disabled={checking}
+        aria-busy={checking || undefined}
+        title={
+          branch.path
+            ? [shortPath(branch.root), checking ? 'Проверяем папку…' : branch.exists === false && 'Для новых записей подключите папку']
+                .filter(Boolean)
+                .join(' · ')
+            : undefined
+        }
         onClick={() => onToggle(open)}
       >
         <ChevronRight className="side-branch-chevron" size={14} aria-hidden />
@@ -1089,6 +1134,7 @@ function ProjectBranch({
   );
 }
 
+/** Заголовок папки истории: сворачивание, число записей, меню и редактирование имени. */
 function FolderHead({
   folder,
   count,

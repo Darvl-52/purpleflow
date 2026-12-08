@@ -2,7 +2,7 @@ import http from 'node:http';
 import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { expect, test } from '@playwright/test';
-import { launch, makeSandbox, quit } from './harness';
+import { launch, makeSandbox, openFromHome, quit } from './harness';
 
 // Деньги и вход в PurpleSchool: токены кончаются — «язычок» над полем ввода и ссылка в подвале панели;
 // кончились посреди ответа — плашка «Пополнить» под ошибкой. Все ссылки — на тарифы с меткой места.
@@ -59,8 +59,7 @@ test('баланс: кончаются — язычок и ссылка в по�
     await p.locator('form.auth').getByRole('button', { name: 'Войти' }).click();
     await expect(p.locator('form.auth')).toHaveCount(0);
 
-    await p.getByRole('button', { name: 'Создать', exact: true }).click();
-    await p.getByRole('menuitem', { name: /Чат/ }).click();
+    await openFromHome(p, 'chat');
 
     const strip = p.getByRole('status', { name: 'Баланс PurpleSchool' });
     await expect(strip).toContainText('Осталось 1 млн токенов — примерно на 1 день работы');

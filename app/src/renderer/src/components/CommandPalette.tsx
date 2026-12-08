@@ -15,9 +15,10 @@ import {
 } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import type { ProjectListItem } from '@purpleflow/core';
+import { indexProjects } from '../lib/projectPaths';
 import { bridge } from '../lib/api';
 import { shortPath, when, whenCompact } from '../lib/format';
-import { contextProject, matchShortcut, shortcutLabel, type ShortcutId } from '../lib/shortcuts';
+import { contextProject, matchesQuery, matchShortcut, shortcutLabel, type ShortcutId } from '../lib/shortcuts';
 import type { View } from '../lib/reducer';
 import { useStore } from '../lib/store';
 import { projectName } from '../screens/projects/common';
@@ -74,42 +75,62 @@ function actions(project: string | undefined): Result[] {
 }
 
 export function CommandPalette({
+  open,
   actions: shortcutActions,
   onClose,
   onNavigate,
 }: {
+  open: boolean;
   actions: Record<ShortcutId, () => void>;
   onClose: () => void;
   onNavigate: (view: View) => void;
 }) {
   const { state } = useStore();
+  // Не меняем содержимое при затухании окна и не пересчитываем результаты, пока оно закрыто.
+  const [resultsState, setResultsState] = useState<typeof state | null>(null);
+  if (open && resultsState !== state) setResultsState(state);
   const dialog = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState('');
   const [selectedKey, setSelectedKey] = useState<string>();
+  const [projectLoad, setProjectLoad] = useState<'loading' | 'ready' | 'failed'>('loading');
   const [projects, setProjects] = useState<ProjectListItem[]>([]);
 
   useLayoutEffect(() => {
     const el = dialog.current;
     if (!el) return;
+    if (!open) {
+      if (el.open) el.close();
+      return;
+    }
+    setQuery('');
+    setSelectedKey(undefined);
     if (!el.open) el.showModal();
     input.current?.focus();
-  }, []);
+  }, [open]);
 
   useEffect(() => {
+    if (!open) return;
+    setProjectLoad('loading');
     let live = true;
     void bridge.core
       .listProjects()
       .then((items) => {
-        if (live) setProjects(items);
+        if (!live) return;
+        setProjects(items);
+        setProjectLoad('ready');
       })
-      .catch(() => {});
+      .catch(() => {
+        if (live) setProjectLoad('failed');
+      });
     return () => {
       live = false;
     };
-  }, []);
+  }, [open]);
 
   const groups = useMemo<{ title: string; items: Result[] }[]>(() => {
+    if (!resultsState) return [];
+    const paths = indexProjects(projects);
     const byPath = new Map<string, Result>();
     for (const { path, root } of projects) {
       const folder: Result = {
@@ -121,11 +142,10 @@ export function CommandPalette({
         keywords: `${root ?? ''} ${path}`,
       };
       byPath.set(path, folder);
-      if (root) byPath.set(root, folder);
     }
-    const context = (path?: string) => (path ? (byPath.get(path)?.title ?? projectName(path)) : 'Без проекта');
+    const context = (path?: string) => (path ? (byPath.get(paths.get(path)?.path ?? path)?.title ?? projectName(path)) : 'Без проекта');
     const toProject = (path?: string) => {
-      if (path && !byPath.has(path))
+      if (path && !paths.has(path) && !byPath.has(path))
         byPath.set(path, {
           key: `folder:${path}`,
           title: projectName(path),
@@ -136,7 +156,7 @@ export function CommandPalette({
         });
     };
     const sessions = [
-      ...state.runs
+      ...resultsState.runs
         .filter((run) => !run.missing)
         .map((run) => {
           toProject(run.projectPath);
@@ -151,7 +171,7 @@ export function CommandPalette({
             keywords: `задача ${run.projectPath}`,
           } satisfies Result & { at: string };
         }),
-      ...state.chats.map((chat) => {
+      ...resultsState.chats.map((chat) => {
         toProject(chat.projectPath);
         return {
           key: `session:${chat.id}`,
@@ -166,20 +186,17 @@ export function CommandPalette({
       }),
     ];
     sessions.sort((a, b) => b.at.localeCompare(a.at));
-    const terms = query.toLowerCase().trim().split(/\s+/).filter(Boolean);
-    const matches = (item: Result) => {
-      const text = `${item.title} ${item.context ?? ''} ${item.keywords ?? ''}`.toLowerCase();
-      return terms.every((term) => text.includes(term));
-    };
+    const searching = Boolean(query.trim());
+    const matches = (item: Result) => matchesQuery(`${item.title} ${item.context ?? ''} ${item.keywords ?? ''}`, query);
     return [
       {
-        title: terms.length ? 'Записи' : 'Недавние записи',
-        items: sessions.filter(matches).slice(0, terms.length ? SEARCH_LIMIT : RECENT_LIMIT),
+        title: searching ? 'Записи' : 'Недавние записи',
+        items: sessions.filter(matches).slice(0, searching ? SEARCH_LIMIT : RECENT_LIMIT),
       },
-      { title: 'Проекты', items: [...new Set(byPath.values())].filter(matches).slice(0, terms.length ? SEARCH_LIMIT : RECENT_LIMIT) },
-      { title: 'Действия', items: actions(contextProject(state.view, state.chats, state.runs)).filter(matches) },
+      { title: 'Проекты', items: [...byPath.values()].filter(matches).slice(0, searching ? SEARCH_LIMIT : RECENT_LIMIT) },
+      { title: 'Действия', items: actions(contextProject(resultsState.view, resultsState.chats, resultsState.runs)).filter(matches) },
     ].filter((group) => group.items.length > 0);
-  }, [projects, query, state]);
+  }, [projects, query, resultsState]);
   const results = groups.flatMap((group) => group.items);
   const active = results.find((result) => result.key === selectedKey) ?? results[0];
   const activeId = active && optionId(active);
@@ -213,6 +230,7 @@ export function CommandPalette({
     <dialog
       ref={dialog}
       className="command-palette"
+      inert={!open}
       aria-labelledby="global-search-title"
       onCancel={(event) => {
         event.preventDefault();
@@ -221,8 +239,10 @@ export function CommandPalette({
       onKeyDown={(event) => {
         // Не передаём клавиши диалога обработчикам фонового экрана.
         event.stopPropagation();
+        // В поле на macOS Ctrl+B и другие Ctrl-сочетания остаются клавишами редактирования текста.
+        if (bridge.platform === 'darwin' && event.ctrlKey && !event.metaKey && event.target === input.current) return;
         const shortcut = matchShortcut(event.nativeEvent);
-        if (shortcut === 'palette' || shortcut === 'search' || shortcut === 'help') {
+        if (shortcut) {
           event.preventDefault();
           dismiss(shortcut === 'palette' ? undefined : shortcut);
         }
@@ -301,9 +321,13 @@ export function CommandPalette({
             </div>
           ))}
         </div>
-        {!results.length && (
+        {(projectLoad !== 'ready' || !results.length) && (
           <p className="command-palette-empty" role="status">
-            Ничего не нашлось. Попробуйте другое название.
+            {projectLoad === 'loading'
+              ? 'Загружаем проекты…'
+              : projectLoad === 'failed'
+                ? 'Не удалось загрузить список проектов.'
+                : 'Ничего не нашлось. Попробуйте другое название.'}
           </p>
         )}
         <footer className="command-palette-help">

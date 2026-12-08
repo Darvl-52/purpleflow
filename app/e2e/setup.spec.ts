@@ -205,3 +205,19 @@ test('«Добавить проект» из боковой панели: мас
   await expect(l.page.locator('.chat-compose textarea')).toBeVisible();
   await expect(l.page.locator('aside').getByRole('button', { name: 'demo', exact: true })).toHaveAttribute('aria-expanded', 'true');
 });
+
+test('дерево проектов обновляется после ручного сохранения без перехода с экрана настроек', async () => {
+  await start({ onboarded: true });
+  await l.app.evaluate(({ dialog }, repo) => {
+    dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [repo] })) as typeof dialog.showOpenDialog;
+  }, box.repo);
+  const { page } = l;
+  await page.getByRole('button', { name: 'Добавить проект', exact: true }).click();
+  await page.getByRole('button', { name: 'Выбрать папку…' }).click();
+  await page.getByRole('button', { name: 'Настроить вручную' }).click();
+  const branch = page.locator('.side-tree').getByRole('button', { name: 'demo', exact: true });
+  await expect(branch).toHaveCount(0);
+  await page.getByRole('button', { name: 'Сохранить для проекта', exact: true }).click();
+  await expect(branch).toBeVisible();
+  await expect(page.getByText('Сохранено для проекта', { exact: true })).toBeVisible();
+});

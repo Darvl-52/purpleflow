@@ -10,8 +10,52 @@
   box-shadow: 0 18px 70px #0007;
   overflow: hidden;
 }
+/* Нативное окно остаётся в верхнем слое, пока затухает, но больше не перехватывает ввод. */
+.command-palette {
+  opacity: 0;
+  transform: translateY(-7px);
+  transition:
+    opacity 140ms var(--ease),
+    transform 140ms var(--ease),
+    display 140ms allow-discrete,
+    overlay 140ms allow-discrete;
+}
+.command-palette[open] {
+  opacity: 1;
+  transform: translateY(0);
+  transition-duration: 180ms;
+}
+.command-palette:not([open]),
+.command-palette:not([open])::backdrop {
+  pointer-events: none;
+}
 .command-palette::backdrop {
-  background: #0008;
+  background-color: transparent;
+  transition:
+    background-color 140ms var(--ease),
+    display 140ms allow-discrete,
+    overlay 140ms allow-discrete;
+}
+.command-palette[open]::backdrop {
+  background-color: #0008;
+  transition-duration: 180ms;
+}
+@starting-style {
+  .command-palette[open] {
+    opacity: 0;
+    transform: translateY(-7px);
+  }
+  .command-palette[open]::backdrop {
+    background-color: transparent;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .command-palette,
+  .command-palette[open],
+  .command-palette::backdrop {
+    transform: none;
+    transition-property: none;
+  }
 }
 .command-palette-body {
   display: flex;

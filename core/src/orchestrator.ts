@@ -297,8 +297,8 @@ export class Orchestrator implements CoreApi {
   suggestMode(task: string) {
     return projects.suggestMode(this.kernel, task);
   }
-  async listProjects() {
-    return projects.listProjects(this.kernel);
+  async listProjects(extraPaths?: string[]) {
+    return projects.listProjects(this.kernel, extraPaths);
   }
   projectOverview(dir: string) {
     return projects.projectOverview(this.kernel, dir);

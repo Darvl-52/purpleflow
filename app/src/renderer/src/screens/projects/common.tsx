@@ -1,4 +1,5 @@
 // Общее для экранов проектов и «Новой задачи»: загрузка и сохранение команд проекта, выбор проекта, режимы работы.
+import { notifyProjectSaved } from '../../lib/projectPaths';
 import type { DetectedProject, ForgeRef, MultiRepo, ProjectConfig, ProjectListItem, RelatedRepo, Workspace } from '@purpleflow/core';
 import { Check, ChevronDown, FolderGit2, FolderOpen, Minus, Plus, Settings2, TriangleAlert } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
@@ -71,7 +72,7 @@ export async function loadProject(dir: string): Promise<LoadedProject> {
     envFiles: det.envFiles,
   };
 }
-export function saveLoaded(
+export async function saveLoaded(
   p: Pick<LoadedProject, 'cmds' | 'notes' | 'workspace' | 'visualNotes' | 'envFiles' | 'quickTest' | 'prepare' | 'related' | 'gitHooks'> & {
     path: string;
     /** Не передан — участники проекта остаются прежними; null — проект снова из одного репозитория. */
@@ -80,7 +81,7 @@ export function saveLoaded(
     forge?: ForgeRef | null;
   },
 ) {
-  return bridge.core.saveProjectConfig(p.path, {
+  const saved = await bridge.core.saveProjectConfig(p.path, {
     setupCommand: p.cmds.setup,
     lintCommand: p.cmds.lint,
     testCommand: p.cmds.test,
@@ -97,6 +98,8 @@ export function saveLoaded(
     notes: { setup: p.notes.setup, lint: p.notes.lint, test: p.notes.test, run: p.notes.run },
     ...(p.multi !== undefined ? { multiRepo: p.multi } : {}),
   });
+  notifyProjectSaved();
+  return saved;
 }
 
 /** Команда, записанная для одного репозитория, — из верхней папки: сначала cd в основной. */
