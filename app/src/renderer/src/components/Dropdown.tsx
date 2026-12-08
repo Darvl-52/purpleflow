@@ -10,6 +10,7 @@ import {
   type ReactNode,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { useCommitOnLeave } from '../lib/useCommitOnLeave';
 import { Check, ChevronDown } from 'lucide-react';
 
 export interface DropOption<T extends string | number = string> {
@@ -347,6 +348,7 @@ export function ComboInput({
     setOpen(true);
   };
 
+  const leave = useCommitOnLeave(() => onCommit?.(value));
   const pick = (o: DropOption<string>) => {
     setOpen(false);
     setTyped(false);
@@ -400,6 +402,7 @@ export function ComboInput({
         aria-controls={visible ? listId : undefined}
         aria-activedescendant={visible && shown[active] ? `${listId}-${active}` : undefined}
         onFocus={(event) => {
+          leave.onFocus();
           showAll();
           event.currentTarget.select();
         }}
@@ -411,6 +414,7 @@ export function ComboInput({
           setOpen(true);
         }}
         onBlur={() => {
+          leave.onBlur();
           if (grouped) setOpen(false);
           onCommit?.(value);
         }}

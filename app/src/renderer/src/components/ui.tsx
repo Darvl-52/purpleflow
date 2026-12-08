@@ -1,6 +1,7 @@
 import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode, TextareaHTMLAttributes } from 'react';
 import { forwardRef, useEffect, useState } from 'react';
 import { liveNumber, settleNumber, type NumberRange } from '../lib/numberDraft';
+import { useCommitOnLeave } from '../lib/useCommitOnLeave';
 import type { RunStatus } from '@purpleflow/core';
 import { STATUS_LABEL } from '../lib/format';
 
@@ -65,6 +66,10 @@ export function NumberInput({
     if (!editing) setText(String(value));
   }, [value, editing]);
   const range = { min, max, fallback };
+  const leave = useCommitOnLeave(() => {
+    const n = settleNumber(text, range);
+    if (commitOnBlur && n !== value) onValue(n);
+  });
   return (
     <Input
       {...rest}
@@ -75,6 +80,7 @@ export function NumberInput({
       value={text}
       onFocus={(e) => {
         setEditing(true);
+        leave.onFocus();
         rest.onFocus?.(e);
       }}
       onChange={(e) => {
@@ -85,6 +91,7 @@ export function NumberInput({
         }
       }}
       onBlur={(e) => {
+        leave.onBlur();
         setEditing(false);
         const n = settleNumber(text, range);
         setText(String(n));

@@ -2,7 +2,7 @@
 // а предлагает включить PurpleSchool или войти в аккаунт.
 import type { AgentKind } from '@purpleflow/core';
 import { X } from 'lucide-react';
-import { useEffect, useState, type ComponentProps } from 'react';
+import { useEffect, useRef, useState, type ComponentProps } from 'react';
 import { createPortal } from 'react-dom';
 import { cleanErr } from '../lib/api';
 import { PROXY_ONLY_BADGE, PROXY_ONLY_TITLE, proxyOnly } from '../lib/models';
@@ -22,6 +22,9 @@ export function ModelInput({
   const viaProxy = Boolean(proxy?.enabled && proxy.hasKey);
   const [gate, setGate] = useState<string | null>(null);
   const blocked = (v: string) => !viaProxy && proxyOnly(props.options, v);
+  // Последнее допустимое значение: к нему вернёмся, если модель по подписке так и не включили.
+  const allowed = useRef(props.value);
+  if (!blocked(props.value)) allowed.current = props.value;
   const available: typeof props.options = [];
   const subscription: typeof props.options = [];
   const availableGroup = agent === 'codex' ? 'Модели Codex' : 'Модели агента';
@@ -44,14 +47,11 @@ export function ModelInput({
       <ComboInput
         {...props}
         options={[...available, ...subscription]}
-        onChange={(v) => {
-          if (blocked(v)) {
-            onCancelEdit?.();
-            setGate(v.trim());
-          } else props.onChange(v);
-        }}
+        // Набранный текст не сбрасываем: модель по подписке проверяем, когда её выбрали — из списка, Enter или уходом с поля.
         onCommit={(v) => {
-          if (!gate && !blocked(v)) props.onCommit?.(v);
+          if (gate) return;
+          if (blocked(v)) setGate(v.trim());
+          else props.onCommit?.(v);
         }}
       />
       {needs && (
@@ -59,7 +59,20 @@ export function ModelInput({
           Для {props.value.trim()} нужен Codex CLI {needs} или новее, у вас {codexVersion}. Обновите: <code>npm i -g @openai/codex</code>
         </p>
       )}
-      {gate && <SubscriptionGate model={gate} onClose={() => setGate(null)} onEnabled={() => apply(gate)} />}
+      {gate && (
+        <SubscriptionGate
+          model={gate}
+          onClose={() => {
+            setGate(null);
+            // Модель не включили — в поле возвращается сохранённое значение.
+            if (blocked(props.value)) {
+              if (onCancelEdit) onCancelEdit();
+              else props.onChange(allowed.current);
+            }
+          }}
+          onEnabled={() => apply(gate)}
+        />
+      )}
     </>
   );
 }

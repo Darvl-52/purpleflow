@@ -254,8 +254,13 @@ test('модели Codex: новые варианты первыми, модел
   await p.keyboard.press('Escape');
   await expect(p.getByRole('dialog', { name: 'Модель по подписке PurpleSchool' })).toBeHidden();
 
+  // Набранное имя модели по подписке не сбрасывается на ходу — диалог открывается при подтверждении.
   await planner.fill('deepseek-v4.1-flas');
   await planner.press('h');
+  await expect(planner).toHaveValue('deepseek-v4.1-flash');
+  await expect(p.getByRole('dialog', { name: 'Модель по подписке PurpleSchool' })).toHaveCount(0);
+  await planner.press('Escape');
+  await planner.press('Enter');
   await p.getByRole('dialog', { name: 'Модель по подписке PurpleSchool' }).getByRole('button', { name: 'Отмена' }).click();
   await expect(planner).toHaveValue('gpt-6.2-astra');
 
