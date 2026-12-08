@@ -1786,6 +1786,75 @@ test('дизайн: агент — сводка стиля экрана, узл�
   }
 });
 
+test('дизайн: design_execute — копия, проверка раскладки и скриншот одним вызовом; упавший скрипт откатан и починен по editId; одна отмена', async () => {
+  const box = makeSandbox();
+  fs.mkdirSync(path.join(box.repo, 'design'));
+  const file = path.join(box.repo, 'design', 'exec.pen');
+  fs.writeFileSync(
+    file,
+    JSON.stringify({
+      version: '2.25',
+      children: [
+        {
+          type: 'frame',
+          id: 'screen',
+          name: 'Экран',
+          x: 0,
+          y: 0,
+          width: 375,
+          height: 300,
+          clip: true,
+          layout: 'vertical',
+          children: [{ type: 'text', id: 'ttl', name: 'Заголовок', content: 'Изображения', fontSize: 22, fill: '#111111' }],
+        },
+      ],
+    }),
+  );
+  const l = await launch(box);
+  const { page } = l;
+  try {
+    await page.getByRole('button', { name: 'Проекты' }).click();
+    await openRepoProject(page);
+    await page.getByRole('button', { name: 'Создать', exact: true }).first().click();
+    await page.getByRole('menuitem', { name: /Дизайн/ }).click();
+    await page
+      .getByRole('list', { name: 'Макеты в проекте' })
+      .getByRole('button', { name: /exec\.pen/ })
+      .click();
+    await expect(page.locator('.design-tree .design-layer-row[data-path="screen"]')).toBeVisible({ timeout: 30_000 });
+    await panel(page, 'Чат');
+    await composer(page).fill('Сделай экран ДИЗАЙН_СКРИПТ');
+    await composer(page).press('Enter');
+    const answer = page.locator('.design-side-chat .chat-msg.is-assistant').last();
+    await expect(answer).toContainText('картинок', { timeout: 30_000 });
+    const said = await answer.innerText();
+    expect(said).toMatch(/Готово: правок 2\. \| Созданы: Экран 3D → \w+, Широкий → \w+ \| 3D/);
+    // Проверка раскладки — числами: дети с размерами и вылезший за обрезающий экран блок.
+    expect(said).toMatch(/«Экран 3D» 375×300 — проблем: 1/);
+    expect(said).toMatch(/«Широкий» 0,\d+ 900×20: частично обрезан родителем «Экран 3D»/);
+    expect(said).toContain('картинок 1');
+    expect(said).toMatch(/Ошибка: Нет узла nope/);
+    expect(said).toMatch(/## Готово: правок 2\.$/m);
+    type N = { id: string; name?: string; x?: number; content?: string; children?: N[] };
+    const copy = async () => (JSON.parse(await onDisk(page, file)) as { children: N[] }).children.find((c) => c.id !== 'screen');
+    await expect.poll(async () => (await copy())?.name).toBe('Сломано');
+    const c = (await copy())!;
+    expect(c.children?.map((x) => x.content ?? x.name)).toEqual(['3D', 'Широкий']);
+    expect(c.x).toBeGreaterThanOrEqual(475);
+    // Скрипт — одна правка: «Отменить правки макета» снимает весь ход агента.
+    await page
+      .locator('.design-side-chat .design-turn')
+      .getByRole('button', { name: /Отменить правки макета/ })
+      .click();
+    await page.getByRole('group', { name: 'Подтвердить откат' }).getByRole('button', { name: 'Откатить' }).click();
+    await expect.poll(async () => (await copy())?.id).toBeUndefined();
+    expect(l.errors).toEqual([]);
+  } finally {
+    await quit(l);
+    box.cleanup();
+  }
+});
+
 test('дизайн: «Собрать дизайн-систему» — агент делает повтор компонентом, копии — экземплярами с их текстами', async () => {
   const box = makeSandbox();
   fs.mkdirSync(path.join(box.repo, 'design'));

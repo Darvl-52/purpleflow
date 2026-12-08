@@ -2,7 +2,15 @@
 // системном промпте к середине хода тонет в контексте. Напоминание в ответе инструмента он видит прямо сейчас.
 
 /** Инструменты, которыми агент изучает макет. Код, токены, сверка и поиск повторов — уже работа, не разведка. */
-const SCOUT = new Set(['design_overview', 'design_tree', 'design_node', 'design_find', 'design_style', 'design_screenshot']);
+const SCOUT = new Set([
+  'design_overview',
+  'design_tree',
+  'design_node',
+  'design_find',
+  'design_style',
+  'design_screenshot',
+  'design_execute',
+]);
 
 /** Сколько вызовов разведки подряд без правок — норма; дальше — напоминание, и снова каждые EVERY. */
 export const SCOUT_LIMIT = 15;

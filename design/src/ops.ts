@@ -180,30 +180,75 @@ function contains(a: RawNode, b: RawNode): boolean {
 }
 
 /**
+ * Применение операций по одной с общим индексом узлов, который правится на месте: вставка добавляет поддерево,
+ * удаление убирает, перенос меняет место. Раньше индекс строился заново после каждой вставки, удаления и переноса —
+ * на большом макете (десятки тысяч узлов) пачка в сотни вставок шла секундами.
+ */
+export class OpApplier {
+  private ix: Map<string, Where>;
+  readonly applied: DesignOp[] = [];
+  /** Обратные — в порядке отмены (последняя правка первой). */
+  readonly inverse: DesignOp[] = [];
+  constructor(private raw: RawPen) {
+    this.ix = index(raw);
+  }
+  has(id: string): boolean {
+    return this.ix.has(id);
+  }
+  /** Узел макета по id (не путь внутри экземпляра), его список-владелец и родитель. */
+  where(id: string): Where | undefined {
+    return this.ix.get(id);
+  }
+  /** Применить одну операцию; возвращает, как она применилась (у вставки — с id новых узлов). */
+  apply(op: DesignOp): DesignOp {
+    let forward: DesignOp = op;
+    const before = op.op === 'remove' ? this.ix.get(op.path.split('/')[0]) : undefined;
+    const inv = applyOne(this.raw, op, (f) => (forward = f), this.ix);
+    if (op.op === 'insert') {
+      const f = forward as Extract<DesignOp, { op: 'insert' }>;
+      const owner = f.parent === null ? this.raw.children : this.ix.get(f.parent)!.node.children!;
+      this.add(owner[f.index!], owner, f.parent);
+    } else if (op.op === 'remove' && before) this.drop(before.node);
+    else if (op.op === 'move') {
+      const w = this.ix.get(op.path)!;
+      const owner = op.parent === null ? this.raw.children : this.ix.get(op.parent)!.node.children!;
+      this.ix.set(op.path, { node: w.node, owner, parent: op.parent });
+    }
+    this.inverse.unshift(inv);
+    this.applied.push(forward);
+    return forward;
+  }
+  /** Откатить всё применённое этим объектом. */
+  rollback(): void {
+    for (const inv of this.inverse) applyOne(this.raw, inv);
+    this.inverse.length = 0;
+    this.applied.length = 0;
+    this.ix = index(this.raw);
+  }
+  private add(n: RawNode, owner: RawNode[], parent: string | null) {
+    if (n.id && !this.ix.has(n.id)) this.ix.set(n.id, { node: n, owner, parent });
+    if (Array.isArray(n.children)) for (const c of n.children) this.add(c, n.children, n.id ?? parent);
+  }
+  private drop(n: RawNode) {
+    if (n.id && this.ix.get(n.id)?.node === n) this.ix.delete(n.id);
+    n.children?.forEach((c) => this.drop(c));
+  }
+}
+
+/**
  * Пачка операций — целиком или никак: ошибка в любой откатывает уже применённые.
  * Возвращает применённые операции и обратные — в порядке применения (для отмены — как есть).
  */
 export function applyOps(raw: RawPen, ops: DesignOp[]): { applied: DesignOp[]; inverse: DesignOp[] } {
-  const inverse: DesignOp[] = [];
-  const applied: DesignOp[] = [];
-  // Индекс узлов — один на пачку: правка свойств, токенов и тем структуру не меняет, перестраиваем только после
-  // вставки, удаления и переноса. Раньше — на каждую операцию: пачка в тысячи правок (перенос токенов в общую
-  // систему на большом макете) шла десятки секунд и вешала окно.
-  let ix: Map<string, Where> | null = null;
+  const a = new OpApplier(raw);
   try {
-    for (const op of ops) {
-      let forward: DesignOp = op;
-      ix ??= index(raw);
-      inverse.unshift(applyOne(raw, op, (f) => (forward = f), ix));
-      if (op.op === 'insert' || op.op === 'remove' || op.op === 'move') ix = null;
-      applied.push(forward);
-    }
+    for (const op of ops) a.apply(op);
   } catch (e) {
-    for (const inv of inverse) applyOne(raw, inv);
+    a.rollback();
     throw e;
   }
   // applied — как применилось на самом деле (с id новых узлов): так же применят и другие копии документа.
-  return { applied, inverse };
+  return { applied: [...a.applied], inverse: [...a.inverse] };
 }
 
 /** Корневые id, которых касается операция: по ним — версии узлов (конфликты при отмене) и подсветка правок. */

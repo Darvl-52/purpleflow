@@ -7,6 +7,7 @@
 // MCP: http://127.0.0.1:<порт>/mcp/<чат>/<ход>/<файл>/<подпись> — путь подписан ключом запуска, ядро строит его
 // само (core/src/designbridge.ts); «ход» — id ответа агента: по нему отменяются все правки этого хода.
 import { ScoutWatch } from './designScout';
+import { patchFailed, rememberFailed, runScript, updateFailed } from './designExec';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -306,6 +307,19 @@ export function applyBatch(file: string, o: { session: string; by: 'human' | 'ag
   const live = load(file);
   if (!o.ops.length) throw new OpError('Пустая пачка');
   const { applied, inverse } = applyOps(live.raw, o.ops);
+  return recordApplied(file, { ...o, applied, inverse });
+}
+
+/**
+ * Записать пачку, уже применённую к макету (скрипт design_execute правит макет по ходу): версия, история, событие
+ * окнам. Одна пачка — одна правка в истории и один ⌘Z.
+ */
+export function recordApplied(
+  file: string,
+  o: { session: string; by: 'human' | 'agent'; turn?: string; applied: DesignOp[]; inverse: DesignOp[] },
+): Batch {
+  const live = load(file);
+  const { applied, inverse } = o;
   live.version++;
   const ids = [...new Set(applied.flatMap(touched))];
   for (const id of ids) live.nodeVersion.set(id, live.version);
@@ -516,6 +530,7 @@ function renderInWindow(req: {
   code?: string;
   compare?: Uint8Array;
   elements?: string;
+  check?: boolean;
 }): Promise<RenderResult> {
   const wc = getWin();
   if (!wc) return Promise.resolve({ ok: false, error: 'Окно PurpleFlow закрыто — нечем отрисовать макет' });
@@ -723,6 +738,27 @@ function codeBody(code: string, format: string, out: string | null): string[] {
 }
 
 export const DESIGN_TOOLS: { name: string; description: string; inputSchema: Json; write?: boolean }[] = [
+  {
+    name: 'design_execute',
+    description: `Главный инструмент: скрипт на JavaScript над макетом — чтение, отбор, правки, проверка и скриншот за ОДИН вызов (каждый вызов — весь контекст заново, поэтому делай за вызов законченный шаг). Все правки скрипта — одна правка в истории; ошибка откатывает все.
+API: Get(path,{depth}) — узел (дети до depth, по умолчанию 2); Get(path,(n,c)=>…,{resolveInstances}) и Get((n,c)=>…) — обход поддерева или всего макета, возвращает не-undefined результаты visitor; c: depth, index, screen, parent, skipChildren(); n.children — id детей. Print(...) — строки в ответ (печатай компактно, строка на узел). Insert(parent|null,node)→id (узел с детьми целиком); Copy(path,parent?,{...свойства, descendants:{id или уникальное имя:{…}}})→id (без parent — рядом; копия компонента — экземпляр); Update(path,props) (null — убрать; путь «экземпляр/узел» — переопределение); Replace(path,node)→id; Move(path,parent,index?); Delete(path); GetVariables(); SetVariables({имя:{type,value}}); MakeComponent(path); Repeats({limit}) и Repeats({of:id}); ToInstances(component,[id]); Style(path) — сводка стиля; FindEmptySpace({width,height},nearId?)→{x,y}; Check([id]) — раскладка числами: размеры детей и что обрезано, вылезло, схлопнулось; TakeScreenshot([id]) — картинка. Check и TakeScreenshot срабатывают после записи правок, до 6 и 4 узлов.
+Переменные без const/let (x = Insert(…)) доступны в следующих вызовах. Упал — исправь правкой: editId из ответа и edits [{find, replace}], скрипт заново не присылай.`,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        input: { type: 'string', description: 'Скрипт. Без комментариев, коротко: циклы и помощники вместо повторов.' },
+        editId: { type: 'string', description: 'id упавшего скрипта из ответа — вместе с edits' },
+        edits: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: { find: { type: 'string' }, replace: { type: 'string' }, all: { type: 'boolean' } },
+            required: ['find', 'replace'],
+          },
+        },
+      },
+    },
+  },
   {
     name: 'design_overview',
     description: 'Макет: фреймы верхнего уровня (id · тип «имя» · размер), компоненты (reusable), переменные. Начинай с него.',
@@ -1204,6 +1240,38 @@ async function callTool(ctx: Ctx, name: string, args: Json) {
       };
       return text(styleDigest(nodeAt(raw, String(args.path)), nameOf));
     }
+    case 'design_execute': {
+      let code: string;
+      const editId = typeof args.editId === 'string' && Array.isArray(args.edits) ? args.editId : undefined;
+      if (editId) code = patchFailed(editId, args.edits as unknown as { find: string; replace: string; all?: boolean }[]);
+      else if (typeof args.input === 'string' && args.input.trim()) code = args.input;
+      else return text('Нужен input — скрипт, или editId с edits — правка упавшего', true);
+      const r = runScript({ raw, code, session: ctx.session, readonly: ctx.readonly });
+      if (!r.ok) {
+        const id = editId ?? rememberFailed(code);
+        if (editId) updateFailed(editId, code);
+        return text(`${r.text}\nЧини правкой: editId "${id}", edits [{find, replace}] — скрипт целиком заново не присылай.`, true);
+      }
+      if (r.applied.length) {
+        const b = recordApplied(ctx.file, { session: ctx.session, by: 'agent', turn: ctx.turn, applied: r.applied, inverse: r.inverse });
+        focus(b.touched, true);
+      }
+      const content: Content[] = [{ type: 'text', text: r.text }];
+      for (const id of r.checks) {
+        const c = await renderInWindow({ file: ctx.file, path: id, scale: 1, format: 'png', check: true });
+        content.push({ type: 'text', text: c.ok ? String((c.info as { report?: string }).report ?? '') : `Проверка ${id}: ${c.error}` });
+      }
+      for (const id of r.shots) {
+        const c = await renderInWindow({ file: ctx.file, path: id, scale: 1, format: 'png', fit: 1024 });
+        if (c.ok)
+          content.push(
+            { type: 'image', data: Buffer.from(c.data).toString('base64'), mimeType: 'image/png' },
+            { type: 'text', text: `${id}: ${c.width}×${c.height}` },
+          );
+        else content.push({ type: 'text', text: `Скриншот ${id}: ${c.error}` });
+      }
+      return { content, wrote: r.applied.length > 0 };
+    }
     case 'design_repeats': {
       if (args.of) {
         const g = findRepeats(raw, { minCopies: 2, limit: 100_000, nested: true }).find((x) =>
@@ -1646,9 +1714,11 @@ async function rpc(ctx: Ctx, m: { id?: number | string; method: string; params?:
         const res = (await callTool(ctx, name, (m.params?.arguments as Json) ?? {})) as {
           content: { type: string; text?: string }[];
           isError?: boolean;
+          wrote?: boolean;
         };
         // Разведка без правок затянулась — напоминание прямо в ответе. Ошибка правки — не правка.
-        const write = (DESIGN_TOOLS.find((t) => t.name === name)?.write ?? false) && !res.isError;
+        const write = ((DESIGN_TOOLS.find((t) => t.name === name)?.write ?? false) || Boolean(res.wrote)) && !res.isError;
+        delete res.wrote;
         const nudge = ctx.readonly ? null : scout.note(`${ctx.session}/${ctx.turn}`, name, write);
         if (nudge) res.content = [...res.content, { type: 'text', text: nudge.trim() }];
         return reply(res);

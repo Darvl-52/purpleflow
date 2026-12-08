@@ -410,6 +410,8 @@ export interface PurpleFlowBridge {
         compare?: Uint8Array;
         /** Сверка по элементам: JSON элементов страницы с data-name (как их собирает pw eval). */
         elements?: string;
+        /** Проверка раскладки узла текстом (Check в design_execute): размеры и что обрезано, вылезло, схлопнулось. */
+        check?: boolean;
         /** Загрузка и версия документа в main («загрузка:версия»): та же, что у прошлого запроса, — макет можно не собирать заново. */
         version?: string;
       }) => void,

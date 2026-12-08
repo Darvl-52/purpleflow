@@ -509,6 +509,36 @@ if (/ДИЗАЙН_СТРАНИЦЫ/.test(prompt)) {
   reply(parts.join(' | '));
 }
 
+// ДИЗАЙН_СКРИПТ: design_execute — копия экрана с правками, проверка раскладки и скриншот одним вызовом; упавший
+// скрипт откатывается и чинится правкой по editId.
+if (/ДИЗАЙН_СКРИПТ/.test(prompt)) {
+  const server = JSON.parse(opt('--mcp-config')).mcpServers['purpleflow-design'];
+  let n = 0;
+  const call = async (args) => {
+    const r = await fetch(server.url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: ++n, method: 'tools/call', params: { name: 'design_execute', arguments: args } }),
+    });
+    const j = await r.json();
+    const c = j.result?.content ?? [];
+    return {
+      text: c
+        .filter((x) => x.type === 'text')
+        .map((x) => x.text)
+        .join(' / '),
+      images: c.filter((x) => x.type === 'image').length,
+    };
+  };
+  const ok = await call({
+    input: `s = Copy('screen', null, {name: 'Экран 3D', descendants: {Заголовок: {content: '3D'}}})\nInsert(s, {type: 'frame', name: 'Широкий', width: 900, height: 20})\nPrint(Get(s, (n) => n.type === 'text' ? n.content : undefined).join(','))\nCheck([s])\nTakeScreenshot([s])`,
+  });
+  const bad = await call({ input: `Update(s, {name: 'Сломано'})\nUpdate('nope', {x: 1})` });
+  const editId = /editId "(\w+)"/.exec(bad.text)?.[1];
+  const fixed = await call({ editId, edits: [{ find: `'nope', {x: 1}`, replace: 's, {width: 375}' }] });
+  reply([ok.text.replace(/\n/g, ' | '), `картинок ${ok.images}`, bad.text.split('\n')[0], fixed.text.split('\n')[0]].join(' ## '));
+}
+
 // ДИЗАЙН_ОБРАЗЕЦ: быстрый старт — сводка стиля экрана, два узла одним вызовом и копия экрана с новым текстом.
 if (/ДИЗАЙН_ОБРАЗЕЦ/.test(prompt)) {
   const cfg = opt('--mcp-config');

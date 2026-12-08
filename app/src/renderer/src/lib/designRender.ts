@@ -3,6 +3,7 @@
 import { exportPng } from '../components/DesignCanvas';
 import { bridge, cleanErr } from './api';
 import { buildDoc, nodeAt } from './designDoc';
+import { layoutReport } from './designCheck';
 import { DesignResources } from './designResources';
 import { exportSvg } from './designSvg';
 import { closeLibs, importsOf, openLibs, type Lib } from './designLibs';
@@ -143,6 +144,18 @@ export function startDesignRenderService(): () => void {
           width: Math.round(node.$.ow),
           height: Math.round(node.$.oh),
           info: { css: r.css, tokens: r.tokens, images: r.images, nodes: r.nodes, truncated: r.truncated },
+        });
+        return;
+      }
+      // Проверка раскладки: числами, без картинки — раскладка уже посчитана.
+      if (req.check) {
+        await bridge.design.reply(req.id, {
+          ok: true,
+          data: new Uint8Array(),
+          mime: 'text/plain',
+          width: Math.round(node.$.w),
+          height: Math.round(node.$.h),
+          info: { report: layoutReport(node) },
         });
         return;
       }
