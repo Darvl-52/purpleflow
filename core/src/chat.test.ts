@@ -1172,6 +1172,10 @@ test('сессия дизайна: новый макет, поиск .pen в п�
   assert.equal(chat.title, 'landing');
   assert.equal(chat.projectPath, repo);
   assert.deepEqual(chat.design, { file });
+  // Уровень рассуждений дизайна — medium, если не выбран; выбранный — как есть, обычный чат — как в CLI.
+  assert.equal(chat.effort, 'medium');
+  assert.equal((await core.createChat({ designFile: file, agent: 'claude', effort: 'high' })).effort, 'high');
+  assert.equal((await core.createChat({ projectPath: repo, agent: 'claude' })).effort, undefined);
   const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'purpleflow-design-out-'));
   fs.writeFileSync(path.join(outside, 'a.pen'), '{}');
   const lone = await core.createChat({ designFile: path.join(outside, 'a.pen'), projectPath: repo, agent: 'claude' });

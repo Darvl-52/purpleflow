@@ -169,6 +169,12 @@ export function getChat(k: Kernel, id: string): { chat: ChatFile; busy: boolean 
   return chat ? { chat, busy: k.chatBusy.has(id) } : null;
 }
 
+/**
+ * Уровень рассуждений новой сессии дизайна, если не выбран: на high модель думала по 20–110 с на шаг, и всё
+ * её рассуждение оставалось в контексте. Для правки макета инструментами хватает medium; в чате его можно поднять.
+ */
+export const DESIGN_EFFORT = 'medium';
+
 export async function createChat(
   k: Kernel,
   o: {
@@ -199,7 +205,7 @@ export async function createChat(
     projectPath,
     agent,
     model: o.model ?? '',
-    effort: effortFor(agent, o.effort),
+    effort: effortFor(agent, o.effort ?? (designFile ? DESIGN_EFFORT : undefined)),
     edits: o.edits ?? true,
     ...((o.edits ?? true) && o.fullAccess ? { fullAccess: true } : {}),
     ...(o.dirs?.length ? { dirs: contextDirs(o.dirs, projectPath) } : {}),
