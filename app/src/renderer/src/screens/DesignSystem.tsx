@@ -1,7 +1,22 @@
 // Вкладка «Система»: токены макета (цвета, числа, шрифты), темы и стили текста. Меняешь значение —
 // меняется весь макет; правки — операциями, одна правка — один ⌘Z.
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { ChevronRight, Component, FolderOpen, FileCode, Library, Link2, Moon, Plus, Search, Trash2, Type, X } from 'lucide-react';
+import {
+  ChevronRight,
+  Component,
+  FolderOpen,
+  FileCode,
+  LayoutGrid,
+  Library,
+  Link2,
+  List,
+  Moon,
+  Plus,
+  Search,
+  Trash2,
+  Type,
+  X,
+} from 'lucide-react';
 import type { DesignOp, PenNode, RawPen } from '@purpleflow/design';
 import { pathOf } from '../lib/designDoc';
 import { groupComponents, matchesQuery } from '../lib/designComponents';
@@ -662,6 +677,32 @@ function useOpenGroups(scope: string, total: number): [(name: string) => boolean
   return [isOpen, toggle];
 }
 
+/** Список или сетка — своё у каждого файла. */
+function useGridView(scope: string): [boolean, (grid: boolean) => void] {
+  const key = `pf.design.componentView:${scope}`;
+  const read = () => {
+    try {
+      return localStorage.getItem(key) === 'grid';
+    } catch {
+      return false;
+    }
+  };
+  const [grid, setGrid] = useState(read);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- другой файл — его вид
+  useEffect(() => setGrid(read()), [key]);
+  return [
+    grid,
+    (next) => {
+      setGrid(next);
+      try {
+        localStorage.setItem(key, next ? 'grid' : 'list');
+      } catch {
+        /* нет места — просто не запомним */
+      }
+    },
+  ];
+}
+
 /**
  * Компоненты файла: превью, имя, сколько экземпляров в макете. Вставить экземпляр — на холст; у компонента макета —
  * ещё «В систему»; у компонента системы — переименовать и удалить (с вопросом: его экземпляры во всех макетах опустеют).
@@ -687,6 +728,7 @@ function ComponentList({
   const [deleting, setDeleting] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [isOpen, toggle] = useOpenGroups(scope, items.length);
+  const [grid, setGrid] = useGridView(scope);
   const entries = useMemo(() => groupComponents(items), [items]);
   const found = query.trim() ? items.filter((c) => matchesQuery(c.name, query)) : null;
   const row = (c: ComponentItem, short = c.name) => (
@@ -751,8 +793,39 @@ function ComponentList({
       </div>
     </li>
   );
+  // Сеткой — только превью и имя: щелчок вставляет экземпляр. Переименовать, удалить, перенести — в списке.
+  const tile = (c: ComponentItem, short = c.name) => (
+    <li key={c.ref} className="ds-comp-tile">
+      <button
+        type="button"
+        aria-label={`Вставить ${c.name}`}
+        title={`${c.name} — вставить · ${c.used ? `в макете: ${c.used}` : 'не используется'}`}
+        onClick={() => api.insert(c.ref)}
+      >
+        <ComponentThumb make={() => api.thumb(c, fromSystem)} version={api.version} />
+        <span className="ds-comp-tile-name">{short}</span>
+      </button>
+    </li>
+  );
+  const item = grid ? tile : row;
+  const listClass = `ds-comps${grid ? ' is-grid' : ''}`;
   return (
-    <DsGroup title={`${title}${items.length ? ` · ${items.length}` : ''}`}>
+    <DsGroup
+      title={`${title}${items.length ? ` · ${items.length}` : ''}`}
+      action={
+        items.length > 0 && (
+          <button
+            type="button"
+            className="insp-icon-btn"
+            aria-label={grid ? `Списком: ${title}` : `Сеткой: ${title}`}
+            title={grid ? 'Списком — с переименованием и удалением' : 'Сеткой — плотнее, для иконок'}
+            onClick={() => setGrid(!grid)}
+          >
+            {grid ? <List size={13} /> : <LayoutGrid size={13} />}
+          </button>
+        )
+      }
+    >
       {items.length === 0 ? (
         <p className="ds-note">
           Пока нет. Выберите блок на холсте и в свойствах нажмите «В общую систему» — он станет компонентом для всех макетов папки.
@@ -775,15 +848,15 @@ function ComponentList({
           )}
           {found ? (
             found.length ? (
-              <ul className="ds-comps">{found.map((c) => row(c))}</ul>
+              <ul className={listClass}>{found.map((c) => item(c))}</ul>
             ) : (
               <p className="ds-note">Ничего не нашлось.</p>
             )
           ) : (
-            <ul className="ds-comps">
+            <ul className={listClass}>
               {entries.map((e) =>
                 e.kind === 'item' ? (
-                  row(e.item)
+                  item(e.item)
                 ) : (
                   <li key={`group:${e.name}`} className="ds-comp-group">
                     <button type="button" className="ds-comp-group-head" aria-expanded={isOpen(e.name)} onClick={() => toggle(e.name)}>
@@ -791,7 +864,7 @@ function ComponentList({
                       <span>{e.name}</span>
                       <span className="ds-comp-count">{e.items.length}</span>
                     </button>
-                    {isOpen(e.name) && <ul className="ds-comps">{e.items.map((g) => row(g.item, g.short))}</ul>}
+                    {isOpen(e.name) && <ul className={listClass}>{e.items.map((g) => item(g.item, g.short))}</ul>}
                   </li>
                 ),
               )}

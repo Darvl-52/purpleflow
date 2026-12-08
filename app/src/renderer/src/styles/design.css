@@ -2015,6 +2015,43 @@ body.is-scrubbing {
 .ds-comp-group > .ds-comps {
   padding-left: 12px;
 }
+.ds-comps.is-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(68px, 1fr));
+  gap: 6px;
+}
+.ds-comps.is-grid > .ds-comp-group {
+  grid-column: 1 / -1;
+}
+.ds-comp-tile > button {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  align-items: stretch;
+  width: 100%;
+  padding: 4px;
+  border-radius: 10px;
+  background: var(--bg-3);
+  text-align: center;
+}
+.ds-comp-tile > button:hover {
+  box-shadow: inset 0 0 0 1px var(--line-2);
+}
+.ds-comp-tile > button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.ds-comp-tile .ds-comp-thumb {
+  width: 100%;
+  height: 52px;
+}
+.ds-comp-tile-name {
+  overflow: hidden;
+  color: var(--text-2);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 @media (prefers-reduced-motion: reduce) {
   .ds-comp-chevron {
     transition: none;

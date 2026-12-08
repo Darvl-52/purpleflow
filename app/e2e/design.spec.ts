@@ -657,6 +657,21 @@ test('дизайн: компоненты системы — группы по п
             ?.name,
       )
       .toBe('Button/Main');
+
+    // Сеткой: те же группы (свёрнутая — свёрнута), щелчок по плитке вставляет экземпляр; вид помнится.
+    await page.getByRole('button', { name: 'Сеткой: Компоненты системы' }).click();
+    await expect(page.locator('.ds-comp-tile')).toHaveCount(5);
+    await heads.first().click();
+    await expect(page.locator('.ds-comp-tile')).toHaveCount(8);
+    await expect(page.locator('.ds-comp-tile-name')).toContainText(['Icon Star', 'Logo+labels', 'Чат']);
+    if (process.env.PF_SHOT) await page.screenshot({ path: `${process.env.PF_SHOT}-grid.png` });
+    await page.getByRole('button', { name: 'Вставить Icon Star' }).click();
+    await expect.poll(async () => (await onDisk(page, file)).includes('"ds:star1"')).toBe(true);
+    await panel(page, 'Слои');
+    await panel(page, 'Система');
+    await expect(page.locator('.ds-comp-tile')).toHaveCount(8);
+    await page.getByRole('button', { name: 'Списком: Компоненты системы' }).click();
+    await expect(page.locator('.ds-comp-tile')).toHaveCount(0);
     expect(l.errors).toEqual([]);
   } finally {
     await quit(l);
