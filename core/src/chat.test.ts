@@ -8,7 +8,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { Orchestrator } from './orchestrator.js';
 import { setChatWebBridge } from './webbridge.js';
-import { COMPACT_STUCK, cleanTitle, compactWatch, wantsImage } from './services/chat.js';
+import { COMPACT_STUCK, DESIGN_COMPACT_AT, cleanTitle, compactWatch, needsCompact, wantsImage } from './services/chat.js';
 import { run } from './proc.js';
 import { REF_TTL_MS, uploadRefs, type RefCacheEntry } from './services/mediarefs.js';
 import type { CoreSettings } from './types.js';
@@ -1192,4 +1192,22 @@ test('сессия дизайна: новый макет, поиск .pen в п�
   await untilIdle(core, lone.id);
   assert.equal(calls.at(-1)!.cwd, outside);
   assert.match(calls.at(-1)!.systemPrompt ?? '', /Сессия дизайна[\s\S]*a\.pen/);
+});
+
+test('чат: сессию «Дизайна» сжимаем перед ходом, когда последний ответ оставил контекст больше порога', () => {
+  const big = DESIGN_COMPACT_AT + 1;
+  const chat = (over: object, ...ctx: (number | undefined)[]) =>
+    ({
+      agent: 'claude',
+      session: { agent: 'claude', id: 's' },
+      design: { file: '/x/a.pen' },
+      messages: ctx.map((c) => ({ role: 'assistant', info: c === undefined ? undefined : { context: c } })),
+      ...over,
+    }) as unknown as Parameters<typeof needsCompact>[0];
+  assert.equal(needsCompact(chat({}, big)), true);
+  assert.equal(needsCompact(chat({}, DESIGN_COMPACT_AT)), false);
+  // После сжатия у ответа числа может не быть — смотрим только последний ответ, повторно не сжимаем.
+  assert.equal(needsCompact(chat({}, big, undefined)), false);
+  assert.equal(needsCompact(chat({ design: undefined }, big)), false, 'обычный чат — нет');
+  assert.equal(needsCompact(chat({ agent: 'codex', session: { agent: 'codex', id: 's' } }, big)), false, 'codex сжимает сам');
 });

@@ -27,7 +27,7 @@ export interface ExecResult {
 }
 
 /** Сколько знаков вывода Print отдавать агенту: больше — обрезаем с подсказкой печатать короче. */
-const PRINT_LIMIT = 20_000;
+const PRINT_LIMIT = 8_000;
 /** Сколько секунд может идти скрипт. */
 const TIMEOUT_MS = 15_000;
 
@@ -83,9 +83,12 @@ const BOOT = `(function (bridge) {
     return res;
   };
   globalThis.Get = (x, y, z) => {
-    if (typeof x === 'function') return walk(call('$walk', [null, y || {}]), x);
+    if (typeof x === 'function') {
+      const { path, ...rest } = y || {};
+      return walk(call('$walk', [path === undefined ? null : path, rest]), x);
+    }
     if (typeof y === 'function') return walk(call('$walk', [x, z || {}]), y);
-    return call('Get', [x, y || {}]);
+    return call('Get', [x, typeof y === 'number' ? { depth: y } : y || {}]);
   };
 })`;
 
@@ -218,6 +221,12 @@ export function runScript(o: { raw: RawPen; code: string; session: string; reado
     return res;
   };
 
+  /** Незнакомый параметр — ошибка, а не тихий обход всего макета: такой промах стоил вызова и тысяч знаков вывода. */
+  const known = (opts: Json, keys: string[], how: string) => {
+    const bad = Object.keys(opts ?? {}).filter((k) => !keys.includes(k));
+    if (bad.length) throw new OpError(`Get: нет параметра ${bad.join(', ')} — ${how}`);
+  };
+
   const api = {
     /** Печать в ответ: строки как есть, остальное — JSON. */
     Print: (...args: unknown[]) => {
@@ -231,6 +240,7 @@ export function runScript(o: { raw: RawPen; code: string; session: string; reado
     },
     /** Обход для Get с visitor: весь макет (path null) или поддерево. */
     $walk: (path: unknown, opts: Json = {}) => {
+      known(opts, ['resolveInstances'], 'Get с visitor: Get(path, (n, c) => …, {resolveInstances}) или Get((n, c) => …, {path})');
       if (path === null || path === undefined)
         return flat(
           raw.children.map((n) => ({ n, screen: null })),
@@ -244,7 +254,10 @@ export function runScript(o: { raw: RawPen; code: string; session: string; reado
       return flat([{ n: p.includes('/') ? n : { ...n, id: p }, screen }], opts);
     },
     /** Узел с детьми до depth (по умолчанию 2; глубже — «…N»). */
-    Get: (path: unknown, opts: Json = {}) => snapshot(resolve(target(path, 'Get')), typeof opts.depth === 'number' ? opts.depth : 2),
+    Get: (path: unknown, opts: Json = {}) => (
+      known(opts, ['depth'], 'Get(path, {depth}) или Get(path, depth)'),
+      snapshot(resolve(target(path, 'Get')), typeof opts.depth === 'number' ? opts.depth : 2)
+    ),
     Insert: (parent: unknown, node: RawNode): string => {
       if (!node || typeof node !== 'object' || typeof node.type !== 'string') throw new OpError('Insert: узел — объект с type');
       const f = write({ op: 'insert', parent: parentOf(parent), node: structuredClone(node) }) as Extract<DesignOp, { op: 'insert' }>;

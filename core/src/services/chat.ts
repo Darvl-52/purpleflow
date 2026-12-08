@@ -486,6 +486,21 @@ export async function compactChat(k: Kernel, id: string): Promise<void> {
   await drive(k, chat, true);
 }
 
+/**
+ * С какого контекста сессию «Дизайна» сжимать перед следующим сообщением. Каждый шаг агента — весь контекст заново:
+ * на 250 тыс. токенов шаг шёл ~27 с против ~5 с в начале, а пауза дольше жизни кэша (5 минут) пересылала его целиком.
+ * Дизайн копит контекст быстро — скриншоты и ответы инструментов; окно в 1 млн токенов само сжатие не запустит.
+ */
+export const DESIGN_COMPACT_AT = 120_000;
+
+/** Сжать перед ходом: сессия «Дизайна» у claude, и последний ответ оставил контекст больше порога. */
+export function needsCompact(chat: ChatFile): boolean {
+  if (!chat.design || chat.agent !== 'claude' || chat.session?.agent !== 'claude') return false;
+  // Последний ответ, а не последний с числом: у ответа-сжатия числа может не быть — иначе сжимали бы каждый ход.
+  const last = [...chat.messages].reverse().find((m) => m.role === 'assistant' && !m.queued);
+  return (last?.info?.context ?? 0) > DESIGN_COMPACT_AT;
+}
+
 /** Ходы чата, пока есть очередь; compact — сначала сжать контекст. */
 async function drive(k: Kernel, chat: ChatFile, compact = false): Promise<void> {
   const id = chat.id;
@@ -498,6 +513,7 @@ async function drive(k: Kernel, chat: ChatFile, compact = false): Promise<void> 
     for (;;) {
       const next = chat.messages.find((m) => m.queued);
       if (!next || !liveOf(k).has(id)) break;
+      if (needsCompact(chat)) await turn(k, chat, [], true);
       await turn(k, chat, [next]);
     }
   } finally {

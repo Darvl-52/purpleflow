@@ -74,6 +74,18 @@ test('execute: ошибка — строка и откат всех правок
   assert.throws(() => patchFailed(id, [{ find: 'Update', replace: 'Set' }]), /встречается 2 раз/);
 });
 
+test('execute: Get — обход с {path} и глубина числом; незнакомый параметр — ошибка, а не обход всего макета', () => {
+  const raw = mock();
+  const r = run(raw, "Print(Get((n) => n.type === 'text' ? n.id : undefined, {path: 'card'}).join(','))\nPrint(Get('home', 0).children)");
+  assert.ok(r.ok, r.text);
+  assert.match(r.text, /^cap$/m);
+  assert.match(r.text, /^…2$/m);
+  const bad = run(raw, "Get((n) => n.id, {pat: 'card'})");
+  assert.ok(!bad.ok);
+  assert.match(bad.text, /нет параметра pat/);
+  assert.match(run(raw, "Get('home', {deep: 1})").text, /нет параметра deep/);
+});
+
 test('execute: x = … переживает вызов, const — нет и не мешает повторному объявлению', () => {
   const raw = mock();
   assert.equal(run(raw, `const a = 1\nscreenId = Insert(null, {type: 'frame', name: 'Новый', width: 375, height: 600})`).ok, true);
