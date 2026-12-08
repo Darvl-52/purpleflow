@@ -8,9 +8,13 @@
 // месте, а не строится заново на каждую вставку, — на макете в десятки тысяч узлов это и делает скрипт быстрым.
 import vm from 'node:vm';
 import { makeComponentOps } from '../../../design/src/components';
+import { prepareDocument } from '../../../design/src/document';
+import type { TextMeasurer } from '../../../design/src/host';
+import { layoutDocument } from '../../../design/src/layout';
 import { styleDigest } from '../../../design/src/inspect';
 import { newId, OpApplier, OpError, type DesignOp, type RawNode, type RawPen } from '../../../design/src/ops';
 import { findRepeats, replaceWithInstanceOps } from '../../../design/src/repeats';
+import type { PenNode } from '../../../design/src/types';
 
 type Json = Record<string, unknown>;
 
@@ -28,6 +32,30 @@ export interface ExecResult {
 
 /** Сколько знаков вывода Print отдавать агенту: больше — обрезаем с подсказкой печатать короче. */
 const PRINT_LIMIT = 8_000;
+
+/**
+ * Текст для c.bounds — на глаз: холста в главном процессе нет. Рамки фреймов и картинок точные; размер того,
+ * что подстраивается под текст (fit_content), — приблизительный. Точно — Check.
+ */
+const roughText: TextMeasurer = {
+  width: (font, ls, t) => t.length * (Number(/([\d.]+)px/.exec(font)?.[1] ?? 14) * 0.55 + ls),
+  metrics: (font) => {
+    const px = Number(/([\d.]+)px/.exec(font)?.[1] ?? 14);
+    return { asc: px * 0.8, desc: px * 0.2 };
+  },
+};
+
+/** Адрес узла раскладки как у операций: внутри экземпляра — «экземпляр/узел» (как pathOf в designCheck). */
+function layoutPath(n: PenNode): string {
+  const chain: PenNode[] = [];
+  for (let p: PenNode | null = n; p; p = p.$.parent) chain.unshift(p);
+  const inst = chain.findIndex((p) => p.$.component);
+  if (inst < 0 || chain[inst] === n) return n.id ?? '';
+  return chain
+    .slice(inst)
+    .map((p) => p.id)
+    .join('/');
+}
 /** Сколько секунд может идти скрипт. */
 const TIMEOUT_MS = 15_000;
 
@@ -74,7 +102,7 @@ const BOOT = `(function (bridge) {
     for (let k = 0; k < list.length; ) {
       const it = list[k];
       let skip = false;
-      const c = { node: it.n, depth: it.d, index: it.i, screen: it.s, parent: it.p >= 0 ? ctxs[it.p] : undefined, skipChildren() { skip = true; } };
+      const c = { node: it.n, depth: it.d, index: it.i, screen: it.s, parent: it.p >= 0 ? ctxs[it.p] : undefined, skipChildren() { skip = true; }, get bounds() { return call('$bounds', [it.n.id]); } };
       ctxs[k] = c;
       const r = fn(it.n, c);
       if (r !== undefined) res.push(r);
@@ -142,8 +170,11 @@ export function runScript(o: { raw: RawPen; code: string; session: string; reado
   const checks: string[] = [];
   const warnings: string[] = [];
 
+  // Раскладка для c.bounds: считается при первом вопросе (~0,2 с на 50 тыс. узлов) и заново после правок.
+  let laid: Map<string, PenNode> | null = null;
   const write = (op: DesignOp): DesignOp => {
     if (o.readonly) throw new OpError('Макет здесь только для чтения: правят его в сессии «Дизайн»');
+    laid = null;
     return a.apply(op);
   };
   const target = (p: unknown, what: string): string => {
@@ -238,19 +269,48 @@ export function runScript(o: { raw: RawPen; code: string; session: string; reado
         out.push(`… вывод обрезан на ${PRINT_LIMIT} знаках — печатай короче: одна строка на узел, только нужные поля`);
       } else out.push(line);
     },
+    /** c.bounds в обходе: место на холсте и размер узла после раскладки; null — узел не нарисован. */
+    $bounds: (path: unknown) => {
+      if (!laid) {
+        const doc = prepareDocument(raw as unknown as Parameters<typeof prepareDocument>[0]);
+        layoutDocument(doc, { measurer: roughText });
+        const map = new Map<string, PenNode>();
+        const add = (n: PenNode) => {
+          const k = layoutPath(n);
+          if (k && !map.has(k)) map.set(k, n);
+          for (const c of n.children ?? []) add(c);
+        };
+        for (const n of doc.children) add(n);
+        laid = map;
+      }
+      const n = laid.get(String(path));
+      if (!n) return null;
+      const r = (v: number) => Math.round(v * 10) / 10;
+      return { x: r(n.$.ax), y: r(n.$.ay), width: r(n.$.w), height: r(n.$.h) };
+    },
     /** Обход для Get с visitor: весь макет (path null) или поддерево. */
     $walk: (path: unknown, opts: Json = {}) => {
       known(opts, ['resolveInstances'], 'Get с visitor: Get(path, (n, c) => …, {resolveInstances}) или Get((n, c) => …, {path})');
+      // Страница (формат 2.26) для обхода прозрачна: глубина 0 и c.screen — экраны на ней, как в файле без страниц.
+      const screens = (list: RawNode[]) => list.flatMap((n) => (n.type === 'page' ? (n.children ?? []) : [n]));
       if (path === null || path === undefined)
         return flat(
-          raw.children.map((n) => ({ n, screen: null })),
+          screens(raw.children).map((n) => ({ n, screen: null })),
           opts,
         );
       const p = target(path, 'Get');
       const n = p.includes('/') ? resolve(p) : a.where(p)?.node;
       if (!n) throw new OpError(`Нет узла ${p}`);
+      if (n.type === 'page')
+        return flat(
+          (n.children ?? []).map((k) => ({ n: k, screen: null })),
+          opts,
+        );
       let screen: string | null = null;
-      for (let q = a.where(p.split('/')[0])?.parent ?? null; q; q = a.where(q)?.parent ?? null) screen = q;
+      for (let q = a.where(p.split('/')[0])?.parent ?? null; q; q = a.where(q)?.parent ?? null) {
+        if (a.where(q)?.node.type === 'page') break;
+        screen = q;
+      }
       return flat([{ n: p.includes('/') ? n : { ...n, id: p }, screen }], opts);
     },
     /** Узел с детьми до depth (по умолчанию 2; глубже — «…N»). */

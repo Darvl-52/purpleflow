@@ -86,6 +86,32 @@ test('execute: Get — обход с {path} и глубина числом; не
   assert.match(run(raw, "Get('home', {deep: 1})").text, /нет параметра deep/);
 });
 
+test('execute: c.bounds — место на холсте после раскладки, внутри экземпляра тоже; после правки — заново', () => {
+  const raw = mock();
+  raw.children.push({ type: 'ref', id: 'b1', ref: 'btn', x: 500, y: 40 } as RawNode);
+  const r = run(
+    raw,
+    "const b = (id) => JSON.stringify(Get(id, (n, c) => n.id === id ? c.bounds : undefined)[0])\nPrint(b('home'))\nPrint(Get((n, c) => n.id === 'b1/lbl' ? c.bounds.x : undefined, {resolveInstances: true})[0])\nUpdate('home', {x: 40})\nPrint(b('home'))",
+  );
+  assert.ok(r.ok, r.text);
+  assert.match(r.text, /^\{"x":0,"y":0,"width":375,"height":800\}$/m);
+  assert.match(r.text, /^5\d\d(\.\d)?$/m, 'подпись в экземпляре — правее 500');
+  assert.match(r.text, /^\{"x":40,"y":0,"width":375,"height":800\}$/m);
+});
+
+test('execute: формат со страницами — страница для обхода прозрачна: глубина 0 и c.screen — экраны', () => {
+  const m = mock();
+  const raw = { ...m, version: '2.26', children: [{ type: 'page', id: 'p1', name: 'Page 1', children: m.children }] } as unknown as RawPen;
+  const r = run(
+    raw,
+    "Print(Get((n, c) => c.depth === 0 ? n.id + '@' + c.bounds.x : undefined).join(','))\nPrint(Get('cap', (n, c) => c.screen)[0])\nPrint(Get('p1', (n, c) => c.depth === 0 ? n.id : undefined).join(','))",
+  );
+  assert.ok(r.ok, r.text);
+  assert.match(r.text, /^home@0,btn@0$/m);
+  assert.match(r.text, /^home$/m);
+  assert.match(r.text, /^home,btn$/m);
+});
+
 test('execute: x = … переживает вызов, const — нет и не мешает повторному объявлению', () => {
   const raw = mock();
   assert.equal(run(raw, `const a = 1\nscreenId = Insert(null, {type: 'frame', name: 'Новый', width: 375, height: 600})`).ok, true);
