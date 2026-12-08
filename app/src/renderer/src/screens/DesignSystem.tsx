@@ -1,7 +1,7 @@
 // Вкладка «Система»: токены макета (цвета, числа, шрифты), темы и стили текста. Меняешь значение —
 // меняется весь макет; правки — операциями, одна правка — один ⌘Z.
-import { useMemo, useState, type ReactNode } from 'react';
-import { FolderOpen, FileCode, Library, Link2, Moon, Plus, Trash2, Type, X } from 'lucide-react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Component, FolderOpen, FileCode, Library, Link2, Moon, Plus, Trash2, Type, X } from 'lucide-react';
 import type { DesignOp, PenNode, RawPen } from '@purpleflow/design';
 import { pathOf } from '../lib/designDoc';
 import {
@@ -24,6 +24,15 @@ import {
 } from '../lib/designTokens';
 import { ColorField, NumField, TextField } from './DesignInspector';
 import { DesignLint } from './DesignLint';
+
+/** Компонент для списка: id в своём файле, ref — как на него ссылается макет («ds:id» у системы). */
+export interface ComponentItem {
+  id: string;
+  ref: string;
+  name: string;
+  /** Экземпляров в этом макете. */
+  used: number;
+}
 
 const DEFAULTS: Record<TokenType, unknown> = { color: '#8A74EE', number: 16, string: 'Inter', boolean: true };
 const GROUPS: { type: TokenType; title: string; add: string; base: string }[] = [
@@ -306,7 +315,17 @@ export function DesignSystem({
   frame,
   onSelect,
   onExportTokens,
+  components,
 }: {
+  /** Компоненты общей системы и макета: превью, вставка экземпляра, перенос в систему. */
+  components?: {
+    system: ComponentItem[];
+    local: ComponentItem[];
+    version: unknown;
+    thumb: (c: ComponentItem, fromSystem: boolean) => Promise<Uint8Array | null>;
+    insert: (ref: string) => void;
+    toSystem: (id: string) => void;
+  };
   /** Выгрузить токены для кода (CSS-переменные, тема Tailwind, JSON). */
   onExportTokens: (format: 'css' | 'tailwind' | 'json') => void;
   /** Библиотеки макета по псевдониму — для проверки. */
@@ -365,6 +384,26 @@ export function DesignSystem({
             </button>
           </div>
         </div>
+      )}
+      {components && (library || components.local.length > 0) && (
+        <ComponentList
+          title={library ? 'Компоненты системы' : 'Компоненты макета'}
+          items={library ? components.system : components.local}
+          fromSystem={Boolean(library)}
+          api={components}
+          library={library}
+          onSelect={onSelect}
+        />
+      )}
+      {components && library && components.local.length > 0 && (
+        <ComponentList
+          title="Компоненты только этого макета"
+          items={components.local}
+          fromSystem={false}
+          api={components}
+          library={library}
+          onSelect={onSelect}
+        />
       )}
       <TokensExport onExport={onExportTokens} />
       <DesignLint mock={mock} imports={imports} version={version} frame={frame} commit={commit} library={library} onSelect={onSelect} />
@@ -534,5 +573,119 @@ function LibraryRow({ file, onDetach }: { file: string; onDetach: () => void }) 
         </button>
       )}
     </div>
+  );
+}
+
+/** Превью компонента: рисуется по запросу, с каждой правкой — заново. */
+function ComponentThumb({ make, version }: { make: () => Promise<Uint8Array | null>; version: unknown }) {
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    let alive = true;
+    let made: string | null = null;
+    void make()
+      .then((data) => {
+        if (!alive || !data) return;
+        made = URL.createObjectURL(new Blob([data as BlobPart], { type: 'image/png' }));
+        setUrl(made);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+      if (made) URL.revokeObjectURL(made);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- перерисовываем по признаку правки, а не по новой функции
+  }, [version]);
+  return <span className="ds-comp-thumb">{url ? <img src={url} alt="" draggable={false} /> : <Component size={16} />}</span>;
+}
+
+/**
+ * Компоненты файла: превью, имя, сколько экземпляров в макете. Вставить экземпляр — на холст; у компонента макета —
+ * ещё «В систему»; у компонента системы — переименовать и удалить (с вопросом: его экземпляры во всех макетах опустеют).
+ */
+function ComponentList({
+  title,
+  items,
+  fromSystem,
+  api,
+  library,
+  onSelect,
+}: {
+  title: string;
+  items: ComponentItem[];
+  fromSystem: boolean;
+  api: NonNullable<Parameters<typeof DesignSystem>[0]['components']>;
+  library: { commit: (ops: DesignOp[]) => void } | null;
+  onSelect: (path: string) => void;
+}) {
+  const [deleting, setDeleting] = useState<string | null>(null);
+  return (
+    <DsGroup title={`${title}${items.length ? ` · ${items.length}` : ''}`}>
+      {items.length === 0 ? (
+        <p className="ds-note">
+          Пока нет. Выберите блок на холсте и в свойствах нажмите «В общую систему» — он станет компонентом для всех макетов папки.
+        </p>
+      ) : (
+        <ul className="ds-comps">
+          {items.map((c) => (
+            <li key={c.ref} className="ds-comp">
+              <ComponentThumb make={() => api.thumb(c, fromSystem)} version={api.version} />
+              <div className="ds-comp-main">
+                {fromSystem ? (
+                  <TextField
+                    label={`Имя компонента ${c.name}`}
+                    value={c.name}
+                    onCommit={(v) => v.trim() && v !== c.name && library?.commit([{ op: 'set', path: c.id, props: { name: v.trim() } }])}
+                  />
+                ) : (
+                  <button type="button" className="ds-comp-name" title="Показать на холсте" onClick={() => onSelect(c.id)}>
+                    {c.name}
+                  </button>
+                )}
+                <span className="ds-comp-used">{c.used ? `В макете: ${c.used}` : 'Не используется'}</span>
+              </div>
+              <div className="ds-comp-actions">
+                <button type="button" className="ds-link" aria-label={`Вставить ${c.name}`} onClick={() => api.insert(c.ref)}>
+                  Вставить
+                </button>
+                {!fromSystem && library && (
+                  <button type="button" className="ds-link" aria-label={`В систему: ${c.name}`} onClick={() => api.toSystem(c.id)}>
+                    В систему
+                  </button>
+                )}
+                {fromSystem &&
+                  (deleting === c.ref ? (
+                    <span className="ds-lib-ask" role="group" aria-label={`Удалить компонент ${c.name}`}>
+                      <button
+                        type="button"
+                        className="ds-link is-danger"
+                        title="Экземпляры во всех макетах, где он стоит, станут пустыми рамками"
+                        onClick={() => {
+                          setDeleting(null);
+                          library?.commit([{ op: 'remove', path: c.id }]);
+                        }}
+                      >
+                        Удалить
+                      </button>
+                      <button type="button" className="ds-link" onClick={() => setDeleting(null)}>
+                        Нет
+                      </button>
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      className="insp-icon-btn"
+                      aria-label={`Удалить компонент ${c.name}`}
+                      title={c.used ? `В этом макете экземпляров: ${c.used} — они станут пустыми рамками` : 'Удалить компонент'}
+                      onClick={() => setDeleting(c.ref)}
+                    >
+                      <Trash2 size={13} />
+                    </button>
+                  ))}
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </DsGroup>
   );
 }

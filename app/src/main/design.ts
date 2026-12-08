@@ -17,6 +17,7 @@ import { tokenSet, tokensCss, tokensJson, tokensTailwind } from '../../../design
 import { ELEMENTS_SNIPPET, type ElementsResult } from '../../../design/src/compareElements';
 import type { PenFile } from '../../../design/src/types';
 import { normalizePen, pagesOf } from '../../../design/src/pages';
+import { detachOps, instanceNode, makeComponentOps, toLibraryOps, unmakeComponentOps } from '../../../design/src/components';
 import { applyOps, OpError, penFormat, stringifyPen, touched, type DesignOp, type RawNode, type RawPen } from '../../../design/src/ops';
 
 export interface Batch {
@@ -850,6 +851,26 @@ export const DESIGN_TOOLS: { name: string; description: string; inputSchema: Jso
     },
   },
   {
+    name: 'design_component',
+    write: true,
+    description:
+      'Компоненты. action: "make" — сделать узел path компонентом (reusable: копии ставь его экземплярами); "unmake" — перестать быть компонентом (только если экземпляров нет); "detach" — экземпляр path превратить в обычную копию (связь с компонентом пропадёт); "to_library" — перенести блок path в общую систему (library — её псевдоним, по умолчанию первая подключённая): в системе появится компонент, в макете на месте блока — его экземпляр, свои токены блока переедут вместе с ним, экземпляры компонента макета перейдут на систему; "instance" — вставить экземпляр компонента component («id» своего, «ds:id» из системы) в parent (null — верхний уровень, тогда x, y) на позицию index.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['make', 'unmake', 'detach', 'to_library', 'instance'] },
+        path: pathProp,
+        component: { type: 'string' },
+        parent: { type: ['string', 'null'] },
+        index: { type: 'number' },
+        x: { type: 'number' },
+        y: { type: 'number' },
+        library: { type: 'string' },
+      },
+      required: ['action'],
+    },
+  },
+  {
     name: 'design_check',
     description:
       'Сверить страницу с макетом одним вызовом: откроет url в скрытом окне ровно в ширину фрейма (анимации выключены, страница прокручена для ленивой подгрузки), снимет её целиком, соберёт элементы с data-name и сверит — пиксели и расхождения по блокам, как design_compare. Несколько разрешений сразу — checks: [{path: фрейм десктопа, url}, {path: фрейм мобилки, url}] (до 4). Настраивать окно, скриншот и eval самому не нужно. url — адрес приложения (app_start вернёт его), со страницей: http://localhost:5173/flow.',
@@ -1023,6 +1044,7 @@ async function callTool(ctx: Ctx, name: string, args: Json) {
     );
   else if (name === 'design_insert') focus([args.parent], true);
   else if (name === 'design_remove' && Array.isArray(args.paths)) focus(args.paths, true);
+  else if (name === 'design_component') focus([args.path ?? args.parent], true);
   switch (name) {
     case 'design_overview': {
       const comps: string[] = [];
@@ -1158,6 +1180,46 @@ async function callTool(ctx: Ctx, name: string, args: Json) {
     case 'design_remove': {
       const paths = Array.isArray(args.paths) ? args.paths.map(String) : [];
       return write(paths.map((p) => ({ op: 'remove', path: p })));
+    }
+    case 'design_component': {
+      const p = String(args.path ?? '');
+      switch (String(args.action)) {
+        case 'make':
+        case 'unmake': {
+          const ops = args.action === 'make' ? makeComponentOps(raw, p) : unmakeComponentOps(raw, p);
+          return ops.length ? write(ops) : text(args.action === 'make' ? `${p} уже компонент` : `${p} и так не компонент`);
+        }
+        case 'detach':
+          return write(detachOps(raw, p, importsRaw() as unknown as Record<string, RawPen>));
+        case 'instance': {
+          const ref = String(args.component ?? '');
+          if (!ref) return text('Укажи component: «id» своего компонента или «ds:id» из общей системы', true);
+          const parent = args.parent === undefined || args.parent === null ? null : String(args.parent);
+          const at = typeof args.x === 'number' && typeof args.y === 'number' ? { x: args.x, y: args.y } : undefined;
+          return write([
+            { op: 'insert', parent, index: typeof args.index === 'number' ? args.index : undefined, node: instanceNode(ref, at) },
+          ]);
+        }
+        case 'to_library': {
+          const libs = libraries(ctx.file, raw);
+          const alias = args.library ? String(args.library) : [...libs.keys()][0];
+          const lib = alias ? libs.get(alias) : undefined;
+          if (!lib) return text('Общая система не подключена: подключи её в imports макета (вкладка «Система»)', true);
+          const r = toLibraryOps(raw, load(lib).raw, p, alias, {
+            // Картинки — от папки системы.
+            rebase: (u) =>
+              path
+                .relative(path.dirname(lib), path.resolve(path.dirname(ctx.file), u))
+                .split(path.sep)
+                .join('/'),
+          });
+          writeTo(lib, r.libOps);
+          write(r.mockOps);
+          return text(`Готово: компонент ${r.ref} в общей системе ${path.basename(lib)}, в макете на месте ${p} — его экземпляр.`);
+        }
+        default:
+          return text('action — make, unmake, detach, to_library или instance', true);
+      }
     }
     case 'design_variable': {
       // «ds:имя» — токен общей системы: правка уходит в её файл.

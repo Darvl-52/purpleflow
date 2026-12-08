@@ -25,6 +25,8 @@ import {
   Circle,
   Columns3,
   Component,
+  Library,
+  Unlink,
   Eye,
   EyeOff,
   Frame,
@@ -114,6 +116,24 @@ export function LayerIcon({ node, size = 13 }: { node: PenNode; size?: number })
 
 type Props = Record<string, unknown>;
 
+/** Компонент выделенного блока: что он такое и что с ним можно сделать (нет действия — нет кнопки). */
+export interface ComponentApi {
+  /** Экземпляр, сам компонент или обычный блок. */
+  kind: 'instance' | 'component' | 'block';
+  /** Имя компонента экземпляра. */
+  name?: string;
+  /** Компонент из общей системы. */
+  fromSystem?: boolean;
+  /** Экземпляров компонента в макете. */
+  instances?: number;
+  /** Общая система подключена — в неё можно перенести. */
+  system: boolean;
+  make?: () => void;
+  unmake?: () => void;
+  detach?: () => void;
+  toSystem?: () => void;
+}
+
 const WEIGHTS = [
   { value: 100, label: 'Thin' },
   { value: 200, label: 'Extra Light' },
@@ -137,8 +157,11 @@ export function Inspector({
   bindApi,
   themes,
   styles,
+  component,
 }: {
   node: PenNode | null;
+  /** Действия с компонентом: сделать, отвязать, перенести в общую систему. */
+  component?: ComponentApi;
   /** Выделено несколько блоков — вместо свойств одного короткая сводка. */
   count?: number;
   onSet?: (props: Props) => void;
@@ -232,9 +255,10 @@ export function Inspector({
       )}
       {c.component && (
         <p className="insp-badge" title={pathOf(node)}>
-          <Component size={13} /> Экземпляр «{c.component}»
+          <Component size={13} /> Экземпляр «{component?.name ?? c.component}»{component?.fromSystem ? ' из общей системы' : ''}
         </p>
       )}
+      {component && <ComponentBox api={component} />}
 
       <Section id="pos" title="Положение и размер">
         <div className="insp-grid">
@@ -577,6 +601,61 @@ export function Inspector({
 }
 
 // ——— Части инспектора ———
+
+/** Компонент: сделать блок компонентом, отвязать экземпляр, перенести в общую систему. */
+function ComponentBox({ api }: { api: ComponentApi }) {
+  const used = api.instances ?? 0;
+  const hint =
+    api.kind === 'component'
+      ? `Компонент макета${used ? ` · экземпляров: ${used}` : ''}. Правка компонента меняет все экземпляры.`
+      : api.kind === 'instance'
+        ? 'Правки внутри экземпляра — только его, компонент не меняется.'
+        : 'Повторяется на экранах — сделайте компонентом: копии станут экземплярами и будут меняться вместе.';
+  const toSystem =
+    api.toSystem &&
+    (api.system ? (
+      <button type="button" className="insp-add" onClick={api.toSystem}>
+        <Library size={13} /> В общую систему
+      </button>
+    ) : (
+      <p className="insp-hint">Чтобы компонент был общим для всех макетов папки, подключите общую систему на вкладке «Система».</p>
+    ));
+  return (
+    <Section id="component" title="Компонент">
+      <p className="insp-hint">{hint}</p>
+      <div className="insp-actions">
+        {api.make && (
+          <button type="button" className="insp-add" onClick={api.make}>
+            <Component size={13} /> Сделать компонентом
+          </button>
+        )}
+        {api.detach && (
+          <button
+            type="button"
+            className="insp-add"
+            onClick={api.detach}
+            title="Блок станет обычной копией: правки компонента его больше не меняют"
+          >
+            <Unlink size={13} /> Отвязать от компонента
+          </button>
+        )}
+        {api.unmake && (
+          <button
+            type="button"
+            className="insp-add"
+            onClick={api.unmake}
+            disabled={used > 0}
+            title={used ? 'Сначала отвяжите экземпляры' : 'Блок станет обычным'}
+          >
+            <Unlink size={13} /> Перестать быть компонентом
+          </button>
+        )}
+        {api.system && toSystem}
+      </div>
+      {!api.system && toSystem}
+    </Section>
+  );
+}
 
 /** Свёрнутые секции — общие для всех макетов: человек раз свернул «Экспорт» — он свёрнут и дальше. */
 const SECTIONS_KEY = 'purpleflow.designSections';

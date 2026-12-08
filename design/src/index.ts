@@ -39,6 +39,7 @@ export function parsePen(text: string): PenDocument {
 }
 export { normalizePen, denormalizePen, pagesOf, isPage, pageView, pageOfFrame, pageOfNode, type PenPage } from './pages';
 export { applyOps, touched, stringifyPen, penFormat, newId, OpError, type DesignOp, type RawNode, type RawPen } from './ops';
+export { componentsOf, instancesOf, makeComponentOps, unmakeComponentOps, instanceNode, detachOps, toLibraryOps } from './components';
 export { nodesFromClipboard, figmaToPen, type ClipboardImport } from './clipboard';
 export { lintDesign, tokensForLint, rawValues, fixOps, lintMode, type LintIssue, type LintToken, type LintType } from './lint';
 export {

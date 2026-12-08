@@ -28,6 +28,13 @@ import {
 import {
   affectedRoots,
   applyOps,
+  componentsOf,
+  detachOps,
+  instanceNode,
+  instancesOf,
+  makeComponentOps,
+  toLibraryOps,
+  unmakeComponentOps,
   pageOfNode,
   pageView,
   type DesignOp,
@@ -50,12 +57,12 @@ import { Button } from '../components/ui';
 import { Select, useOutside } from '../components/Dropdown';
 import { DesignCanvas, exportPng, isFree, rootOf, type AgentMark, type DesignCanvasApi } from '../components/DesignCanvas';
 import { ChatScreen } from './Chat';
-import { Inspector, LayerIcon } from './DesignInspector';
-import { DesignSystem } from './DesignSystem';
+import { Inspector, LayerIcon, type ComponentApi } from './DesignInspector';
+import { DesignSystem, type ComponentItem } from './DesignSystem';
 import { blockRef } from '../lib/designRef';
 import type { BindApi } from './DesignBind';
 import { detachLibrary, extractToLibrary, freeName, textStyles, tokensOf, typeForProp } from '../lib/designTokens';
-import { closeLibs, importsOf, LIB_ALIAS, LIB_FILE, openLibs, relImport, type Lib } from '../lib/designLibs';
+import { closeLibs, importsOf, LIB_ALIAS, LIB_FILE, libPath, openLibs, relImport, type Lib } from '../lib/designLibs';
 import { usePaneWidth } from '../lib/usePaneWidth';
 import { BillingCard } from '../components/BillingCta';
 
@@ -549,33 +556,48 @@ function DesignEditor({ chatId }: { chatId: string }) {
     return () => window.clearTimeout(t);
   }, [working, agentAt]);
   // ——— Правка человеком: операции хозяину документа; правка вернётся событием (как и у других сессий файла). ———
-  // Правки идут в макет или в его общую систему; ⌘Z отменяет последнюю — в том файле, куда она ушла.
-  const edits = useRef<string[]>([]);
-  const redos = useRef<string[]>([]);
-  const commitTo = async (target: string, ops: DesignOp[]) => {
-    if (!chat || !ops.length) return;
+  // Правки идут в макет или в его общую систему; ⌘Z отменяет последнюю — в тех файлах, куда она ушла.
+  // Одна правка может задеть оба файла (компонент — в систему, экземпляр — в макет): это одна запись, один ⌘Z.
+  const edits = useRef<string[][]>([]);
+  const redos = useRef<string[][]>([]);
+  /** Правки по файлам — по порядку, как одна: не прошла одна — уже применённые отменяются. */
+  const commitSteps = async (steps: { target: string; ops: DesignOp[] }[]): Promise<boolean> => {
+    if (!chat) return false;
+    const done: string[] = [];
     try {
-      await bridge.design.apply(target, chat.id, ops as unknown as DesignOpWire[]);
-      edits.current.push(target);
-      redos.current = [];
+      for (const st of steps) {
+        if (!st.ops.length) continue;
+        await bridge.design.apply(st.target, chat.id, st.ops as unknown as DesignOpWire[]);
+        done.push(st.target);
+      }
     } catch (e) {
+      for (const t of [...done].reverse()) await bridge.design.undo(t, { session: chat.id }).catch(() => undefined);
       setNote(cleanErr(e));
+      return false;
     }
+    if (done.length) {
+      edits.current.push(done);
+      redos.current = [];
+    }
+    return true;
   };
+  const commitTo = (target: string, ops: DesignOp[]) => commitSteps([{ target, ops }]);
   const commit = async (ops: DesignOp[]) => {
     if (file) await commitTo(file, ops);
   };
   const undoLast = async () => {
     if (!file || !chat) return;
-    const target = edits.current.pop() ?? file;
-    const r = await bridge.design.undo(target, { session: chat.id });
-    if (r.ok) redos.current.push(target);
+    const group = edits.current.pop() ?? [file];
+    let ok = true;
+    for (const t of [...group].reverse()) ok = (await bridge.design.undo(t, { session: chat.id })).ok && ok;
+    if (ok) redos.current.push(group);
   };
   const redoLast = async () => {
     if (!file || !chat) return;
-    const target = redos.current.pop() ?? file;
-    const r = await bridge.design.redo(target, chat.id);
-    if (r.ok) edits.current.push(target);
+    const group = redos.current.pop() ?? [file];
+    let ok = true;
+    for (const t of group) ok = (await bridge.design.redo(t, chat.id)).ok && ok;
+    if (ok) edits.current.push(group);
   };
   const [textEdit, setTextEdit] = useState<{
     node: PenNode;
@@ -914,7 +936,11 @@ function DesignEditor({ chatId }: { chatId: string }) {
           const n = freeName(lib ? lib.raw : raw.current, name);
           const v: DesignOp = { op: 'var', name: n, value: { type: typeForProp(prop), value: selected[prop] } };
           const set: DesignOp = { op: 'set', path: pathOf(selected), props: { [prop]: `$${lib ? `${lib.alias}:` : ''}${n}` } };
-          if (lib) void commitTo(lib.file, [v]).then(() => commit([set]));
+          if (lib && file)
+            void commitSteps([
+              { target: lib.file, ops: [v] },
+              { target: file, ops: [set] },
+            ]);
           else void commit([v, set]);
         },
       }
@@ -955,12 +981,132 @@ function DesignEditor({ chatId }: { chatId: string }) {
   const extractLocal = async () => {
     if (!raw.current || !lib) return;
     const r = extractToLibrary(raw.current, lib.raw, lib.alias);
-    if (r.libOps.length) await commitTo(lib.file, r.libOps);
-    if (r.mockOps.length) await commit(r.mockOps);
+    if (!file) return;
+    await commitSteps([
+      { target: lib.file, ops: r.libOps },
+      { target: file, ops: r.mockOps },
+    ]);
     setNote(
       r.kept.length ? `Остались в макете — в системе у них другое значение: ${r.kept.join(', ')}` : 'Токены перенесены в общую систему',
     );
   };
+  // ——— Компоненты: сделать, отвязать, перенести в общую систему, вставить экземпляр ———
+  const runOps = (make: () => DesignOp[], done?: string) => {
+    try {
+      const ops = make();
+      if (ops.length) void commit(ops).then(() => done && setNote(done));
+    } catch (e) {
+      setNote(cleanErr(e));
+    }
+  };
+  const moveToSystem = async (n: PenNode) => {
+    if (!file || !raw.current || !lib) return;
+    try {
+      const r = toLibraryOps(raw.current, lib.raw, pathOf(n), lib.alias, {
+        size: { w: n.$.w, h: n.$.h },
+        // Картинки — от папки системы: она может лежать не рядом с макетом.
+        rebase: (u) => relPathFrom(lib.file, libPath(file, u)),
+      });
+      const ok = await commitSteps([
+        { target: lib.file, ops: r.libOps },
+        { target: file, ops: r.mockOps },
+      ]);
+      if (ok) setNote(`«${n.name ?? 'Блок'}» — компонент общей системы ${lib.file.split(/[\\/]/).pop()}`);
+    } catch (e) {
+      setNote(cleanErr(e));
+    }
+  };
+  /** Экземпляр компонента: во фрейм с раскладкой — следом за выделенным, иначе — в середину видимой части холста. */
+  const insertInstance = (ref: string) => {
+    const into = selected?.type === 'frame' && !isFree(selected) ? selected : null;
+    const parent = into ?? selected?.$.parent ?? null;
+    const c = parent ? null : canvasApi.current?.center();
+    // Рядом со свободно стоящим выделенным: paste сдвинет копию на 20 от его места, а не от угла фрейма.
+    const near = !into && selected && isFree(selected) ? { x: selected.$.x, y: selected.$.y } : null;
+    paste([instanceNode(ref, c ?? near ?? undefined)], into, selected);
+  };
+  const libImportsRaw = libImports;
+  const componentApi = ((): ComponentApi | undefined => {
+    if (!selected || !raw.current) return undefined;
+    const p = pathOf(selected);
+    if (p.includes('/')) return undefined;
+    const src = findRaw(raw.current.children, p);
+    if (!src) return undefined;
+    const system = Boolean(lib);
+    const target = selected;
+    if (src.type === 'ref') {
+      const ref = String(src.ref ?? '');
+      const at = ref.indexOf(':');
+      const owner = at > 0 ? libState.libs.find((l) => l.alias === ref.slice(0, at))?.raw : raw.current;
+      const master = owner ? findRaw(owner.children, at > 0 ? ref.slice(at + 1) : ref) : undefined;
+      return {
+        kind: 'instance',
+        name: master?.name ? String(master.name) : undefined,
+        fromSystem: at > 0,
+        system,
+        detach: () => runOps(() => detachOps(raw.current!, p, libImportsRaw), 'Блок отвязан от компонента'),
+      };
+    }
+    if (src.reusable === true)
+      return {
+        kind: 'component',
+        instances: instancesOf(raw.current, p).length,
+        system,
+        unmake: () => runOps(() => unmakeComponentOps(raw.current!, p)),
+        toSystem: () => void moveToSystem(target),
+      };
+    return {
+      kind: 'block',
+      system,
+      make: () => runOps(() => makeComponentOps(raw.current!, p), 'Блок стал компонентом'),
+      toSystem: () => void moveToSystem(target),
+    };
+  })();
+  // Компоненты для вкладки «Система»: общей системы и этого макета, с числом экземпляров в макете.
+  const components = useMemo((): { system: ComponentItem[]; local: ComponentItem[] } => {
+    const mock = raw.current;
+    const item = (n: RawNode, ref: string): ComponentItem => ({
+      id: n.id!,
+      ref,
+      name: String(n.name ?? n.id),
+      used: mock ? instancesOf(mock, ref).length : 0,
+    });
+    return {
+      system: lib ? componentsOf(lib.raw).map((n) => item(n, `${lib.alias}:${n.id}`)) : [],
+      local: mock ? componentsOf(mock).map((n) => item(n, n.id!)) : [],
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- исходники меняются на месте: признак правки — loaded и libState
+  }, [loaded, libState]);
+  // Превью компонентов системы: её документ, собранный отдельно (свой холст у неё не открыт).
+  const [libDoc, setLibDoc] = useState<PenDocument | null>(null);
+  useEffect(() => {
+    if (!lib || !resources) return setLibDoc(null);
+    let alive = true;
+    void buildDoc(lib.raw, resources)
+      .then((d) => alive && setLibDoc(d))
+      .catch(() => alive && setLibDoc(null));
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- систему пересобираем с каждой её правкой (libState)
+  }, [libState, resources]);
+  const componentThumb = async (c: ComponentItem, fromSystem: boolean): Promise<Uint8Array | null> => {
+    if (!resources) return null;
+    let d = fromSystem ? libDoc : (doc ?? null);
+    let n = d ? nodeAt(d, c.id) : null;
+    // Компонент макета может стоять внутри экрана: рисуем его одного, иначе в превью попадёт всё, что вокруг.
+    if (!fromSystem && raw.current && n) {
+      const src = findRaw(raw.current.children, c.id);
+      if (!src) return null;
+      const alone: RawNode = { ...structuredClone(src), x: 0, y: 0, width: n.$.w, height: n.$.h };
+      d = await buildDoc({ ...raw.current, children: [alone] }, resources, undefined, libImports);
+      n = d.children[0] ?? null;
+    }
+    if (!d || !n) return null;
+    await resources.preload(n);
+    return exportPng(d, n, resources, Math.min(2, 160 / Math.max(1, n.$.ow), 96 / Math.max(1, n.$.oh)));
+  };
+
   // Агент на холсте: узлы, за которые он взялся в этом ходе, — светятся переливом прямо в рисунке холста.
   const agentMark = useMemo<AgentMark | null>(
     () =>
@@ -1119,6 +1265,17 @@ function DesignEditor({ chatId }: { chatId: string }) {
                 onSelect={(p) => {
                   const n = doc ? nodeAt(doc, p) : null;
                   if (n) setSelected(n);
+                }}
+                components={{
+                  system: components.system,
+                  local: components.local,
+                  version: sysVersion,
+                  thumb: componentThumb,
+                  insert: insertInstance,
+                  toSystem: (id) => {
+                    const n = doc ? nodeAt(doc, id) : null;
+                    if (n) void moveToSystem(n);
+                  },
                 }}
               />
             </div>
@@ -1383,6 +1540,7 @@ function DesignEditor({ chatId }: { chatId: string }) {
             bindApi={bindApi}
             themes={doc?.themes && Object.keys(doc.themes).length ? doc.themes : undefined}
             styles={styles}
+            component={componentApi}
           />
         </div>
       </div>
@@ -1624,6 +1782,15 @@ function LayerTree({
 function isAncestor(a: PenNode, n: PenNode | null): boolean {
   for (let p = n?.$.parent; p; p = p.$.parent) if (p === a) return true;
   return a === n;
+}
+
+/** Путь файла abs относительно папки файла from — для картинок компонента, переехавшего в общую систему. */
+function relPathFrom(from: string, abs: string): string {
+  const a = dirName(from).split(/[\\/]/);
+  const b = abs.split(/[\\/]/);
+  let i = 0;
+  while (i < a.length && i < b.length - 1 && a[i] === b[i]) i++;
+  return [...a.slice(i).map(() => '..'), ...b.slice(i)].join('/');
 }
 
 function findRaw(list: RawNode[], id: string): RawNode | undefined {

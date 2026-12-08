@@ -442,6 +442,131 @@ test('дизайн: «Система» — токены, тёмная тема, 
   }
 });
 
+test('дизайн: компоненты — сделать, перенести в общую систему одним ⌘Z, вставить экземпляр, отвязать', async () => {
+  const box = makeSandbox();
+  const dir = path.join(box.repo, 'design');
+  fs.mkdirSync(dir);
+  const file = path.join(dir, 'cards.pen');
+  const libFile = path.join(dir, 'design-system.lib.pen');
+  fs.writeFileSync(
+    file,
+    JSON.stringify({
+      version: '2.25',
+      imports: { ds: 'design-system.lib.pen' },
+      variables: { brand: { type: 'color', value: '#8A74EE' } },
+      children: [
+        {
+          id: 'home1',
+          type: 'frame',
+          name: 'Главная',
+          x: 0,
+          y: 0,
+          width: 600,
+          height: 400,
+          fill: '#FFFFFF',
+          layout: 'none',
+          children: [
+            { id: 'ttl01', type: 'text', name: 'Заголовок', x: 40, y: 20, content: 'Тарифы', fontSize: 24, fill: '#111111' },
+            {
+              id: 'card1',
+              type: 'frame',
+              name: 'Карточка',
+              x: 40,
+              y: 80,
+              width: 240,
+              height: 120,
+              fill: '$brand',
+              layout: 'none',
+              children: [{ id: 'cap01', type: 'text', name: 'Подпись', x: 16, y: 16, content: 'Базовый', fill: '#FFFFFF' }],
+            },
+          ],
+        },
+      ],
+    }),
+  );
+  fs.writeFileSync(libFile, JSON.stringify({ version: '2.25', children: [] }));
+  type N = Record<string, unknown> & { children?: N[] };
+  type Doc = { variables?: Record<string, unknown>; children: N[] };
+  const read = async (f: string) => JSON.parse(await onDisk(page, f)) as Doc;
+  const find = (l: N[], id: string): N | undefined => {
+    for (const n of l) {
+      if (n.id === id) return n;
+      const r = n.children && find(n.children, id);
+      if (r) return r;
+    }
+  };
+  const l = await launch(box);
+  const { page } = l;
+  const inspector = page.getByRole('complementary', { name: 'Свойства' });
+  const pick = async (child: RegExp) => {
+    await panel(page, 'Слои');
+    await page
+      .locator('.design-frames')
+      .getByRole('button', { name: /Главная/ })
+      .first()
+      .click();
+    await page.locator('.design-tree').getByRole('button', { name: child }).first().click();
+  };
+  const mod = process.platform === 'darwin' ? 'Meta' : 'Control';
+  try {
+    await page.getByRole('button', { name: 'Проекты' }).click();
+    await openRepoProject(page);
+    await page.getByRole('button', { name: 'Создать', exact: true }).first().click();
+    await page.getByRole('menuitem', { name: /Дизайн/ }).click();
+    await page
+      .getByRole('list', { name: 'Макеты в проекте' })
+      .getByRole('button', { name: /cards\.pen/ })
+      .click();
+
+    // Обычный блок — компонентом макета.
+    await pick(/Заголовок/);
+    await inspector.getByRole('button', { name: 'Сделать компонентом' }).click();
+    await expect.poll(async () => find((await read(file)).children, 'ttl01')?.reusable).toBe(true);
+
+    // Карточка — в общую систему: компонент в её файле (с токеном макета), в макете — экземпляр.
+    await pick(/Карточка/);
+    await inspector.getByRole('button', { name: 'В общую систему' }).click();
+    await expect.poll(async () => (await read(libFile)).children.length).toBe(1);
+    const comp = (await read(libFile)).children[0];
+    expect(comp).toMatchObject({ name: 'Карточка', reusable: true, fill: '$brand', width: 240 });
+    expect((await read(libFile)).variables).toEqual({ brand: { type: 'color', value: '#8A74EE' } });
+    await expect
+      .poll(async () => find((await read(file)).children, 'card1'))
+      .toEqual({ type: 'ref', id: 'card1', ref: `ds:${comp.id}`, x: 40, y: 80 });
+    await expect(inspector.locator('.insp-badge')).toContainText('Экземпляр «Карточка» из общей системы');
+
+    // Один ⌘Z отменяет перенос в обоих файлах, ⇧⌘Z возвращает.
+    await panel(page, 'Система');
+    await page.locator('.ds-group-head h4').first().click();
+    await page.keyboard.press(`${mod}+z`);
+    await expect.poll(async () => find((await read(file)).children, 'card1')?.type).toBe('frame');
+    await expect.poll(async () => (await read(libFile)).children.length).toBe(0);
+    await page.keyboard.press(`${mod}+Shift+z`);
+    await expect.poll(async () => (await read(libFile)).children.length).toBe(1);
+    await expect.poll(async () => find((await read(file)).children, 'card1')?.type).toBe('ref');
+
+    // «Система»: компонент с числом экземпляров; «Вставить» ставит ещё один в макет.
+    const row = page.locator('.ds-comp').filter({ hasText: 'В макете: 1' });
+    await expect(row).toHaveCount(1);
+    await row.getByRole('button', { name: /^Вставить/ }).click();
+    await expect.poll(async () => JSON.stringify((await read(file)).children).split(`"ds:${comp.id}"`).length - 1).toBe(2);
+    await expect(page.locator('.ds-comp').filter({ hasText: 'В макете: 2' })).toHaveCount(1);
+    if (process.env.PF_SHOT) await page.screenshot({ path: `${process.env.PF_SHOT}-components.png` });
+
+    // Отвязать экземпляр: обычная копия с подписью, свои id у узлов.
+    await pick(/Карточка/);
+    if (process.env.PF_SHOT) await page.screenshot({ path: `${process.env.PF_SHOT}-instance.png` });
+    await inspector.getByRole('button', { name: 'Отвязать от компонента' }).click();
+    await expect.poll(async () => find((await read(file)).children, 'card1')?.type).toBe('frame');
+    const copy = find((await read(file)).children, 'card1')!;
+    expect(copy.fill).toBe('$ds:brand');
+    expect(copy.children![0]).toMatchObject({ type: 'text', content: 'Базовый' });
+    expect(copy.children![0].id).not.toBe(comp.children && (comp.children as N[])[0].id);
+    expect(l.errors).toEqual([]);
+  } finally {
+    await quit(l);
+  }
+});
 test('дизайн: общая система — создать из токенов макета, правка и ⌘Z в её файле, подключить в другом макете', async () => {
   const box = makeSandbox();
   const dir = path.join(box.repo, 'design');
