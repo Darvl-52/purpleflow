@@ -50,6 +50,7 @@ import { bridge, cleanErr } from '../lib/api';
 import { shortPath, when } from '../lib/format';
 import { DesignResources } from '../lib/designResources';
 import { buildDoc, nodeAt, pathOf, sortByDoc } from '../lib/designDoc';
+import { thumbSource } from '../lib/designThumb';
 import { saveAll, useSaveState, type SaveSummary } from '../lib/designSave';
 import { exportSvg } from '../lib/designSvg';
 import { DesignThumb } from '../components/DesignThumb';
@@ -1097,31 +1098,50 @@ function DesignEditor({ chatId }: { chatId: string }) {
   // Превью перерисовываются и когда система или картинки догрузились: до этого рисовать было нечего.
   // eslint-disable-next-line react-hooks/exhaustive-deps -- новый признак при любой из перемен, сами значения не нужны
   const thumbVersion = useMemo(() => ({}), [sysVersion, libDoc, resources]);
-  const componentThumb = async (c: ComponentItem, fromSystem: boolean): Promise<Uint8Array | null> => {
-    if (!resources) return null;
-    const whole = fromSystem ? libDoc : (doc ?? null);
-    const src = fromSystem ? lib?.raw : raw.current;
-    const at = whole ? nodeAt(whole, c.id) : null;
-    if (!whole || !src || !at) return null;
-    // Рисуем компонент одного: вынимаем его из экрана и ставим правее всего, что есть в файле, — иначе в превью
-    // попадут соседи (компоненты системы часто лежат друг на друге). Остальные узлы остаются: на них ссылаются
-    // вложенные экземпляры.
-    const rest = structuredClone(src.children);
-    const found = findRaw(rest, c.id);
-    if (!found) return null;
-    const drop = (list: RawNode[]): RawNode[] =>
-      list.filter((x) => x.id !== c.id).map((x) => (x.children ? { ...x, children: drop(x.children) } : x));
-    const right = Math.max(0, ...whole.children.map((x) => x.$.x + x.$.w));
-    const alone: RawNode = { ...found, x: right + 1000, y: 0, width: at.$.w, height: at.$.h };
-    const d = await buildDoc({ ...src, children: [...drop(rest), alone] }, resources, undefined, fromSystem ? undefined : libImports);
-    const n = d.children[d.children.length - 1] ?? null;
-    if (!d || !n) return null;
-    await resources.preload(n);
-    const w = Math.max(1, n.$.ow);
-    const h = Math.max(1, n.$.oh);
-    // Широкий (логотип с подписью) — по высоте, превью обрежет справа; иначе от него осталась бы точка.
-    const scale = w / h > 3.5 ? Math.min(2, 96 / h, 960 / w) : Math.min(2, 160 / w, 96 / h);
-    return exportPng(d, n, resources, scale);
+  // Превью компонентов: по одному за раз, устаревшие (макет успел измениться) пропускаются, одинаковые — из кэша.
+  // Правка агента меняет версию, и без этого все превью разом пересобирались бы на каждой правке.
+  const thumbs = useRef({
+    queue: Promise.resolve() as Promise<unknown>,
+    cache: new Map<string, Uint8Array | null>(),
+    epoch: [] as unknown[],
+  });
+  const thumbNow = useRef(thumbVersion);
+  thumbNow.current = thumbVersion;
+  const componentThumb = (c: ComponentItem, fromSystem: boolean): Promise<Uint8Array | null> => {
+    const asked = thumbVersion;
+    const run = async (): Promise<Uint8Array | null> => {
+      if (asked !== thumbNow.current || !resources) return null;
+      const whole = fromSystem ? libDoc : (doc ?? null);
+      const src = fromSystem ? lib?.raw : raw.current;
+      const at = whole ? nodeAt(whole, c.id) : null;
+      if (!whole || !src || !at) return null;
+      // Только компонент и то, на что он ссылается, — не весь макет (на большом макете это сотни МБ на превью).
+      const mini = thumbSource(src, c.id, { w: at.$.w, h: at.$.h });
+      if (!mini) return null;
+      const t = thumbs.current;
+      const imports = fromSystem ? undefined : libImports;
+      if (t.epoch[0] !== resources || t.epoch[1] !== libImports) {
+        t.cache.clear();
+        t.epoch = [resources, libImports];
+      }
+      const key = `${fromSystem ? 's' : 'l'}${JSON.stringify(mini)}`;
+      if (t.cache.has(key)) return t.cache.get(key)!;
+      const d = await buildDoc(mini, resources, undefined, imports);
+      const n = d.children[d.children.length - 1] ?? null;
+      if (!n) return null;
+      await resources.preload(n);
+      const w = Math.max(1, n.$.ow);
+      const h = Math.max(1, n.$.oh);
+      // Широкий (логотип с подписью) — по высоте, превью обрежет справа; иначе от него осталась бы точка.
+      const scale = w / h > 3.5 ? Math.min(2, 96 / h, 960 / w) : Math.min(2, 160 / w, 96 / h);
+      const png = await exportPng(d, n, resources, scale);
+      t.cache.set(key, png);
+      if (t.cache.size > 500) t.cache.delete(t.cache.keys().next().value!);
+      return png;
+    };
+    const p = thumbs.current.queue.then(run, run);
+    thumbs.current.queue = p.catch(() => {});
+    return p;
   };
 
   // Агент на холсте: узлы, за которые он взялся в этом ходе, — светятся переливом прямо в рисунке холста.
