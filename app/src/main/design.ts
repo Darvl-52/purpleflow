@@ -19,6 +19,7 @@ import type { PenFile } from '../../../design/src/types';
 import { normalizePen, pagesOf } from '../../../design/src/pages';
 import { detachOps, instanceNode, makeComponentOps, toLibraryOps, unmakeComponentOps } from '../../../design/src/components';
 import { cloneOps, styleDigest } from '../../../design/src/inspect';
+import { findRepeats, replaceWithInstanceOps } from '../../../design/src/repeats';
 import { applyOps, OpError, penFormat, stringifyPen, touched, type DesignOp, type RawNode, type RawPen } from '../../../design/src/ops';
 
 export interface Batch {
@@ -743,6 +744,12 @@ export const DESIGN_TOOLS: { name: string; description: string; inputSchema: Jso
     inputSchema: { type: 'object', properties: { path: pathProp }, required: ['path'] },
   },
   {
+    name: 'design_repeats',
+    description:
+      'Блоки, нарисованные копиями, а не экземплярами: одинаковое устройство (типы, раскладка, порядок детей) в нескольких местах — кандидаты в компоненты. Строка на блок: сколько копий, узлов в копии, имя, id копий и экраны. Для сборки дизайн-системы: выбери образец, design_component make, затем replace остальных копий. of — id одной копии: все id копий этого блока (для replace).',
+    inputSchema: { type: 'object', properties: { minCopies: { type: 'number' }, limit: { type: 'number' }, of: { type: 'string' } } },
+  },
+  {
     name: 'design_clone',
     write: true,
     description:
@@ -901,12 +908,13 @@ export const DESIGN_TOOLS: { name: string; description: string; inputSchema: Jso
     name: 'design_component',
     write: true,
     description:
-      'Компоненты. action: "make" — сделать узел path компонентом (reusable: копии ставь его экземплярами); "unmake" — перестать быть компонентом (только если экземпляров нет); "detach" — экземпляр path превратить в обычную копию (связь с компонентом пропадёт); "to_library" — перенести блок path в общую систему (library — её псевдоним, по умолчанию первая подключённая): в системе появится компонент, в макете на месте блока — его экземпляр, свои токены блока переедут вместе с ним, экземпляры компонента макета перейдут на систему; "instance" — вставить экземпляр компонента component («id» своего, «ds:id» из системы) в parent (null — верхний уровень, тогда x, y) на позицию index.',
+      'Компоненты. action: "make" — сделать узел path компонентом (reusable: копии ставь его экземплярами); "unmake" — перестать быть компонентом (только если экземпляров нет); "detach" — экземпляр path превратить в обычную копию (связь с компонентом пропадёт); "to_library" — перенести блок path в общую систему (library — её псевдоним, по умолчанию первая подключённая): в системе появится компонент, в макете на месте блока — его экземпляр, свои токены блока переедут вместе с ним, экземпляры компонента макета перейдут на систему; "instance" — вставить экземпляр компонента component («id» своего, «ds:id» из системы) в parent (null — верхний уровень, тогда x, y) на позицию index; "replace" — копии paths (или path) заменить экземплярами своего компонента component: устройство должно совпадать с компонентом, отличия копий (тексты, цвета, иконки) лягут переопределениями — на холсте ничего не изменится; все замены — одна правка.',
     inputSchema: {
       type: 'object',
       properties: {
-        action: { type: 'string', enum: ['make', 'unmake', 'detach', 'to_library', 'instance'] },
+        action: { type: 'string', enum: ['make', 'unmake', 'detach', 'to_library', 'instance', 'replace'] },
         path: pathProp,
+        paths: pathsProp,
         component: { type: 'string' },
         parent: { type: ['string', 'null'] },
         index: { type: 'number' },
@@ -1193,6 +1201,29 @@ async function callTool(ctx: Ctx, name: string, args: Json) {
       };
       return text(styleDigest(nodeAt(raw, String(args.path)), nameOf));
     }
+    case 'design_repeats': {
+      if (args.of) {
+        const g = findRepeats(raw, { minCopies: 2, limit: 100_000, nested: true }).find((x) =>
+          x.copies.some((c) => c.id === String(args.of)),
+        );
+        if (!g) return text(`${String(args.of)} — не копия повторяющегося блока`, true);
+        return text(`${g.copies.length} × «${g.name}» (${g.nodes} узлов): ${g.copies.map((c) => c.id).join(', ')}`);
+      }
+      const groups = findRepeats(raw, {
+        minCopies: typeof args.minCopies === 'number' ? args.minCopies : undefined,
+        limit: typeof args.limit === 'number' ? Math.min(60, args.limit) : undefined,
+      });
+      if (!groups.length) return text('Повторяющихся блоков нет: всё повторяющееся — уже компоненты.');
+      return text(
+        groups
+          .map((g) => {
+            const screens = [...new Set(g.copies.map((c) => c.screen))];
+            const ids = g.copies.slice(0, 8).map((c) => c.id);
+            return `${g.copies.length} × «${g.name}» (${g.nodes} узлов): ${ids.join(', ')}${g.copies.length > 8 ? ` …+${g.copies.length - 8}` : ''}; экраны: ${screens.slice(0, 3).join('; ')}${screens.length > 3 ? ` …+${screens.length - 3}` : ''}`;
+          })
+          .join('\n') + '\nВсе id копий блока — design_repeats с of: <id любой копии>.',
+      );
+    }
     case 'design_clone': {
       const r = cloneOps(raw, String(args.path), {
         parent: args.parent === undefined ? undefined : args.parent === null ? null : String(args.parent),
@@ -1310,8 +1341,27 @@ async function callTool(ctx: Ctx, name: string, args: Json) {
           write(r.mockOps);
           return text(`Готово: компонент ${r.ref} в общей системе ${path.basename(lib)}, в макете на месте ${p} — его экземпляр.`);
         }
+        case 'replace': {
+          const comp = String(args.component ?? '');
+          if (!comp) return text('Укажи component — id своего компонента', true);
+          const list = Array.isArray(args.paths) && args.paths.length ? args.paths.map(String) : p ? [p] : [];
+          const ops: DesignOp[] = [];
+          const failed: string[] = [];
+          for (const one of list.slice(0, 200))
+            try {
+              ops.push(...replaceWithInstanceOps(raw, one, comp));
+            } catch (e) {
+              failed.push(`${one}: ${(e as Error).message}`);
+            }
+          if (!ops.length) return text(`Ничего не заменено.${failed.length ? `\n${failed.join('\n')}` : ''}`, true);
+          const b = applyBatch(ctx.file, { session: ctx.session, by: 'agent', turn: ctx.turn, ops });
+          focus(b.touched.slice(0, 20), true);
+          return text(
+            `Готово, версия ${b.version}. Экземплярами ${comp} стали ${ops.length / 2} копий.${failed.length ? `\nНе заменены:\n${failed.join('\n')}` : ''}${list.length > 200 ? `\nОстальные ${list.length - 200} — следующим вызовом.` : ''}`,
+          );
+        }
         default:
-          return text('action — make, unmake, detach, to_library или instance', true);
+          return text('action — make, unmake, detach, to_library, instance или replace', true);
       }
     }
     case 'design_variable': {

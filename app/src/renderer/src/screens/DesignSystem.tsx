@@ -15,11 +15,13 @@ import {
   Search,
   Trash2,
   Type,
+  Wand2,
   X,
 } from 'lucide-react';
 import type { DesignOp, PenNode, RawPen } from '@purpleflow/design';
 import { pathOf } from '../lib/designDoc';
 import { groupComponents, matchesQuery } from '../lib/designComponents';
+import { Button } from '../components/ui';
 import {
   cleanName,
   deleteToken,
@@ -331,8 +333,11 @@ export function DesignSystem({
   frame,
   onSelect,
   onExportTokens,
+  onBuild,
   components,
 }: {
+  /** Попросить агента собрать систему: токены, компоненты из повторов, экземпляры вместо копий. Нет — кнопки нет; busy — агент занят. */
+  onBuild?: { run: () => void; busy: boolean };
   /** Компоненты общей системы и макета: превью, вставка экземпляра, перенос в систему. */
   components?: {
     system: ComponentItem[];
@@ -426,6 +431,19 @@ export function DesignSystem({
         />
       )}
       <TokensExport onExport={onExportTokens} />
+      {onBuild && (
+        <div className="ds-lint">
+          <Button
+            tone="quiet"
+            icon={<Wand2 size={14} />}
+            disabled={onBuild.busy}
+            onClick={onBuild.run}
+            title="Агент заведёт токены, сделает компонентами повторяющиеся блоки и заменит их копии экземплярами"
+          >
+            Собрать дизайн-систему
+          </Button>
+        </div>
+      )}
       <DesignLint mock={mock} imports={imports} version={version} frame={frame} commit={commit} library={library} onSelect={onSelect} />
       {library && (
         <TokenSet

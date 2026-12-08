@@ -1786,6 +1786,83 @@ test('дизайн: агент — сводка стиля экрана, узл�
   }
 });
 
+test('дизайн: «Собрать дизайн-систему» — агент делает повтор компонентом, копии — экземплярами с их текстами', async () => {
+  const box = makeSandbox();
+  fs.mkdirSync(path.join(box.repo, 'design'));
+  const file = path.join(box.repo, 'design', 'build.pen');
+  const dock = (i: number, label: string) => ({
+    type: 'frame',
+    id: `dock${i}`,
+    name: 'Dock',
+    x: 0,
+    y: 200,
+    width: 375,
+    height: 60,
+    fill: '#FFFFFF',
+    layoutPosition: 'absolute',
+    children: [
+      { type: 'text', id: `dt${i}`, content: label, fontSize: 14 },
+      { type: 'frame', id: `db${i}`, width: 80, height: 40, fill: '#54C89D', children: [{ type: 'text', id: `dbt${i}`, content: 'Ок' }] },
+    ],
+  });
+  fs.writeFileSync(
+    file,
+    JSON.stringify({
+      version: '2.25',
+      children: ['Чат', 'Картинки', 'Видео'].map((label, i) => ({
+        type: 'frame',
+        id: `s${i}`,
+        name: `Экран ${label}`,
+        x: i * 500,
+        y: 0,
+        width: 375,
+        height: 300,
+        layout: 'none',
+        children: [dock(i, label)],
+      })),
+    }),
+  );
+  const l = await launch(box);
+  const { page } = l;
+  try {
+    await page.getByRole('button', { name: 'Проекты' }).click();
+    await openRepoProject(page);
+    await page.getByRole('button', { name: 'Создать', exact: true }).first().click();
+    await page.getByRole('menuitem', { name: /Дизайн/ }).click();
+    await page
+      .getByRole('list', { name: 'Макеты в проекте' })
+      .getByRole('button', { name: /build\.pen/ })
+      .click();
+    await expect(page.locator('.design-tree .design-layer-row[data-path="s0"]')).toBeVisible({ timeout: 30_000 });
+    await panel(page, 'Система');
+    await page.getByRole('button', { name: 'Собрать дизайн-систему' }).click();
+    // Просьба ушла в чат дизайна, чат открылся сам.
+    await expect(page.locator('.design-side-chat .chat-msg.is-user').last()).toContainText('Собери дизайн-систему');
+    const answer = page.locator('.design-side-chat .chat-msg.is-assistant').last();
+    await expect(answer).toContainText('Экземплярами', { timeout: 30_000 });
+    await expect(answer).toContainText('3 × «Dock» (4 узлов)');
+    type N = {
+      id: string;
+      type: string;
+      ref?: string;
+      reusable?: boolean;
+      descendants?: Record<string, Record<string, unknown>>;
+      children?: N[];
+    };
+    const screens = (JSON.parse(await onDisk(page, file)) as { children: N[] }).children;
+    const d = screens.map((s) => s.children![0]);
+    expect(d[0].reusable).toBe(true);
+    expect(d.slice(1).map((x) => [x.type, x.ref, x.descendants?.dt0?.content])).toEqual([
+      ['ref', 'dock0', 'Картинки'],
+      ['ref', 'dock0', 'Видео'],
+    ]);
+    expect(l.errors).toEqual([]);
+  } finally {
+    await quit(l);
+    box.cleanup();
+  }
+});
+
 test('дизайн: формат со страницами (2.26) — тот же макет, что 2.25; две страницы — переключатель и узлы второй по id', async () => {
   const box = makeSandbox();
   fs.mkdirSync(path.join(box.repo, 'design'));

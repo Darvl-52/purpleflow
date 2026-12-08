@@ -64,3 +64,4 @@ export {
   type ElementsResult,
 } from './compareElements';
 export { cloneOps, styleDigest, type CloneOptions } from './inspect';
+export { findRepeats, replaceWithInstanceOps, type RepeatGroup } from './repeats';

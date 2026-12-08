@@ -530,6 +530,30 @@ if (/ДИЗАЙН_ОБРАЗЕЦ/.test(prompt)) {
   reply([style.replace(/\n\s*/g, ' / '), `Узлы: ${nodes.split('\n').length} — ${nodes.split('\n')[2]}`, clone].join(' | '));
 }
 
+// Кнопка «Собрать дизайн-систему»: повторы → первая копия компонентом → остальные копии экземплярами.
+if (/Собери дизайн-систему этого макета/.test(prompt)) {
+  const cfg = opt('--mcp-config');
+  const server = cfg ? JSON.parse(cfg).mcpServers?.['purpleflow-design'] : null;
+  if (!server) reply('MCP дизайна не подключён');
+  let n = 0;
+  const call = async (name, args) => {
+    const r = await fetch(server.url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: ++n, method: 'tools/call', params: { name, arguments: args } }),
+    });
+    const j = await r.json();
+    return j.result?.content?.[0]?.text ?? JSON.stringify(j.error);
+  };
+  const found = await call('design_repeats', {});
+  const ids = /: ([\w, ]+);/.exec(found)?.[1].split(', ') ?? [];
+  await call('design_component', { action: 'make', path: ids[0] });
+  const of = await call('design_repeats', { of: ids[1] });
+  const rest = /: ([\w, ]+)$/.exec(of)?.[1].split(', ') ?? [];
+  const done = await call('design_component', { action: 'replace', component: ids[0], paths: rest });
+  reply(`${found.split('\n')[0]} | ${done}`);
+}
+
 // ДИЗАЙН_СИСТЕМА: агент видит общую систему в обзоре и заводит в ней токен «ds:accent» — правка уходит в её файл.
 if (/ДИЗАЙН_СИСТЕМА/.test(prompt)) {
   const cfg = opt('--mcp-config');

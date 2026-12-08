@@ -383,6 +383,7 @@ export const DESIGN_TOOL_NAMES = [
   'design_component',
   'design_style',
   'design_clone',
+  'design_repeats',
 ];
 
 /** Блок системного промпта сессии дизайна: что за макет и как его править. live — редактор доступен (есть мост MCP). */

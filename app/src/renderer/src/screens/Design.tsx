@@ -73,6 +73,10 @@ const SIDE_KEY = 'purpleflow.designSide';
 const baseName = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
 const dirName = (p: string) => p.replace(/[\\/][^\\/]*$/, '') || p;
 
+/** Просьба кнопки «Собрать дизайн-систему»: как это делать — в системном промпте дизайна. */
+const BUILD_SYSTEM =
+  'Собери дизайн-систему этого макета: цвета и частые значения — в токены, повторяющиеся блоки — в компоненты, их копии — в экземпляры.';
+
 export function DesignScreen({ chatId, initialProject }: { chatId?: string; initialProject?: string }) {
   return chatId ? <DesignEditor key={chatId} chatId={chatId} /> : <DesignPicker initialProject={initialProject} />;
 }
@@ -1275,6 +1279,17 @@ function DesignEditor({ chatId }: { chatId: string }) {
                     .catch((e) => setNote(cleanErr(e)))
                 }
                 frame={root}
+                onBuild={
+                  chat
+                    ? {
+                        busy: working,
+                        run: () => {
+                          openChat();
+                          void bridge.core.sendChat(chat.id, BUILD_SYSTEM).catch((e) => setNote(cleanErr(e)));
+                        },
+                      }
+                    : undefined
+                }
                 onSelect={(p) => {
                   const n = doc ? nodeAt(doc, p) : null;
                   if (n) setSelected(n);
