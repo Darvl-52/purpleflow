@@ -207,7 +207,10 @@ test('«Добавить проект» из боковой панели: мас
 });
 
 test('дерево проектов обновляется после ручного сохранения без перехода с экрана настроек', async () => {
-  await start({ onboarded: true });
+  box = makeSandbox({ settings: { enabledAgents: ['claude'] } });
+  // Фоновый агент не должен сохранить профиль раньше ручного сохранения команд.
+  fs.writeFileSync(path.join(box.root, 'bin', 'claude'), '#!/bin/sh\n[ "$1" = "--version" ] || exit 1\necho "2.1.0 (Claude Code)"\n');
+  l = await launch(box);
   await l.app.evaluate(({ dialog }, repo) => {
     dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [repo] })) as typeof dialog.showOpenDialog;
   }, box.repo);
@@ -217,7 +220,9 @@ test('дерево проектов обновляется после ручно
   await page.getByRole('button', { name: 'Настроить вручную' }).click();
   const branch = page.locator('.side-tree').getByRole('button', { name: 'demo', exact: true });
   await expect(branch).toHaveCount(0);
-  await page.getByRole('button', { name: 'Сохранить для проекта', exact: true }).click();
+  const save = page.getByRole('button', { name: 'Сохранить для проекта', exact: true });
+  await expect(save).toBeVisible();
+  await save.click();
   await expect(branch).toBeVisible();
   await expect(page.getByText('Сохранено для проекта', { exact: true })).toBeVisible();
 });
