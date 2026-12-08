@@ -3,13 +3,13 @@
 // и в AppImage новая версия запускается сама, dmg, deb и rpm открываются в системной программе установки.
 // electron-updater не подходит: он не обновляет portable-exe, а его latest*.yml спорили бы с файлами PurpleFlow.
 import { spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { app, net, shell } from 'electron';
 import { REPO, installerAssetName, isNewerVersion, type LinuxPackage } from '../shared/manifest';
 import type { InstallerUpdate, UpdateResult } from '../shared/types';
-import { fetchOk } from './purpleflow';
+import { downloadResumable } from './download';
+import { STACKS } from './purpleflow';
 
 const API_TIMEOUT_MS = 15_000;
 const DOWNLOAD_TIMEOUT_MS = 30 * 60_000;
@@ -60,29 +60,15 @@ export async function applyInstallerUpdate(onProgress: (p: number) => void): Pro
   const dest = path.join(app.getPath('downloads'), u.file);
   const part = `${dest}.part`;
   try {
-    const res = await fetchOk(u.url, DOWNLOAD_TIMEOUT_MS, 'новую версию установщика');
-    const total = Number(res.headers.get('content-length')) || u.size;
-    const hash = createHash('sha256');
-    const out = fs.createWriteStream(part);
-    const reader = res.body!.getReader();
-    let got = 0;
-    let last = 0;
-    try {
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        hash.update(value);
-        if (!out.write(value)) await new Promise<void>((r) => out.once('drain', () => r()));
-        got += value.length;
-        if (total && got - last > total / 200) {
-          last = got;
-          onProgress(Math.min(1, got / total));
-        }
-      }
-    } finally {
-      await new Promise<void>((r) => out.end(r));
-    }
-    if (hash.digest('hex') !== u.sha256) throw new Error('Контрольная сумма не совпала: файл повреждён или подменён. Попробуйте ещё раз.');
+    const sum = await downloadResumable(u.url, part, {
+      stacks: STACKS,
+      size: u.size,
+      algorithm: 'sha256',
+      timeoutMs: DOWNLOAD_TIMEOUT_MS,
+      what: 'новую версию установщика',
+      onProgress,
+    });
+    if (sum !== u.sha256) throw new Error('Контрольная сумма не совпала: файл повреждён или подменён. Попробуйте ещё раз.');
     fs.rmSync(dest, { force: true });
     fs.renameSync(part, dest);
   } catch (e) {

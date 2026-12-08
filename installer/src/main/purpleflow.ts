@@ -1,6 +1,5 @@
 // Сам PurpleFlow: найти уже установленный, иначе скачать последний выпуск, сверить sha512 и поставить без вопросов.
 import { execFileSync, spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -17,6 +16,7 @@ import {
   type Asset,
 } from '../shared/manifest';
 import type { LaunchResult, StepState } from '../shared/types';
+import { describeFailure, downloadResumable, type Stack } from './download';
 
 type Emit = (s: StepState) => void;
 
@@ -87,39 +87,23 @@ export async function checkPurpleFlow(): Promise<StepState> {
   return { id: 'purpleflow', status: 'ok', detail: await installedVersion(p) };
 }
 
-type Fetcher = (url: string, init: RequestInit) => Promise<Response>;
-
 /**
  * Два сетевых стека: Chromium (net.fetch — системный прокси, сертификаты ОС) и Node (fetch, напрямую). На части
  * машин один из них получает от CDN GitHub ошибку — прокси, VPN или антивирус с проверкой трафика вмешиваются по-
  * разному, — поэтому при неудаче пробуем другой, а затем первый ещё раз после паузы.
  */
-const ATTEMPTS: { name: string; fetch: Fetcher; delayMs: number }[] = [
-  { name: 'Chromium', fetch: (u, i) => net.fetch(u, i), delayMs: 0 },
-  { name: 'Node', fetch: (u, i) => fetch(u, i), delayMs: 0 },
-  { name: 'Chromium', fetch: (u, i) => net.fetch(u, i), delayMs: 3000 },
+export const STACKS: Stack[] = [
+  { name: 'Chromium', fetch: (u, i) => net.fetch(u, i) },
+  { name: 'Node', fetch: (u, i) => fetch(u, i) },
+];
+const ATTEMPTS = [
+  { ...STACKS[0], delayMs: 0 },
+  { ...STACKS[1], delayMs: 0 },
+  { ...STACKS[0], delayMs: 3000 },
 ];
 
-/** «HTTP 400 от release-assets.githubusercontent.com (AuthenticationFailed)» — чтобы по отчёту было видно, кто отказал. */
-async function describeFailure(res: Response): Promise<string> {
-  let host = '';
-  try {
-    host = new URL(res.url).host;
-  } catch {
-    /* адреса нет — опишем без него */
-  }
-  let body = '';
-  try {
-    body = (await res.text()).replace(/\s+/g, ' ').trim().slice(0, 200);
-  } catch {
-    /* тело не прочиталось */
-  }
-  const code = /<Code>([^<]+)<\/Code>/.exec(body)?.[1];
-  return `HTTP ${res.status}${host ? ` от ${host}` : ''}${code ? ` (${code})` : body ? `: ${body}` : ''}`;
-}
-
 /** Ответ с телом от первого стека, который смог; иначе — ошибка с причиной каждой попытки. */
-export async function fetchOk(url: string, timeoutMs: number, what: string): Promise<Response> {
+async function fetchOk(url: string, timeoutMs: number, what: string): Promise<Response> {
   const failures: string[] = [];
   for (const a of ATTEMPTS) {
     if (a.delayMs) await new Promise((r) => setTimeout(r, a.delayMs));
@@ -143,33 +127,17 @@ async function latestAsset(): Promise<Asset> {
   return asset;
 }
 
-/** Скачивание потоком: файл в сотню мегабайт не держим в памяти, а сумму считаем на лету. */
+/** Скачивание потоком с докачкой после обрыва: файл в сотню мегабайт не держим в памяти, а сумму считаем на лету. */
 async function download(asset: Asset, dest: string, onProgress: (p: number) => void): Promise<void> {
-  const res = await fetchOk(assetUrl(asset), DOWNLOAD_TIMEOUT_MS, 'PurpleFlow');
-  if (!res.body) throw new Error('Не удалось скачать PurpleFlow: пустой ответ');
-  const total = Number(res.headers.get('content-length')) || asset.size;
-  const hash = createHash('sha512');
-  const out = fs.createWriteStream(dest);
-  const reader = res.body.getReader();
-  let got = 0;
-  let last = 0;
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      hash.update(value);
-      if (!out.write(value)) await new Promise<void>((r) => out.once('drain', () => r()));
-      got += value.length;
-      if (total && got - last > total / 200) {
-        last = got;
-        onProgress(Math.min(1, got / total));
-      }
-    }
-  } finally {
-    await new Promise<void>((r) => out.end(r));
-  }
-  if (hash.digest('base64') !== asset.sha512)
-    throw new Error('Контрольная сумма не совпала: файл повреждён или подменён. Попробуйте ещё раз.');
+  const sum = await downloadResumable(assetUrl(asset), dest, {
+    stacks: STACKS,
+    size: asset.size,
+    algorithm: 'sha512',
+    timeoutMs: DOWNLOAD_TIMEOUT_MS,
+    what: 'PurpleFlow',
+    onProgress,
+  });
+  if (sum !== asset.sha512) throw new Error('Контрольная сумма не совпала: файл повреждён или подменён. Попробуйте ещё раз.');
 }
 
 async function installMac(zip: string): Promise<string> {
