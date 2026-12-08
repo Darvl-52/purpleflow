@@ -5,6 +5,7 @@ import http from 'node:http';
 import os from 'node:os';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { expect, test } from '@playwright/test';
 import { launch, makeSandbox, quit, openRepoProject } from './harness';
 
@@ -1979,6 +1980,69 @@ test('чат: несказанное в поле — у каждого чата 
     await page.getByRole('menuitem', { name: /Чат/ }).click();
     await expect(input).toHaveValue('');
     expect(l.errors).toEqual([]);
+  } finally {
+    await quit(l);
+    box.cleanup();
+  }
+});
+
+/** PNG одного цвета w×h — для проверки, как картинки уходят агенту. */
+function solidPng(w: number, h: number): Buffer {
+  const table = Array.from({ length: 256 }, (_, n) => {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    return c >>> 0;
+  });
+  const crc = (b: Buffer) => {
+    let c = 0xffffffff;
+    for (const x of b) c = table[(c ^ x) & 255] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  };
+  const chunk = (type: string, data: Buffer) => {
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(data.length);
+    const body = Buffer.concat([Buffer.from(type), data]);
+    const sum = Buffer.alloc(4);
+    sum.writeUInt32BE(crc(body));
+    return Buffer.concat([len, body, sum]);
+  };
+  const head = Buffer.alloc(13);
+  head.writeUInt32BE(w, 0);
+  head.writeUInt32BE(h, 4);
+  head[8] = 8;
+  head[9] = 2;
+  const row = Buffer.concat([Buffer.from([0]), Buffer.alloc(w * 3, 0x80)]);
+  const raw = Buffer.concat(Array.from({ length: h }, () => row));
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk('IHDR', head),
+    chunk('IDAT', zlib.deflateSync(raw)),
+    chunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+
+test('чат: картинки — прямо в сообщении агенту, крупные уменьшены до 2000 точек, шагов Read нет', async () => {
+  const box = makeSandbox();
+  const l = await launch(box);
+  const { page } = l;
+  try {
+    await page.getByRole('button', { name: 'Создать', exact: true }).first().click();
+    await page.getByRole('menuitem', { name: /Чат/ }).click();
+    const small = path.join(box.root, 'small.png');
+    const big = path.join(box.root, 'retina.png');
+    const note = path.join(box.root, 'заметка.txt');
+    fs.writeFileSync(small, solidPng(64, 32));
+    fs.writeFileSync(big, solidPng(3000, 40));
+    fs.writeFileSync(note, 'привет');
+    await page.locator('.chat-compose input[type="file"]').setInputFiles([small, big, note]);
+    await expect(page.locator('.chat-compose .chat-file')).toHaveCount(3);
+    const input = page.locator('.chat-compose textarea');
+    await input.fill('КАРТИНКИ_ВХОД');
+    await input.press('Enter');
+    // Обе картинки — в сообщении (без шагов Read), большая — 2000 по большей стороне; заметка — не картинка, её список свой.
+    await expect(page.locator('.chat-msg.is-assistant').last()).toContainText('В сообщении картинок: 2, стороны: 64,2000; путями: 0', {
+      timeout: 30_000,
+    });
   } finally {
     await quit(l);
     box.cleanup();

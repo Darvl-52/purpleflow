@@ -391,6 +391,79 @@ function readableTail(stdout: string): string {
   return out.slice(-5).join('\n');
 }
 
+/** Сколько картинок класть прямо в сообщение; остальные — путями. */
+const INLINE_MAX = 20;
+/** API берёт картинку до 5 МБ в base64 — это ~3,75 МБ файла. */
+const INLINE_BYTES = 3_700_000;
+/** Больше 20 картинок в переписке — API режет каждую до 2000 точек; крупнее не отправляем, чтобы ход не упал. */
+const INLINE_SIDE = 2000;
+const MIME: Record<string, string> = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+};
+
+/** Ширина и высота PNG, GIF, JPEG по заголовку; null — не разобрали. */
+export function imageSize(b: Buffer): { w: number; h: number } | null {
+  if (b.length > 24 && b.readUInt32BE(0) === 0x89504e47) return { w: b.readUInt32BE(16), h: b.readUInt32BE(20) };
+  if (b.length > 10 && b.toString('latin1', 0, 3) === 'GIF') return { w: b.readUInt16LE(6), h: b.readUInt16LE(8) };
+  if (b.length > 4 && b[0] === 0xff && b[1] === 0xd8) {
+    for (let i = 2; i + 9 < b.length;) {
+      if (b[i] !== 0xff) return null;
+      const m = b[i + 1];
+      const len = b.readUInt16BE(i + 2);
+      // SOF0…SOF15, кроме DHT (C4), JPG (C8), DAC (CC): в них размер кадра.
+      if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) return { w: b.readUInt16BE(i + 7), h: b.readUInt16BE(i + 5) };
+      i += 2 + len;
+    }
+  }
+  if (b.length > 30 && b.toString('latin1', 0, 4) === 'RIFF' && b.toString('latin1', 8, 12) === 'WEBP') {
+    const kind = b.toString('latin1', 12, 16);
+    if (kind === 'VP8X') return { w: 1 + b.readUIntLE(24, 3), h: 1 + b.readUIntLE(27, 3) };
+    if (kind === 'VP8 ') return { w: b.readUInt16LE(26) & 0x3fff, h: b.readUInt16LE(28) & 0x3fff };
+    if (kind === 'VP8L') {
+      const v = b.readUInt32LE(21);
+      return { w: 1 + (v & 0x3fff), h: 1 + ((v >> 14) & 0x3fff) };
+    }
+  }
+  return null;
+}
+
+/**
+ * Картинки к сообщению claude: подходящие — блоками прямо в сообщении (через --input-format stream-json), остальные —
+ * путями, их агент откроет инструментом Read. Раньше все шли путями, и каждая стоила отдельного запроса к модели:
+ * десять скриншотов — десять шагов (через прокси ~25 с каждый) до начала работы.
+ */
+export function claudeImages(files: string[]): { blocks: Record<string, unknown>[]; paths: string[] } {
+  const blocks: Record<string, unknown>[] = [];
+  const paths: string[] = [];
+  for (const f of files) {
+    const mime = MIME[path.extname(f).toLowerCase()];
+    let data: Buffer | null = null;
+    try {
+      if (mime && blocks.length < INLINE_MAX && fs.statSync(f).size <= INLINE_BYTES) data = fs.readFileSync(f);
+    } catch {
+      data = null;
+    }
+    const size = data ? imageSize(data) : null;
+    if (data && size && Math.max(size.w, size.h) <= INLINE_SIDE)
+      blocks.push({ type: 'image', source: { type: 'base64', media_type: mime, data: data.toString('base64') } });
+    else paths.push(f);
+  }
+  return { blocks, paths };
+}
+
+/** stdin claude: текст как есть или, с картинками, одно сообщение stream-json — картинки и текст. */
+export function claudeStdin(prompt: string, images: string[] | undefined): { text: string; stream: boolean } {
+  const { blocks, paths } = claudeImages(images ?? []);
+  const text = paths.length ? `${prompt}\n\nИзображения (открой инструментом Read):\n${paths.map((f) => `- ${f}`).join('\n')}` : prompt;
+  if (!blocks.length) return { text, stream: false };
+  const msg = { type: 'user', message: { role: 'user', content: [...blocks, { type: 'text', text }] } };
+  return { text: `${JSON.stringify(msg)}\n`, stream: true };
+}
+
 export async function runClaude(o: AgentRunOptions): Promise<AgentResult> {
   const input = claudeInput(o);
   // С прокси настройки запуска несут ключ — в файл, читаемый только владельцем, и сразу после запуска удаляем.
@@ -416,10 +489,13 @@ async function runClaudeWith(
   let freshText = false;
   const out = (s: string) => o.onOutput(crlf(s));
   const step = (st: AgentStep) => o.onStep?.(st);
-  const r = await run(o.bin, claudeArgs({ ...o, systemPrompt: input.systemPrompt }, settingsFile), {
+  const stdin = claudeStdin(input.prompt, o.images);
+  const args = claudeArgs({ ...o, systemPrompt: input.systemPrompt }, settingsFile);
+  if (stdin.stream) args.push('--input-format', 'stream-json');
+  const r = await run(o.bin, args, {
     cwd: o.cwd,
     env: claudeEnv(o),
-    input: input.prompt,
+    input: stdin.text,
     timeoutMs: o.timeoutMs,
     idleTimeoutMs: o.idleTimeoutMs,
     group: o.group,

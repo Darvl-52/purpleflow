@@ -31,6 +31,7 @@ import { useMentions } from './ChatMentions';
 import { Button } from '../components/ui';
 import { Select, useOutside } from '../components/Dropdown';
 import { AgentModelPicker } from '../components/AgentModelPicker';
+import { agentFileBytes } from '../lib/agentImage';
 import { useModelOptions } from '../lib/useModelOptions';
 import { trialModelOf, trialOptions, useTrialLock } from '../lib/trial';
 import { onCoreEvent, useStore } from '../lib/store';
@@ -447,7 +448,7 @@ export function ChatScreen({
     setGen(null);
     try {
       const attachments = await Promise.all(
-        files.map(async (f) => ({ name: f.file.name || 'screenshot.png', data: new Uint8Array(await f.file.arrayBuffer()) })),
+        files.map(async (f) => ({ name: f.file.name || 'screenshot.png', data: await agentFileBytes(f.file) })),
       );
       let id = chat?.id;
       if (!id) {

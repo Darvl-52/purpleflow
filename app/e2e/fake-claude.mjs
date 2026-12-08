@@ -34,6 +34,22 @@ if (args[0] === 'mcp') {
 
 let prompt = '';
 for await (const chunk of process.stdin) prompt += chunk;
+// --input-format stream-json: сообщение с картинками — блоки image и текст; промпт — текст, картинки — отдельно.
+/** Картинки прямо в сообщении: наибольшая сторона каждой (по заголовку PNG). */
+const inlineImages = [];
+if (process.argv.includes('--input-format')) {
+  const texts = [];
+  for (const line of prompt.split('\n').filter(Boolean)) {
+    for (const b of JSON.parse(line).message?.content ?? []) {
+      if (b.type === 'text') texts.push(b.text);
+      if (b.type === 'image') {
+        const png = Buffer.from(b.source.data, 'base64');
+        inlineImages.push(Math.max(png.readUInt32BE(16), png.readUInt32BE(20)));
+      }
+    }
+  }
+  prompt = texts.join('\n');
+}
 // Для скриншотов: шкала прогона с мгновенными стадиями выглядела бы пустой.
 if (process.env.FAKE_CLAUDE_DELAY_MS) await new Promise((r) => setTimeout(r, Number(process.env.FAKE_CLAUDE_DELAY_MS)));
 const opt = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : '');
@@ -507,6 +523,12 @@ if (/ДИЗАЙН_СТРАНИЦЫ/.test(prompt)) {
     parts.push((await call('design_set', { changes: [{ path: 'desk', props: { name: 'Десктоп 1440' } }] }))[0].text);
   }
   reply(parts.join(' | '));
+}
+
+// КАРТИНКИ_ВХОД: что дошло — картинки в сообщении (их наибольшие стороны) и пути для Read.
+if (/КАРТИНКИ_ВХОД/.test(prompt)) {
+  const paths = (/Изображения \(открой инструментом Read\):\n((?:- .+\n?)+)/.exec(prompt)?.[1] ?? '').split('\n').filter(Boolean);
+  reply(`В сообщении картинок: ${inlineImages.length}, стороны: ${inlineImages.join(',')}; путями: ${paths.length}`);
 }
 
 // ДИЗАЙН_СКРИПТ: design_execute — копия экрана с правками, проверка раскладки и скриншот одним вызовом; упавший

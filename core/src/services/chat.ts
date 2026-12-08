@@ -799,12 +799,12 @@ async function turn(k: Kernel, chat: ChatFile, batch: ChatMessage[], compact = f
       if (thread) chat.session = { agent, id: thread };
       chat.mcpOnce = undefined;
     } else {
-      // claude не принимает изображения флагом — даём пути, он откроет их инструментом Read.
-      if (images.length) prompt += `\n\nИзображения (открой инструментом Read):\n${images.map((f) => `- ${f}`).join('\n')}`;
+      // Картинки — прямо в сообщении (крупные и тяжёлые — путями для Read): см. claudeImages.
       const sessionId = session ?? crypto.randomUUID();
       res = await k.claude({
         ...common,
         prompt,
+        images: images.length ? images : undefined,
         claudeAuth: s.claudeAuth,
         partial: true,
         systemPrompt: session ? undefined : sys,

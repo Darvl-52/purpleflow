@@ -4,7 +4,17 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { claudeArgs, claudeEnv, claudeInput, claudeNotice, claudeSettings, runClaude } from './agents/claude.js';
+import {
+  claudeArgs,
+  claudeEnv,
+  claudeImages,
+  claudeInput,
+  claudeNotice,
+  claudeSettings,
+  claudeStdin,
+  imageSize,
+  runClaude,
+} from './agents/claude.js';
 import { codexArgs, codexItemSteps, codexMinFor, codexProxyBase, runCodex, versionBelow, type CodexOptions } from './agents/codex.js';
 import { questionsOf, todosOf, toolName, toolView } from './agents/tools.js';
 import { addUsage, clip, emptyUsage, explainError, type AgentRunOptions, type AgentStep } from './agents/common.js';
@@ -792,4 +802,76 @@ test('сессия дизайна: инструкции проекта (CLAUDE.m
   const cx = codexArgs({ cwd: '/w', sandbox: 'read-only', noProjectDocs: true }, { lastFile: '/l' });
   assert.equal(cx[cx.indexOf('project_doc_max_bytes=0') - 1], '-c');
   assert.ok(!codexArgs({ cwd: '/w', sandbox: 'read-only' }, { lastFile: '/l' }).includes('project_doc_max_bytes=0'));
+});
+
+test('claude: картинки — блоками в сообщении (stream-json); крупнее 2000 точек, тяжёлые и незнакомые — путями для Read', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pf-img-'));
+  try {
+    const png = (w: number, h: number) => {
+      const b = Buffer.alloc(33);
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(b);
+      b.writeUInt32BE(w, 16);
+      b.writeUInt32BE(h, 20);
+      return b;
+    };
+    const small = path.join(dir, 'a.png');
+    const wide = path.join(dir, 'b.png');
+    const odd = path.join(dir, 'c.bmp');
+    fs.writeFileSync(small, png(800, 600));
+    fs.writeFileSync(wide, png(2874, 1562));
+    fs.writeFileSync(odd, 'BM');
+    const r = claudeImages([small, wide, odd, path.join(dir, 'нет.png')]);
+    assert.equal(r.blocks.length, 1);
+    assert.deepEqual(r.blocks[0].source, { type: 'base64', media_type: 'image/png', data: png(800, 600).toString('base64') });
+    assert.deepEqual(r.paths, [wide, odd, path.join(dir, 'нет.png')]);
+    // stdin: одна строка stream-json — картинки, затем текст со списком остального для Read.
+    const s = claudeStdin('Сделай экран', [small, wide]);
+    assert.equal(s.stream, true);
+    const msg = JSON.parse(s.text);
+    assert.deepEqual(
+      msg.message.content.map((b: { type: string }) => b.type),
+      ['image', 'text'],
+    );
+    assert.match(msg.message.content[1].text, /^Сделай экран\n\nИзображения \(открой инструментом Read\):\n- .*b\.png$/);
+    // Без подходящих картинок — обычный текст, как раньше.
+    assert.deepEqual(claudeStdin('Привет', undefined), { text: 'Привет', stream: false });
+    assert.equal(claudeStdin('Привет', [wide]).stream, false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('claude: размер картинки по заголовку — PNG, GIF, JPEG, WebP', () => {
+  const gif = Buffer.from('GIF89a\x10\x00\x20\x00', 'latin1');
+  assert.deepEqual(imageSize(Buffer.concat([gif, Buffer.alloc(8)])), { w: 16, h: 32 });
+  // JPEG: SOI, APP0 (длина 16), SOF0 с высотой 480 и шириной 640.
+  const jpg = Buffer.from([
+    0xff,
+    0xd8,
+    0xff,
+    0xe0,
+    0x00,
+    0x10,
+    ...Array(14).fill(0),
+    0xff,
+    0xc0,
+    0x00,
+    0x11,
+    0x08,
+    0x01,
+    0xe0,
+    0x02,
+    0x80,
+    0,
+    0,
+    0,
+  ]);
+  assert.deepEqual(imageSize(jpg), { w: 640, h: 480 });
+  const webp = Buffer.alloc(32);
+  webp.write('RIFF', 0, 'latin1');
+  webp.write('WEBPVP8X', 8, 'latin1');
+  webp.writeUIntLE(1999, 24, 3);
+  webp.writeUIntLE(99, 27, 3);
+  assert.deepEqual(imageSize(webp), { w: 2000, h: 100 });
+  assert.equal(imageSize(Buffer.from('просто текст')), null);
 });
