@@ -7,19 +7,16 @@ import type { ExtraMcp } from '../agents/common.js';
 import { DESIGN_MCP_NAME, designEndpoint } from '../designbridge.js';
 import type { Kernel } from '../kernel.js';
 
-/** Инструменты MCP дизайна, которые не правят макет: им можно без подтверждения и без сессии «Дизайн». */
+/**
+ * Инструменты MCP дизайна у верстальщика: макет не правят, им можно без подтверждения и без сессии «Дизайн».
+ * Тот же список приложение отдаёт в tools/list (DESIGN_READ_TOOLS в app/src/main/design.ts).
+ */
 export const DESIGN_READ_TOOL_NAMES = [
   'design_overview',
-  'design_tree',
-  'design_node',
-  'design_find',
-  'design_screenshot',
-  'design_export',
-  'design_lint',
+  'design_execute',
   'design_code',
   'design_tokens',
   'design_assets',
-  'design_compare',
   'design_check',
 ];
 

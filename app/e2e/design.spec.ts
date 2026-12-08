@@ -1164,7 +1164,7 @@ test('вёрстка по макету: @макет в обычном чате �
     await expect(page.locator('.chat-file.is-mockup')).toContainText('landing.pen');
     const answer = page.locator('.chat-msg.is-assistant').last();
     await expect(answer).toContainText('Сверка:', { timeout: 30_000 });
-    await expect(answer).toContainText('Инструменты: только чтение, code=true');
+    await expect(answer).toContainText('Инструменты: только чтение, code=true exec=true tree=false compare=false всего=6');
     await expect(answer).toContainText('Код: каркас есть');
     await expect(answer).toContainText('Правка: Макет здесь только для чтения');
     await expect(answer).toContainText('Сверка: Отличается 0% пикселей');

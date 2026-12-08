@@ -653,7 +653,7 @@ if (/ВЕРСТКА/.test(prompt)) {
   const chkText = chk.find((c) => c.type === 'text')?.text ?? '';
   reply(
     [
-      `Инструменты: ${tools.includes('design_set') ? 'есть правка' : 'только чтение'}, code=${tools.includes('design_code')}`,
+      `Инструменты: ${tools.includes('design_set') ? 'есть правка' : 'только чтение'}, code=${tools.includes('design_code')} exec=${tools.includes('design_execute')} tree=${tools.includes('design_tree')} compare=${tools.includes('design_compare')} всего=${tools.length}`,
       `Код: ${code.includes('display: "flex"') || code.includes('position: "relative"') ? 'каркас есть' : code.slice(0, 200)}`,
       `Токены: ${tokens}`,
       `Ассеты: ${assets.split('\n')[0]}`,

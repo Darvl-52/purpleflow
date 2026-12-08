@@ -739,8 +739,7 @@ function codeBody(code: string, format: string, out: string | null): string[] {
 
 /**
  * Что сессия «Дизайна» больше не видит: всё это делает design_execute одним скриптом, а описание каждого инструмента
- * уходило в контекст на каждом шаге. Вызов по имени работает (старые сессии, проверки); верстальщику (только чтение)
- * инструменты чтения по-прежнему видны — его промпты на них.
+ * уходило в контекст на каждом шаге. Вызов по имени работает (старые сессии, проверки).
  */
 export const DESIGN_LEGACY_TOOLS = new Set([
   'design_tree',
@@ -754,6 +753,20 @@ export const DESIGN_LEGACY_TOOLS = new Set([
   'design_repeats',
   'design_style',
   'design_screenshot',
+]);
+
+/**
+ * Что видит верстальщик (макет только на чтение, обычный чат или задача): вход в макет, чтение скриптом, каркас кода,
+ * токены, ассеты и сверка. Остальное ему не нужно, а описания занимали контекст на каждом шаге; вызов по имени
+ * работает, правящие инструменты отказывают. Список — как DESIGN_READ_TOOL_NAMES в core/src/services/mockups.ts.
+ */
+export const DESIGN_READ_TOOLS = new Set([
+  'design_overview',
+  'design_execute',
+  'design_code',
+  'design_tokens',
+  'design_assets',
+  'design_check',
 ]);
 
 export const DESIGN_TOOLS: { name: string; description: string; inputSchema: Json; write?: boolean }[] = [
@@ -986,7 +999,7 @@ API: Get(path,{depth}) — узел (дети до depth, по умолчани�
   {
     name: 'design_check',
     description:
-      'Сверить страницу с макетом одним вызовом: откроет url в скрытом окне ровно в ширину фрейма (анимации выключены, страница прокручена для ленивой подгрузки), снимет её целиком, соберёт элементы с data-name и сверит — пиксели и расхождения по блокам, как design_compare. Несколько разрешений сразу — checks: [{path: фрейм десктопа, url}, {path: фрейм мобилки, url}] (до 4). Настраивать окно, скриншот и eval самому не нужно. url — адрес приложения (app_start вернёт его), со страницей: http://localhost:5173/flow.',
+      'Сверить страницу с макетом одним вызовом: откроет url в скрытом окне ровно в ширину фрейма (анимации выключены, страница прокручена для ленивой подгрузки), снимет её целиком, соберёт элементы с data-name и сверит — пиксели и расхождения по блокам. Несколько разрешений сразу — checks: [{path: фрейм десктопа, url}, {path: фрейм мобилки, url}] (до 4). Настраивать окно, скриншот и eval самому не нужно. url — адрес приложения (app_start вернёт его), со страницей: http://localhost:5173/flow.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1725,7 +1738,7 @@ async function rpc(ctx: Ctx, m: { id?: number | string; method: string; params?:
       return reply({});
     case 'tools/list':
       return reply({
-        tools: DESIGN_TOOLS.filter((t) => (ctx.readonly ? !t.write || t.name === 'design_lint' : !DESIGN_LEGACY_TOOLS.has(t.name))).map(
+        tools: DESIGN_TOOLS.filter((t) => (ctx.readonly ? DESIGN_READ_TOOLS.has(t.name) : !DESIGN_LEGACY_TOOLS.has(t.name))).map(
           ({ write: _w, ...t }) => (void _w, t),
         ),
       });
