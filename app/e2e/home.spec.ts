@@ -1,4 +1,4 @@
-// Главный экран: три большие карточки — «Новый чат», «Создать задачу» и «Новый дизайн»; логотип возвращает сюда.
+// Действия в центре стартового экрана и навигация в свёрнутой панели.
 import path from 'node:path';
 import { expect, test } from '@playwright/test';
 import { launch, makeSandbox, quit } from './harness';
@@ -13,21 +13,21 @@ test('главный экран: «Создать задачу» и «Новый
     const chat = page.getByRole('button', { name: /^Новый чат/ });
     await expect(task).toBeVisible();
     await expect(chat).toBeVisible();
-    // Карточки появляются с анимацией — меряем после неё. Карточки квадратные.
-    await page.waitForTimeout(700);
-    const b = (await task.boundingBox())!;
-    expect(Math.abs(b.width - b.height)).toBeLessThan(2);
-    // Заголовки карточек на одной высоте, хоть описания и разной длины.
-    const ty = async (kind: string) => (await page.locator(`.home-card.is-${kind} strong`).boundingBox())!.y;
-    expect(Math.abs((await ty('task')) - (await ty('chat')))).toBeLessThan(1);
-    expect(Math.abs((await ty('design')) - (await ty('chat')))).toBeLessThan(1);
+    const actions = page.locator('.home-actions');
+    const design = actions.getByRole('button', { name: /^Новый макет/ });
+    await expect(design).toBeVisible();
+    const [chatRow, taskRow, designRow] = await Promise.all([chat.boundingBox(), task.boundingBox(), design.boundingBox()]);
+    expect(chatRow!.y).toBeLessThan(taskRow!.y);
+    expect(taskRow!.y).toBeLessThan(designRow!.y);
+    expect(chatRow!.x).toEqual(designRow!.x);
+    await expect(page.getByRole('button', { name: 'Создать', exact: true })).toHaveCount(0);
     if (process.env.PURPLEFLOW_SHOTS) {
       await page.waitForTimeout(700);
       await page.screenshot({ path: path.join(box.root, '..', 'pf-home.png') });
     }
 
     // Третья карточка — «Новый дизайн»: выбор макета.
-    await page.getByRole('button', { name: /^Новый дизайн/ }).click();
+    await design.click();
     await expect(page.getByRole('heading', { name: 'Новый дизайн' })).toBeVisible();
     await page.getByRole('button', { name: 'Главная' }).click();
 
@@ -86,10 +86,7 @@ test('свёрнутая панель: колонка иконок, каждая
     await rail.getByRole('button', { name: 'Проекты' }).click();
     await expect(page.getByRole('button', { name: 'Новый проект', exact: true }).first()).toBeVisible();
     await expect(rail.getByRole('button', { name: 'Проекты' })).toHaveClass(/is-on/);
-    await rail.getByRole('button', { name: 'Новый чат' }).click();
-    await expect(page.locator('.chat-compose textarea')).toBeVisible();
-    await rail.getByRole('button', { name: 'Новая задача' }).click();
-    await expect(page.locator('#task')).toBeVisible();
+    await expect(rail.getByRole('button', { name: 'Новый чат' })).toHaveCount(0);
     await rail.getByRole('button', { name: 'Настройки' }).click();
     await expect(page.getByRole('heading', { name: 'Настройки', level: 1 })).toBeVisible();
     await rail.getByRole('button', { name: 'Главная' }).click();

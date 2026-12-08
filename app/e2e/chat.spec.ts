@@ -7,15 +7,14 @@ import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { expect, test } from '@playwright/test';
-import { launch, makeSandbox, quit, openRepoProject } from './harness';
+import { launch, makeSandbox, quit, openRepoProject, openFromHome } from './harness';
 
 test('чат: улучшение запроса и возврат исходного текста', async () => {
   const box = makeSandbox();
   const l = await launch(box);
   const { page } = l;
   try {
-    await page.getByRole('button', { name: 'Создать', exact: true }).click();
-    await page.getByRole('menuitem', { name: /Чат/ }).click();
+    await openFromHome(page, 'chat');
     const input = page.locator('.chat-compose textarea');
     const original = 'хочу чтобы при клике на модель открывался список';
     await input.fill(original);
@@ -41,8 +40,7 @@ test('чат: улучшение сохраняет команду картин�
   const l = await launch(box);
   const { page } = l;
   try {
-    await page.getByRole('button', { name: 'Создать', exact: true }).click();
-    await page.getByRole('menuitem', { name: /Чат/ }).click();
+    await openFromHome(page, 'chat');
     const input = page.locator('.chat-compose textarea');
     const improve = page.getByRole('button', { name: 'Улучшить запрос' });
     await input.fill('/картинка кот в тумане');
@@ -69,8 +67,7 @@ test('чат: ссылка с параметром сохраняет черно
   const l = await launch(box);
   const { page } = l;
   try {
-    await page.getByRole('button', { name: 'Создать', exact: true }).click();
-    await page.getByRole('menuitem', { name: /Чат/ }).click();
+    await openFromHome(page, 'chat');
     const input = page.locator('.chat-compose textarea');
     await input.fill('Покажи ссылки Markdown');
     await input.press('Enter');
@@ -107,8 +104,7 @@ test('чат: агент без вызова просит полный дост�
   const l = await launch(box);
   const { page } = l;
   try {
-    await page.getByRole('button', { name: 'Создать', exact: true }).click();
-    await page.getByRole('menuitem', { name: /Чат/ }).click();
+    await openFromHome(page, 'chat');
     const input = page.locator('.chat-compose textarea');
     await input.fill('Закоммить молча');
     await input.press('Enter');
@@ -128,8 +124,7 @@ test('чат: песочница правок не пустила команду
   const l = await launch(box);
   const { page } = l;
   try {
-    await page.getByRole('button', { name: 'Создать', exact: true }).click();
-    await page.getByRole('menuitem', { name: /Чат/ }).click();
+    await openFromHome(page, 'chat');
     const input = page.locator('.chat-compose textarea');
     await input.fill('Закоммить правки');
     await input.press('Enter');
@@ -161,8 +156,7 @@ test('чат: панель под полем ввода, таблица и бл�
   const l = await launch(box, { HOME: home });
   const { page } = l;
   try {
-    await page.getByRole('button', { name: 'Создать', exact: true }).click();
-    await page.getByRole('menuitem', { name: /Чат/ }).click();
+    await openFromHome(page, 'chat');
 
     const bar = page.locator('.chat-compose-bar');
     // Режим — выпадающий список из трёх: по умолчанию правки.
@@ -295,8 +289,7 @@ test('чат: «@» подставляет файл проекта, «/» — с
   const l = await launch(box);
   const { page } = l;
   try {
-    await page.getByRole('button', { name: 'Создать', exact: true }).click();
-    await page.getByRole('menuitem', { name: /Чат/ }).click();
+    await openFromHome(page, 'chat');
     // Проект — через «Выбрать папку…»: системный диалог в обвязке отвечает папкой песочницы.
     await page.getByRole('button', { name: 'Проект', exact: true }).click();
     await page.getByRole('option', { name: /Выбрать папку/ }).click();
@@ -333,7 +326,6 @@ test('чат: «@» подставляет файл проекта, «/» — с
     await expect(ses.locator('li').filter({ has: page.locator('.skill-name', { hasText: /^review$/ }) })).toContainText('не в git');
 
     // Экран проекта: те же скиллы и какие агенты найдут их сами.
-    await page.getByRole('button', { name: 'Проекты' }).click();
     await openRepoProject(page);
     await page.getByRole('tab', { name: 'Обзор' }).click();
     const panel = page.locator('.overview-skills');
@@ -397,8 +389,7 @@ test('чат: вкладка «Файлы» — дерево проекта, с�
   const l = await launch(box);
   const { page } = l;
   try {
-    await page.getByRole('button', { name: 'Создать', exact: true }).click();
-    await page.getByRole('menuitem', { name: /Чат/ }).click();
+    await openFromHome(page, 'chat');
     await page.getByRole('button', { name: 'Проект', exact: true }).click();
     await page.getByRole('option', { name: /Выбрать папку/ }).click();
     const input = page.locator('.chat-compose textarea');
@@ -484,7 +475,6 @@ test('Git: переключение ветки и новая ветка из с�
   const l = await launch(box);
   const { page } = l;
   try {
-    await page.getByRole('button', { name: 'Проекты', exact: true }).click();
     await openRepoProject(page);
     await page.getByRole('tab', { name: 'Git' }).click();
     await page.getByRole('button', { name: /main · веток: 2/ }).click();
@@ -553,7 +543,6 @@ test('Git (просмотр): ветки, история с графом и ди
   const l = await launch(box);
   const { page } = l;
   try {
-    await page.getByRole('button', { name: 'Проекты', exact: true }).click();
     await openRepoProject(page);
     await page.getByRole('tab', { name: 'Git' }).click();
     const log = page.getByRole('list', { name: 'История коммитов' });
@@ -578,7 +567,7 @@ test('Git (просмотр): ветки, история с графом и ди
     await log.getByRole('listitem').filter({ hasText: 'Правка в main' }).click();
     await expect(page.locator('.git-commit-title')).toHaveText('Правка в main');
     await expect(page.locator('.git-diff')).toContainText('math.js');
-    await page.getByRole('button', { name: 'История' }).click();
+    await page.getByRole('button', { name: 'История', exact: true }).click();
     await expect(log).toBeVisible();
 
     // В чате — та же вкладка.
@@ -616,8 +605,7 @@ test('чат: уровень рассуждений — в меню модели
   const l = await launch(box);
   const { page } = l;
   try {
-    await page.getByRole('button', { name: 'Создать', exact: true }).click();
-    await page.getByRole('menuitem', { name: /Чат/ }).click();
+    await openFromHome(page, 'chat');
     const picker = page.getByRole('button', { name: 'Агент и модель' });
     // По умолчанию — как в CLI: флаг не передаётся, на кнопке уровня нет.
     await expect(picker).not.toContainText('high');
@@ -656,7 +644,6 @@ test('проект: кнопка «Чат» открывает новый чат
   const l = await launch(box);
   const { page } = l;
   try {
-    await page.getByRole('button', { name: 'Проекты' }).click();
     await openRepoProject(page);
     await page.getByRole('button', { name: 'Чат', exact: true }).click();
     // Проект уже выбран — не нужно искать его в списке.
@@ -668,7 +655,6 @@ test('проект: кнопка «Чат» открывает новый чат
     await input.press('Enter');
     await expect(page.locator('.chat-msg.is-user')).toContainText('что тут?');
 
-    await page.getByRole('button', { name: 'Проекты' }).click();
     await openRepoProject(page);
     // Чаты проекта — на вкладке «Статистика».
     await page.getByRole('tab', { name: 'Статистика' }).click();
@@ -683,7 +669,57 @@ test('проект: кнопка «Чат» открывает новый чат
   }
 });
 
-test('боковая панель: «Проекты» раскрывает последние проекты и «Все проекты»', async () => {
+test('дерево проектов: длинный заголовок обрезается, дата и панель остаются на месте', async () => {
+  const box = makeSandbox();
+  const title = 'Идеи для рабочего процесса, которые будем обсуждать вместе с командой';
+  const chats = path.join(box.profile, 'data', 'chats');
+  fs.mkdirSync(chats, { recursive: true });
+  const yesterday = new Date();
+  yesterday.setDate(yesterday.getDate() - 1);
+  yesterday.setHours(12, 0, 0, 0);
+  fs.writeFileSync(
+    path.join(chats, 'long-title.json'),
+    JSON.stringify({
+      id: 'long-title',
+      title,
+      agent: 'claude',
+      edits: false,
+      createdAt: yesterday.toISOString(),
+      updatedAt: yesterday.toISOString(),
+      messages: [],
+    }),
+  );
+  const l = await launch(box);
+  try {
+    const { page } = l;
+    const tree = page.locator('.side-tree');
+    const row = tree.getByRole('button', { name: new RegExp(title) });
+    const label = row.locator('.side-run-title');
+    await expect(label).toHaveAttribute('title', title);
+    for (const width of [220, 264]) {
+      await page.evaluate((width) => document.documentElement.style.setProperty('--side-w', `${width}px`), width);
+      await expect(row.locator('.side-branch-time')).toHaveText('вчера');
+      await expect(label).toHaveCSS('text-overflow', 'ellipsis');
+      const layout = await label.evaluate((el) => {
+        const tree = el.closest('.side-tree')!;
+        const date = el.closest('button')!.querySelector('.side-branch-time')!;
+        return {
+          titleClipped: el.scrollWidth > el.clientWidth,
+          dateFits: date.getBoundingClientRect().right <= tree.getBoundingClientRect().left + tree.clientWidth,
+          horizontalScroll: tree.scrollWidth > tree.clientWidth,
+        };
+      });
+      expect(layout).toEqual({ titleClipped: true, dateFits: true, horizontalScroll: false });
+    }
+    await row.click();
+    await expect(page.getByLabel('Название чата')).toHaveValue(title);
+  } finally {
+    await quit(l);
+    box.cleanup();
+  }
+});
+
+test('вся строка проекта раскрывает и сворачивает записи, центральные действия сохраняют проект', async () => {
   const box = makeSandbox();
   // Подключённый проект — как после настройки команд.
   fs.mkdirSync(path.join(box.profile, 'data'), { recursive: true });
@@ -699,27 +735,106 @@ test('боковая панель: «Проекты» раскрывает по�
       },
     }),
   );
+  fs.mkdirSync(path.join(box.profile, 'data', 'chats'));
+  fs.writeFileSync(
+    path.join(box.profile, 'data', 'chats', 'example.json'),
+    JSON.stringify({
+      id: 'example',
+      title: 'Чат проекта',
+      projectPath: box.repo,
+      agent: 'claude',
+      edits: false,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      messages: [],
+    }),
+  );
   const l = await launch(box);
   const { page } = l;
   try {
-    const projects = page.getByRole('button', { name: 'Проекты', exact: true });
-    await expect(projects).toHaveAttribute('aria-haspopup', 'menu');
-    await projects.click();
-    const menu = page.getByRole('menu', { name: 'Последние проекты' });
-    await menu.getByRole('menuitem', { name: /demo/ }).click();
-    await expect(page.getByRole('tab', { name: 'Обзор' })).toBeVisible();
-    await expect(menu).toHaveCount(0);
-    if (process.env.PURPLEFLOW_SHOTS) {
-      await projects.click();
-      await page.waitForTimeout(400);
-      await page.screenshot({ path: path.join(box.root, '..', 'pf-side-projects.png') });
-      await page.locator('.side-create-scrim').click();
-    }
-
-    await projects.click();
-    await menu.getByRole('menuitem', { name: 'Все проекты' }).click();
-    // На экране проектов «Новый проект» бывает и в шапке, и в списке.
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    const project = page.locator('aside').getByRole('button', { name: 'demo', exact: true });
+    await expect(project).toHaveAttribute('aria-expanded', 'false');
+    await project.getByText('demo', { exact: true }).click();
+    await expect(project).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.locator('aside').getByText('Чат проекта')).toBeVisible();
+    await expect(page.getByText('Выберите, что создать в этом проекте.')).toBeVisible();
+    const motion = await project.evaluate(async (button) => {
+      const panel = document.getElementById(button.getAttribute('aria-controls')!);
+      if (!panel || !(button instanceof HTMLButtonElement)) throw new Error('Ветка не найдена');
+      await Promise.all(panel.getAnimations().map((animation) => animation.finished));
+      const expanded = panel.getBoundingClientRect().height;
+      button.click();
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      const closing = panel
+        .getAnimations()
+        .find((animation) => animation instanceof CSSTransition && animation.transitionProperty === 'grid-template-rows');
+      if (!closing) return { expanded, intermediate: 0 };
+      closing.pause();
+      closing.currentTime = 100;
+      const intermediate = panel.getBoundingClientRect().height;
+      closing.finish();
+      return { expanded, intermediate };
+    });
+    expect(motion.intermediate).toBeGreaterThan(0);
+    expect(motion.intermediate).toBeLessThan(motion.expanded);
+    await expect(project).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.locator('aside').getByText('Чат проекта')).toBeHidden();
+    await expect(page.getByText('Выберите, что создать в этом проекте.')).toBeVisible();
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await project.press('Space');
+    await expect(page.locator('.side-branch-fold[data-open=true]').first()).toHaveCSS('transition-property', 'none');
+    await expect(project).toHaveAttribute('aria-expanded', 'true');
+    await page.getByRole('button', { name: /^Новый чат/ }).click();
+    await expect(page.getByRole('heading', { name: 'Спросите о demo' })).toBeVisible();
+    await page.getByRole('button', { name: 'Старт', exact: true }).click();
+    await project.click();
+    await project.click();
+    await page.getByRole('button', { name: /^Создать задачу/ }).click();
+    await expect(page.locator('.project-pick .project-text')).toContainText('demo');
+    await page.locator('#task').fill('Набросок задачи');
+    await project.click();
+    await project.click();
+    await expect(page.locator('#task')).toHaveValue('Набросок задачи');
+    await page.getByRole('button', { name: 'Старт', exact: true }).click();
+    await project.click();
+    await project.click();
+    await page.keyboard.press('ControlOrMeta+Shift+D');
+    await expect(page.getByRole('button', { name: 'Проект', exact: true })).toContainText('demo');
+    if (process.env.PURPLEFLOW_SHOTS) await page.screenshot({ path: path.join(box.root, '..', 'pf-side-projects.png') });
+    await page.getByRole('button', { name: 'Все проекты' }).click();
     await expect(page.getByRole('button', { name: 'Новый проект', exact: true }).first()).toBeVisible();
+    const search = page.getByRole('button', { name: 'Поиск', exact: true });
+    await search.click();
+    const palette = page.getByRole('dialog', { name: 'Быстрый переход' });
+    const input = palette.getByRole('combobox');
+    await expect(input).toBeFocused();
+    await expect(palette.getByRole('group', { name: 'Недавние записи' })).toContainText('Чат проекта');
+    await input.fill('неизвестная запись');
+    await expect(palette.getByRole('status')).toContainText('Ничего не нашлось');
+    await input.press('Escape');
+    await expect(palette).toBeHidden();
+    await expect(search).toBeFocused();
+    await page.getByRole('button', { name: /^Скрыть панель/ }).click();
+    await page.keyboard.press('ControlOrMeta+k');
+    await expect(input).toBeFocused();
+    await expect(input).toHaveValue('');
+    await expect(page.getByRole('navigation', { name: 'Панель', includeHidden: true })).toBeVisible();
+    await input.fill('demo');
+    const result = palette.getByRole('option', { name: 'demo', exact: true });
+    await expect(result).toBeVisible();
+    await input.press('ArrowDown');
+    await expect(result).toHaveAttribute('aria-selected', 'true');
+    await input.press('Enter');
+    await expect(palette).toBeHidden();
+    await expect(page.getByRole('tab', { name: 'Обзор' })).toBeVisible();
+    await expect(page.getByRole('main')).toBeFocused();
+    await page.keyboard.press('ControlOrMeta+k');
+    await input.fill('подключить папку');
+    await expect(palette.getByRole('option', { name: 'Добавить проект' })).toBeVisible();
+    await input.fill('чат проекта');
+    await palette.getByRole('option', { name: /Чат проекта/ }).click();
+    await expect(page.getByLabel('Название чата')).toHaveValue('Чат проекта');
     expect(l.errors).toEqual([]);
   } finally {
     await quit(l);
@@ -739,8 +854,7 @@ test('чат: «Указать элемент» в браузере вставл
   const l = await launch(box);
   const { page } = l;
   try {
-    await page.getByRole('button', { name: 'Создать', exact: true }).click();
-    await page.getByRole('menuitem', { name: /Чат/ }).click();
+    await openFromHome(page, 'chat');
     const input = page.locator('.chat-compose textarea');
     await input.fill('Привет');
     await page.keyboard.press('Enter');
@@ -812,8 +926,7 @@ test('чат: вкладка «Запуск» — старт, вывод сер�
         }),
       box.repo,
     );
-    await page.getByRole('button', { name: 'Создать', exact: true }).click();
-    await page.getByRole('menuitem', { name: /Чат/ }).click();
+    await openFromHome(page, 'chat');
     await page.getByRole('button', { name: 'Проект', exact: true }).click();
     await page.getByRole('option', { name: /Выбрать папку/ }).click();
     await page.locator('.chat-compose textarea').fill('Привет');
@@ -875,8 +988,7 @@ test('чат на agy в «Правках»: агент просит разре�
   const l = await launch(pre);
   const { page } = l;
   try {
-    await page.getByRole('button', { name: 'Создать', exact: true }).click();
-    await page.getByRole('menuitem', { name: /Чат/ }).click();
+    await openFromHome(page, 'chat');
     const input = page.locator('.chat-compose textarea');
     await input.fill('Отправь ветку');
     await input.press('Enter');
@@ -917,8 +1029,7 @@ test('чат: папка в контексте — значок над поле�
     await l.app.evaluate(({ dialog }, dir) => {
       dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [dir] })) as typeof dialog.showOpenDialog;
     }, docs);
-    await page.getByRole('button', { name: 'Создать', exact: true }).click();
-    await page.getByRole('menuitem', { name: /Чат/ }).click();
+    await openFromHome(page, 'chat');
     await page.getByRole('button', { name: 'Добавить папку в контекст' }).click();
     const chip = page.locator('.chat-file.is-dir');
     await expect(chip).toHaveText('docs');
@@ -947,13 +1058,13 @@ test('боковая панель: «Все · Чаты · Задачи» фил
   const l = await launch(box);
   const { page } = l;
   try {
-    await page.getByRole('button', { name: 'Создать', exact: true }).click();
-    await page.getByRole('menuitem', { name: /Чат/ }).click();
+    await openFromHome(page, 'chat');
     const input = page.locator('.chat-compose textarea');
     await input.fill('фильтр истории');
     await input.press('Enter');
     await expect(page.locator('.chat-msg.is-assistant')).toBeVisible({ timeout: 30_000 });
 
+    await page.getByRole('button', { name: 'Вся история', exact: true }).click();
     const history = page.getByRole('navigation', { name: 'История' });
     const filter = page.locator('.side-filter');
     await expect(filter.getByRole('tab', { name: 'Все' })).toHaveAttribute('aria-selected', 'true');
@@ -997,6 +1108,7 @@ test('боковая панель: «Все · Чаты · Задачи» фил
     }
     // После перезапуска окна — та же вкладка.
     await page.reload();
+    await page.getByRole('button', { name: 'Вся история', exact: true }).click();
     await expect(page.locator('.side-filter').getByRole('tab', { name: 'Чаты' })).toHaveAttribute('aria-selected', 'true');
     await expect.poll(async () => (await page.locator('aside.side').boundingBox())!.width).toBeGreaterThan(before + 80);
     expect(l.errors).toEqual([]);
@@ -1084,8 +1196,8 @@ test('клавиатура: палитра команд, справка по к�
 
     // ⌘K — палитра: поле в фокусе, пустой запрос — действия с подсказками клавиш и свежая история.
     await page.keyboard.press(`${mod}+k`);
-    const palette = page.getByRole('dialog', { name: 'Команды и поиск' });
-    const input = palette.getByRole('combobox', { name: 'Команда или поиск' });
+    const palette = page.getByRole('dialog', { name: 'Быстрый переход' });
+    const input = palette.getByRole('combobox');
     await expect(input).toBeFocused();
     await expect(palette.getByRole('option', { name: /Новый чат/ })).toContainText(process.platform === 'darwin' ? '⌘N' : 'Ctrl+N');
     await expect(palette.getByRole('option', { name: /Разбор миграций/ })).toBeVisible();
@@ -1127,9 +1239,12 @@ test('клавиатура: палитра команд, справка по к�
     await page.keyboard.press(`${mod}+k`);
     await expect(palette).toBeHidden();
 
-    // ⌘/ — справка: все сочетания; из неё же Esc.
+    // ⌘/ остаётся доступным из палитры и открывает справку вместо неё.
+    await page.keyboard.press(`${mod}+k`);
+    await expect(palette).toBeVisible();
     await page.keyboard.press(`${mod}+Slash`);
     const help = page.getByRole('dialog', { name: 'Горячие клавиши' });
+    await expect(palette).toBeHidden();
     await expect(help).toContainText('Новая задача');
     await expect(help).toContainText('Отметить файл просмотренным');
     await expect(help.getByRole('region', { name: 'Панель чата' })).toContainText('Терминал');
@@ -1145,11 +1260,14 @@ test('клавиатура: палитра команд, справка по к�
     // ⌘N — новый чат, ⌘, — настройки, ⌘⇧F — поиск по истории.
     await row.click();
     await page.keyboard.press(`${mod}+n`);
-    await expect(page.locator('.side-new')).toHaveClass(/is-on/);
+    await expect(page.locator('.chat-compose textarea')).toBeVisible();
     await expect(row).not.toHaveClass(/is-on/);
     await page.keyboard.press(`${mod}+Comma`);
     await expect(page.getByRole('tab', { name: 'Модели' })).toBeVisible();
+    await page.keyboard.press(`${mod}+k`);
+    await expect(palette).toBeVisible();
     await page.keyboard.press(`${mod}+Shift+f`);
+    await expect(palette).toBeHidden();
     await expect(page.getByRole('searchbox', { name: 'Поиск по истории' })).toBeFocused();
     expect(l.errors).toEqual([]);
   } finally {
@@ -1172,6 +1290,7 @@ test('папки и закреплённые: в папку из меню и п�
   let l = await launch(box);
   try {
     let page = l.page;
+    await page.getByRole('button', { name: 'Вся история', exact: true }).click();
     const history = () => page.getByRole('navigation', { name: 'История' });
     const row = (t: string) => history().getByRole('button', { name: new RegExp(t) });
     const folder = () => history().getByRole('region', { name: 'Папка «Клиенты»' });
@@ -1215,6 +1334,7 @@ test('папки и закреплённые: в папку из меню и п�
     await quit(l);
     l = await launch(box);
     page = l.page;
+    await page.getByRole('button', { name: 'Вся история', exact: true }).click();
     await expect(folder().getByRole('button', { name: /^Клиенты/ })).toHaveAttribute('aria-expanded', 'false');
     await expect(folder().locator('.side-folder-count')).toHaveText('2');
     await expect(pinned().getByRole('button', { name: /Релиз 2\.0/ })).toBeVisible();
@@ -1274,6 +1394,7 @@ test('боковая панель: группировка по дате или �
   const l = await launch(box);
   const { page } = l;
   try {
+    await page.getByRole('button', { name: 'Вся история', exact: true }).click();
     const history = page.getByRole('navigation', { name: 'История' });
     const rows = history.locator('.side-chat-row');
     // Сначала — первые 60 строк; докрутили до низа — подгружаются следующие.
@@ -1299,6 +1420,7 @@ test('боковая панель: группировка по дате или �
     }
     // Выбор запоминается.
     await page.reload();
+    await page.getByRole('button', { name: 'Вся история', exact: true }).click();
     await expect(page.getByRole('navigation', { name: 'История' }).locator('.side-group h4').first()).toHaveText('demo');
     expect(l.errors).toEqual([]);
   } finally {
@@ -1312,8 +1434,7 @@ test('чат: очередь — тонкие полоски над полем: 
   const l = await launch(box);
   const { page } = l;
   try {
-    await page.getByRole('button', { name: 'Создать', exact: true }).click();
-    await page.getByRole('menuitem', { name: /Чат/ }).click();
+    await openFromHome(page, 'chat');
     const input = page.locator('.chat-compose textarea');
     await input.fill('Подумай ДОЛГИЙ_ОТВЕТ');
     await input.press('Enter');
@@ -1381,8 +1502,7 @@ test('чат: агент поднимает приложение проекта 
   const l = await launch(box);
   const { page } = l;
   try {
-    await page.getByRole('button', { name: 'Создать', exact: true }).click();
-    await page.getByRole('menuitem', { name: /Чат/ }).click();
+    await openFromHome(page, 'chat');
     await page.getByRole('button', { name: 'Проект', exact: true }).click();
     await page.getByRole('option', { name: /Выбрать папку/ }).click();
     const input = page.locator('.chat-compose textarea');
@@ -1416,8 +1536,7 @@ test('чат: карточка агента (ui_show) — числа, графи
   const l = await launch(box);
   const { page } = l;
   try {
-    await page.getByRole('button', { name: 'Создать', exact: true }).click();
-    await page.getByRole('menuitem', { name: /Чат/ }).click();
+    await openFromHome(page, 'chat');
     const input = page.locator('.chat-compose textarea');
     await input.fill('Покажи КАРТОЧКА');
     await input.press('Enter');
@@ -1505,8 +1624,7 @@ test('чат: браузер открыт только в своём чате �
   const { page } = l;
   try {
     const newChat = async (text: string) => {
-      await page.getByRole('button', { name: 'Создать', exact: true }).first().click();
-      await page.getByRole('menuitem', { name: /Чат/ }).click();
+      await openFromHome(page, 'chat');
       await page.locator('.chat-compose textarea').fill(text);
       await page.keyboard.press('Enter');
       await expect(page.locator('.chat-msg.is-assistant')).toBeVisible({ timeout: 30_000 });
@@ -1537,8 +1655,7 @@ test('свёрнутая панель: внизу — сколько в рабо
   const l = await launch(box);
   const { page } = l;
   try {
-    await page.getByRole('button', { name: 'Создать', exact: true }).click();
-    await page.getByRole('menuitem', { name: /Чат/ }).click();
+    await openFromHome(page, 'chat');
     const input = page.locator('.chat-compose textarea');
     await input.fill('Подумай ДОЛГИЙ_ОТВЕТ');
     await input.press('Enter');
@@ -1564,8 +1681,7 @@ test('чат: длинный текст в поле ввода переноси�
   const l = await launch(box);
   const { page } = l;
   try {
-    await page.getByRole('button', { name: 'Создать', exact: true }).click();
-    await page.getByRole('menuitem', { name: /Чат/ }).click();
+    await openFromHome(page, 'chat');
     const input = page.locator('.chat-compose textarea');
     const phrase =
       'Смотрим, мы вчера созванились с Apple по поводу модерации, и нам нужно подготовиться к тому, чтобы отправить им обновление приложения. ';
@@ -1599,7 +1715,6 @@ test('чат: «Изменения» — коммит с сообщением о
   const l = await launch(box);
   const { page } = l;
   try {
-    await page.getByRole('button', { name: 'Проекты' }).click();
     await openRepoProject(page);
     await page.getByRole('button', { name: 'Чат', exact: true }).click();
     const input = page.locator('.chat-compose textarea');
@@ -1678,7 +1793,6 @@ test('чат: «Изменения» — кусок файла в индекс, 
   const l = await launch(box);
   const { page } = l;
   try {
-    await page.getByRole('button', { name: 'Проекты' }).click();
     await openRepoProject(page);
     await page.getByRole('button', { name: 'Чат', exact: true }).click();
     const input = page.locator('.chat-compose textarea');
@@ -1817,7 +1931,6 @@ test('чат: «Изменения», открытые во время отве�
   const l = await launch(box);
   const { page } = l;
   try {
-    await page.getByRole('button', { name: 'Проекты' }).click();
     await openRepoProject(page);
     await page.getByRole('button', { name: 'Чат', exact: true }).click();
     fs.writeFileSync(path.join(box.repo, 'src/math.js'), 'export const add = (a, b) => a - b;\n');
@@ -1841,7 +1954,6 @@ test('чат: «Изменения» — правая кнопка по файл
   const l = await launch(box);
   const { page } = l;
   try {
-    await page.getByRole('button', { name: 'Проекты' }).click();
     await openRepoProject(page);
     await page.getByRole('button', { name: 'Чат', exact: true }).click();
     const input = page.locator('.chat-compose textarea');
@@ -1897,8 +2009,7 @@ test('чат: фоновая команда агента — полоска «В
   const mark = `t${Date.now()}`;
   const done = path.join(os.tmpdir(), `fake-bg-${mark}.done`);
   try {
-    await page.getByRole('button', { name: 'Создать', exact: true }).click();
-    await page.getByRole('menuitem', { name: /Чат/ }).click();
+    await openFromHome(page, 'chat');
     const input = page.locator('.chat-compose textarea');
     await input.fill(`Собери ФОНОВАЯ_КОМАНДА ${mark}`);
     await input.press('Enter');
@@ -1944,8 +2055,7 @@ test('чат: несказанное в поле — у каждого чата 
   const input = page.locator('.chat-compose textarea');
   const files = page.locator('.chat-compose .chat-file');
   const newChat = async (say: string) => {
-    await page.getByRole('button', { name: 'Создать', exact: true }).first().click();
-    await page.getByRole('menuitem', { name: /Чат/ }).click();
+    await openFromHome(page, 'chat');
     await input.fill(say);
     await input.press('Enter');
     await expect(page.locator('.chat-msg.is-assistant').last()).not.toBeEmpty({ timeout: 30_000 });
@@ -1973,19 +2083,16 @@ test('чат: несказанное в поле — у каждого чата 
     await history.getByText('Первый чат').first().click();
     await expect(input).toHaveValue('Своё в первом');
     // Новый чат: набранное ждёт и там; после отправки следующий новый — чистый.
-    await page.getByRole('button', { name: 'Создать', exact: true }).first().click();
-    await page.getByRole('menuitem', { name: /Чат/ }).click();
+    await openFromHome(page, 'chat');
     await expect(input).toHaveValue('');
     await input.fill('Черновик нового');
     await history.getByText('Второй чат').first().click();
     await expect(input).toHaveValue('Недописанное во втором');
-    await page.getByRole('button', { name: 'Создать', exact: true }).first().click();
-    await page.getByRole('menuitem', { name: /Чат/ }).click();
+    await openFromHome(page, 'chat');
     await expect(input).toHaveValue('Черновик нового');
     await input.press('Enter');
     await expect(page.locator('.chat-msg.is-user').first()).toContainText('Черновик нового');
-    await page.getByRole('button', { name: 'Создать', exact: true }).first().click();
-    await page.getByRole('menuitem', { name: /Чат/ }).click();
+    await openFromHome(page, 'chat');
     await expect(input).toHaveValue('');
     expect(l.errors).toEqual([]);
   } finally {

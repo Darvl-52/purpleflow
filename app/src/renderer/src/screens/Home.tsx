@@ -1,49 +1,65 @@
-// Главный экран: что делаем — чат, задачу через весь конвейер или дизайн. Три большие карточки и «Продолжить».
-import { ArrowRight, ChevronRight, FolderPlus, MessageSquare, PenTool, Workflow } from 'lucide-react';
-import type { ReactNode } from 'react';
-import { when } from '../lib/format';
+// Старт: действия с выбранным проектом или без проекта.
+import { ArrowRight, ChevronRight, FolderOpen, MessageSquare, PenTool, Workflow } from 'lucide-react';
+import { type ReactNode } from 'react';
+import { shortcutLabel } from '../lib/shortcuts';
+import { triggerShortcut } from '../lib/shortcutBus';
+import { bridge } from '../lib/api';
+import { shortPath, when } from '../lib/format';
 import { MODES } from '../lib/stages';
 import { useStore } from '../lib/store';
 import { ChatTitleText } from '../components/ChatTitle';
-import { bridge } from '../lib/api';
-import { shortcutLabel, withShortcut, type ShortcutId } from '../lib/shortcuts';
-import { triggerShortcut } from '../lib/shortcutBus';
 import { projectName } from './projects/common';
 
-/** Карточка — одна большая кнопка: значок, стрелка, название и описание внизу. */
-function Card({
-  kind,
-  title,
-  desc,
+const ACTIONS = [
+  {
+    name: 'chat',
+    label: 'Новый чат',
+    description: 'Задать вопрос по коду или попросить небольшую правку',
+    icon: MessageSquare,
+    shortcut: 'newChat',
+  },
+  {
+    name: 'new',
+    label: 'Создать задачу',
+    description: 'Поручить агентам работу с планом и проверками',
+    icon: Workflow,
+    shortcut: 'newTask',
+  },
+  { name: 'design', label: 'Новый макет', description: 'Открыть холст и собрать дизайн', icon: PenTool, shortcut: 'newDesign' },
+] as const;
+
+function ActionRow({
   icon,
+  title,
+  description,
   shortcut,
   onOpen,
 }: {
-  kind: 'task' | 'chat' | 'design';
-  title: string;
-  desc: string;
   icon: ReactNode;
-  shortcut: ShortcutId;
+  title: string;
+  description: string;
+  shortcut: string;
   onOpen: () => void;
 }) {
-  const mac = bridge.platform === 'darwin';
   return (
-    <button type="button" className={`home-card is-${kind}`} title={withShortcut(title, shortcut, mac)} onClick={onOpen}>
-      <span className="home-card-icon">{icon}</span>
-      <kbd className="home-card-kbd" aria-hidden>
-        {shortcutLabel(shortcut, mac)}
-      </kbd>
-      <ArrowRight size={18} className="home-card-go" />
-      <span className="home-card-text">
-        <strong>{title}</strong>
-        <span>{desc}</span>
-      </span>
-    </button>
+    <li>
+      <button type="button" className="home-action" onClick={onOpen}>
+        <span className="home-action-icon">{icon}</span>
+        <span className="home-action-text">
+          <strong>{title}</strong>
+          <span>{description}</span>
+        </span>
+        <kbd aria-hidden>{shortcut}</kbd>
+      </button>
+    </li>
   );
 }
 
 export function HomeScreen() {
   const { state, go } = useStore();
+  const { project, projectLabel } = state.view.name === 'home' ? state.view : {};
+  const mac = bridge.platform === 'darwin';
+
   const waiting = state.runs.filter((r) => r.status === 'waiting');
   // «Продолжить» — последние прогоны и чаты вместе, свежие сверху.
   const recent = [
@@ -71,60 +87,41 @@ export function HomeScreen() {
   return (
     <div className="screen home">
       <div className="home-inner">
-        <h1 className="home-title">Что делаем?</h1>
-        <div className="home-cards">
-          <Card
-            kind="chat"
-            title="Новый чат"
-            desc="Вопросы по коду и небольшие правки — без конвейера, сразу с агентом."
-            icon={<MessageSquare size={26} />}
-            shortcut="newChat"
-            onOpen={() => go({ name: 'chat' })}
-          />
-          <Card
-            kind="task"
-            title="Создать задачу"
-            desc="Агенты ведут задачу до готового результата и показывают каждый шаг."
-            icon={<Workflow size={26} />}
-            shortcut="newTask"
-            onOpen={() => go({ name: 'new' })}
-          />
-          <Card
-            kind="design"
-            title="Новый дизайн"
-            desc="Макет на холсте: правите сами или вместе с агентом, потом верстаете по нему."
-            icon={<PenTool size={26} />}
-            shortcut="newDesign"
-            onOpen={() => go({ name: 'design' })}
-          />
+        <div className="home-intro">
+          {project && (
+            <button
+              type="button"
+              className="home-context"
+              title={`Обзор проекта · ${shortPath(project)}`}
+              onClick={() => go({ name: 'project', path: project })}
+            >
+              <FolderOpen size={16} aria-hidden /> <span>{projectLabel ?? projectName(project)}</span>{' '}
+              <ChevronRight size={13} aria-hidden />
+            </button>
+          )}
+          <h1 className="home-title">Что делаем?</h1>
+          <p>{project ? 'Выберите, что создать в этом проекте.' : 'Можно начать без проекта и выбрать папку, когда она понадобится.'}</p>
         </div>
-        {/* Проект — реже, чем чат и задача: строкой под карточками, открывает мастер «папка → сканирование → готово». */}
-        <button type="button" className="home-project" onClick={() => go({ name: 'addProject' })}>
-          <span className="home-project-icon">
-            <FolderPlus size={16} />
-          </span>
-          <span className="home-project-text">
-            <strong>Новый проект</strong>
-            <span>Папка, сканирование — и можно работать</span>
-          </span>
-          <ArrowRight size={15} className="home-project-go" />
-        </button>
-        <p className="home-keys">
-          <button type="button" className="link" onClick={() => triggerShortcut('palette')}>
-            <kbd>{shortcutLabel('palette', bridge.platform === 'darwin')}</kbd> команды и поиск
-          </button>
-          <button type="button" className="link" onClick={() => triggerShortcut('help')}>
-            <kbd>{shortcutLabel('help', bridge.platform === 'darwin')}</kbd> все горячие клавиши
-          </button>
-        </p>
-        {waiting.length > 0 && (
+        <ul className="home-actions" aria-label="Создать">
+          {ACTIONS.map(({ name, label, description, icon: Icon, shortcut }) => (
+            <ActionRow
+              key={name}
+              title={label}
+              description={description}
+              icon={<Icon size={19} aria-hidden />}
+              shortcut={shortcutLabel(shortcut, mac)}
+              onOpen={() => go({ name, project })}
+            />
+          ))}
+        </ul>
+        {!project && waiting.length > 0 && (
           <button type="button" className="home-waiting" onClick={() => go({ name: 'run', runId: waiting[0].id })}>
             <span className="home-waiting-dot" />
             {waiting.length === 1 ? `Ждёт вашего решения: ${waiting[0].title}` : `Ждут вашего решения: ${waiting.length}`}
             <ArrowRight size={14} />
           </button>
         )}
-        {recent.length > 0 && (
+        {!project && recent.length > 0 && (
           <section className="home-recent" aria-label="Продолжить">
             <h2>Продолжить</h2>
             <ul>
@@ -149,6 +146,14 @@ export function HomeScreen() {
             </ul>
           </section>
         )}
+        <p className="home-keys">
+          <button type="button" className="link" onClick={() => triggerShortcut('palette')}>
+            <kbd>{shortcutLabel('palette', bridge.platform === 'darwin')}</kbd> команды и поиск
+          </button>
+          <button type="button" className="link" onClick={() => triggerShortcut('help')}>
+            <kbd>{shortcutLabel('help', bridge.platform === 'darwin')}</kbd> все горячие клавиши
+          </button>
+        </p>
       </div>
     </div>
   );

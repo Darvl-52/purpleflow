@@ -44,7 +44,7 @@ import {
   type RawPen,
 } from '@purpleflow/design';
 import type { DesignOpWire, DesignRaw } from '../../../shared/ipc';
-import type { AgentKind, ChatFile, ChatMessage, ProjectListItem } from '@purpleflow/core';
+import type { AgentKind, ChatFile, ChatMessage } from '@purpleflow/core';
 import { useStore } from '../lib/store';
 import { bridge, cleanErr } from '../lib/api';
 import { shortPath, when } from '../lib/format';
@@ -83,18 +83,19 @@ export function DesignScreen({ chatId, initialProject }: { chatId?: string; init
 }
 
 /** Проект, в чьей папке лежит файл (самый глубокий из подходящих); нет — без проекта. */
-function projectOf(file: string, projects: ProjectListItem[]): string | undefined {
-  return projects
-    .map((p) => p.path)
-    .filter((p) => file.startsWith(p.endsWith('/') ? p : `${p}/`))
-    .sort((a, b) => b.length - a.length)[0];
+function projectOf(file: string, projects: string[]): string | undefined {
+  const path = file.replaceAll('\\', '/');
+  const prefix = (p: string) => `${p.replaceAll('\\', '/').replace(/\/+$/, '')}/`;
+  return projects.filter((p) => path.startsWith(prefix(p))).sort((a, b) => b.length - a.length)[0];
 }
 
 // ——— Первый шаг: выбор файла ———
 
 function DesignPicker({ initialProject }: { initialProject?: string }) {
   const { state, go } = useStore();
-  const [projects, setProjects] = useState<ProjectListItem[]>([]);
+  const [registered, setRegistered] = useState<string[]>([]);
+  // Чат может работать с папкой до подключения проекта. Сохраняем такой контекст и для макета.
+  const projects = initialProject && !registered.includes(initialProject) ? [initialProject, ...registered] : registered;
   const [project, setProject] = useState<string>(initialProject ?? '');
   const [files, setFiles] = useState<{ path: string; mtime: number }[] | null>(null);
   const [query, setQuery] = useState('');
@@ -105,9 +106,9 @@ function DesignPicker({ initialProject }: { initialProject?: string }) {
     void bridge.core
       .listProjects()
       .then((list) => {
-        const ok = list.filter((p) => p.exists);
-        setProjects(ok);
-        if (!initialProject && ok[0]) setProject((cur) => cur || ok[0].path);
+        const ok = list.filter((p) => p.exists).map((p) => p.path);
+        setRegistered(ok);
+        if (!initialProject && ok[0]) setProject((cur) => cur || ok[0]);
       })
       .catch(() => {});
   }, [initialProject]);
@@ -193,7 +194,7 @@ function DesignPicker({ initialProject }: { initialProject?: string }) {
             minWidth={300}
             placeholder="Выберите проект"
             onChange={setProject}
-            options={projects.map((p) => ({ value: p.path, label: baseName(p.path), hint: shortPath(p.path) }))}
+            options={projects.map((p) => ({ value: p, label: baseName(p), hint: shortPath(p) }))}
           />
           <label className="design-pick-search">
             <Search size={13} />
@@ -911,6 +912,7 @@ function DesignEditor({ chatId }: { chatId: string }) {
   useEffect(() => {
     // ⌘S — и из полей инспектора: браузерное «сохранить страницу» здесь не нужно.
     const onKey = (e: KeyboardEvent) => {
+      if (document.querySelector('dialog:modal')) return;
       if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 's') {
         e.preventDefault();
         (document.activeElement as HTMLElement | null)?.blur?.();

@@ -5,7 +5,7 @@ import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { chromium, expect, test } from '@playwright/test';
-import { launch, makeSandbox, quit } from './harness';
+import { launch, makeSandbox, quit, openFromHome } from './harness';
 
 // Браузер чата — настоящие webview окна, общие с агентом через мост CDP (app/src/main/chatweb.ts).
 
@@ -35,8 +35,7 @@ test('браузер чата: вкладки — настоящие webview, ж
   const l = await launch(makeSandbox(), { PURPLEFLOW_CHAT_BROWSER: 'on' });
   try {
     const page = l.page;
-    await page.getByRole('button', { name: 'Создать', exact: true }).click();
-    await page.getByRole('menuitem', { name: /Чат/ }).click();
+    await openFromHome(page, 'chat');
     await page.locator('.chat-compose textarea').fill('Привет');
     await page.keyboard.press('Enter');
     await page.locator('.chat-msg.is-assistant').waitFor();
@@ -135,8 +134,7 @@ test('браузер чата: агент через pw видит и ведёт
   };
   try {
     const page = l.page;
-    await page.getByRole('button', { name: 'Создать', exact: true }).click();
-    await page.getByRole('menuitem', { name: /Чат/ }).click();
+    await openFromHome(page, 'chat');
     await page.locator('.chat-compose textarea').fill('открой сайт');
     await page.keyboard.press('Enter');
     await page.locator('.chat-msg.is-assistant').waitFor({ timeout: 180_000 });
@@ -233,8 +231,7 @@ test('браузер чата: агент через pw видит и ведёт
     // новыми они не стали.
     await page.getByRole('button', { name: 'Браузер', exact: true }).first().click();
     await expect(page.locator('.chatweb-layer.is-shown')).toHaveCount(0);
-    await page.getByRole('button', { name: 'Создать', exact: true }).first().click();
-    await page.getByRole('menuitem', { name: /Чат/ }).click();
+    await openFromHome(page, 'chat');
     await page.locator('.chat-compose textarea').fill('второй чат');
     await page.keyboard.press('Enter');
     await page.locator('.chat-msg.is-assistant').waitFor({ timeout: 180_000 });

@@ -83,78 +83,174 @@
   font: 600 10px/15px var(--font-ui);
   text-align: center;
 }
-.side-new {
+/* Старт, поиск и дерево проектов. */
+.side-nav {
+  display: grid;
+  gap: 2px;
   flex: none;
+  padding: 4px var(--s-3) 10px;
+}
+.side-nav-link {
   display: flex;
   align-items: center;
-  gap: 10px;
-  height: 36px;
-  margin: var(--s-2) var(--s-3) 2px;
-  padding: 0 var(--s-4);
-  border-radius: 10px;
-  background: transparent;
+  gap: var(--s-2);
+  min-block-size: 35px;
+  padding: 4px 9px;
+  border-radius: var(--r-s);
   color: var(--text-2);
   font-size: var(--fs-13);
-  font-weight: 500;
-  transition:
-    background 0.2s var(--ease),
-    color 0.2s var(--ease);
+  text-align: start;
 }
-.side-new:hover {
-  background: var(--bg-3);
-  color: var(--text-1);
-}
-.side-new.is-on {
+.side-nav-link:is(:hover, .is-on, [aria-pressed='true']) {
   background: var(--bg-4);
   color: var(--text-1);
 }
-.side-brand:hover {
-  background: var(--bg-4);
-}
-/* «Создать» — широкая таблетка, «Проекты» — круг справа: та же сетка, что у фильтра и поиска ниже. */
-.side-actions {
-  position: relative;
+.side-nav-link svg {
   flex: none;
+}
+.side-nav-link kbd {
+  margin-inline-start: auto;
+  font: inherit;
+  font-size: var(--fs-11);
+  color: var(--text-3);
+}
+.side-tree.side-list {
+  padding-block-start: 4px;
+}
+.side-tree-heading {
   display: flex;
-  gap: 6px;
   align-items: center;
-  margin: var(--s-2) var(--s-3) var(--s-2);
+  justify-content: space-between;
+  gap: 8px;
+  padding-inline-start: 9px;
+  margin-block-end: 4px;
 }
-.side-actions .side-create {
-  position: static;
+.side-tree-heading h2 {
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--fs-12);
+  font-weight: 500;
+}
+.side-add-project.side-icon {
+  inline-size: 27px;
+  block-size: 27px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-s);
+}
+.side-branch {
+  margin-block: 3px;
+}
+.side-branch.is-unfiled {
+  border-block-start: 1px solid var(--line);
+  padding-block-start: 5px;
+  margin-block-start: 8px;
+}
+.side-branch-button {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  inline-size: 100%;
+  min-block-size: 35px;
+  padding: 4px 9px;
+  border-radius: var(--r-s);
+  color: var(--text-2);
+  text-align: start;
+}
+.side-branch-button svg {
   flex: none;
 }
-.side-actions .side-create.side-create-new {
-  flex: 1;
-  min-width: 0;
-}
-.side-actions .side-create-new .side-new {
-  width: 100%;
-  height: 34px;
-  margin: 0;
-  padding: 0 12px 0 14px;
-  gap: 8px;
-  border-radius: var(--r-pill);
-  background: var(--bg-2);
+.side-branch-button:hover {
+  background: var(--bg-4);
   color: var(--text-1);
 }
-.side-actions .side-create-new .side-new:hover,
-.side-actions .side-create-new .side-new.is-on {
-  background: var(--bg-4);
+.side-branch-button.is-on {
+  background: var(--accent-wash);
+  color: var(--text-1);
 }
-.side-new-label {
+.side-branch-button.is-on .side-branch-folder {
+  color: var(--accent-hi);
+}
+.side-branch-chevron {
+  transition: transform 160ms var(--ease);
+}
+.side-branch-button[aria-expanded='true'] .side-branch-chevron {
+  transform: rotate(90deg);
+}
+.side-branch-title {
   flex: 1;
-  min-width: 0;
+  min-inline-size: 0;
+  white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.side-branch-fold {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 0fr;
+  visibility: hidden;
+  transition:
+    grid-template-rows 210ms var(--ease),
+    visibility 210ms allow-discrete;
+}
+.side-branch-fold[data-open='true'] {
+  grid-template-rows: 1fr;
+  visibility: visible;
+}
+.side-branch-clip {
+  min-block-size: 0;
+  overflow: clip;
+}
+.side-branch-items {
+  margin: 4px 0 8px 14px;
+  padding-inline-start: 8px;
+  border-inline-start: 1px solid var(--line-2);
+}
+.side-branch-items .side-run {
+  gap: 6px;
+  align-items: center;
+  min-block-size: 32px;
+  padding: 3px 6px;
+}
+.side-branch-items .side-run .side-kind {
+  inline-size: 20px;
+  block-size: 22px;
+  background: none;
+}
+.side-branch-items .side-run-text {
+  flex: 1;
+}
+.side-branch-items .side-run-title {
+  display: block;
+  text-overflow: ellipsis;
   white-space: nowrap;
-  text-align: left;
 }
-.side-actions .side-create-menu {
-  left: 0;
-  right: 0;
+.side-branch-time {
+  flex: none;
+  font-size: var(--fs-11);
+  color: var(--text-3);
 }
-/* «Все · Чаты · Задачи» над историей. */
+.side-nav-count {
+  margin-inline-start: auto;
+  color: var(--wait);
+  font-size: var(--fs-11);
+}
+.side-tree-empty {
+  margin: 4px 8px 8px;
+  color: var(--text-2);
+  font-size: var(--fs-12);
+}
+.side-all-projects {
+  margin-block-start: 10px;
+  inline-size: 100%;
+  font-size: var(--fs-12);
+}
+@media (prefers-reduced-motion: reduce) {
+  .side-branch-chevron,
+  .side-branch-fold {
+    transition: none;
+  }
+}
+
 .side-filter {
   flex: none;
   display: flex;

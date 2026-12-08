@@ -1,114 +1,126 @@
-/* Главный экран: две большие квадратные карточки — задача и чат. */
 .home {
   display: grid;
-  place-items: center;
+  place-items: safe center;
   overflow-y: auto;
-  padding: var(--s-8);
+  padding: clamp(24px, 5vw, 72px);
+  container-type: inline-size;
 }
 .home-inner {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--s-8);
-  width: 100%;
-  /* Три карточки — чат, задача, дизайн: шире прежних двух, чтобы описания не сжимались. */
-  max-width: 900px;
+  display: grid;
+  gap: var(--s-6);
+  inline-size: min(100%, 624px);
+  min-inline-size: 0;
+}
+.home-intro p {
+  margin: var(--s-2) 0 0;
+  color: var(--text-2);
+  font-size: var(--fs-14);
+  line-height: 1.5;
 }
 .home-title {
   margin: 0;
-  font-size: 44px;
-  font-weight: 400;
-  letter-spacing: -0.02em;
-  animation: rise 0.5s var(--ease) both;
+  font-size: clamp(32px, 7cqi, 50px);
+  font-weight: 550;
+  line-height: 1.12;
+  letter-spacing: -0.05em;
 }
-.home-cards {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--s-5);
-  width: 100%;
-}
-.home-card {
-  position: relative;
-  aspect-ratio: 1;
+.home-context {
   display: flex;
-  flex-direction: column;
-  gap: var(--s-4);
-  padding: 28px;
-  border-radius: var(--r-xl);
-  background: var(--bg-3);
-  box-shadow: inset 0 0 0 1px var(--line);
+  align-items: center;
+  gap: var(--s-2);
+  max-inline-size: 100%;
+  margin-block-end: 14px;
+  border-radius: var(--r-s);
+  color: var(--text-2);
+  font-size: var(--fs-13);
+}
+.home-context:hover {
   color: var(--text-1);
-  text-align: left;
-  animation: cardIn 0.55s var(--ease) both;
-  transition:
-    transform 0.25s var(--ease),
-    background 0.25s var(--ease),
-    box-shadow 0.25s var(--ease);
 }
-.home-card.is-task {
-  animation-delay: 0.06s;
-}
-.home-card.is-design {
-  animation-delay: 0.12s;
-}
-.home-card:hover {
-  transform: translateY(-3px);
-  background: var(--bg-4);
-  box-shadow:
-    inset 0 0 0 1px var(--line-on),
-    0 24px 48px -24px rgba(0, 0, 0, 0.6);
-}
-.home-card:active {
-  transform: translateY(-1px) scale(0.99);
-}
-.home-card:focus-visible {
-  outline: none;
-  box-shadow: inset 0 0 0 2px var(--line-on);
-}
-.home-card-icon {
+.home-context svg {
   flex: none;
+  color: var(--accent-hi);
 }
-/* Название и описание — внизу карточки. */
-.home-card-text {
-  margin-top: auto;
+.home-context span {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.home-card-icon {
+.home-actions {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-block: 1px solid var(--line-2);
+}
+.home-actions li + li {
+  border-block-start: 1px solid var(--line-2);
+}
+.home-action {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--s-3);
+  inline-size: 100%;
+  min-block-size: 67px;
+  padding: 10px 8px;
+  border-radius: var(--r-s);
+  text-align: start;
+}
+.home-action:hover {
+  background: var(--bg-4);
+}
+.home-action:focus-visible {
+  outline-offset: -2px;
+}
+.home-action-icon {
   display: grid;
   place-items: center;
-  width: 56px;
-  height: 56px;
-  border-radius: 16px;
-  background: var(--bg-5);
-  color: var(--text-1);
+  inline-size: 37px;
+  block-size: 37px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-s);
+  background: var(--bg-4);
+  color: var(--text-2);
 }
-.home-card-text {
-  display: flex;
-  flex-direction: column;
-  gap: var(--s-2);
+.home-action:is(:hover, :focus-visible) .home-action-icon {
+  color: var(--accent-hi);
+  border-color: var(--accent-line);
 }
-.home-card-text strong {
-  font-size: var(--fs-20);
-  font-weight: 500;
+.home-action-text {
+  display: grid;
+  gap: 2px;
 }
-.home-card-text span {
-  /* Место под три строки у каждого описания — заголовки карточек на одной высоте. */
-  min-height: calc(3 * 1.5em);
-  color: var(--text-3);
+.home-action-text strong {
+  font-size: var(--fs-16);
+  font-weight: 550;
+}
+.home-action-text span {
+  color: var(--text-2);
   font-size: var(--fs-13);
-  line-height: 1.5;
+  line-height: 1.45;
 }
-.home-card-go {
-  position: absolute;
-  top: var(--s-7, 28px);
-  right: var(--s-7, 28px);
-  color: var(--text-4);
-  transition:
-    transform 0.25s var(--ease),
-    color 0.25s var(--ease);
+.home-action kbd {
+  padding: 2px 6px;
+  border: 1px solid var(--line-2);
+  border-radius: 5px;
+  background: var(--bg-4);
+  color: var(--text-2);
+  font: inherit;
+  font-size: var(--fs-12);
+  white-space: nowrap;
 }
-.home-card:hover .home-card-go {
-  color: var(--text-1);
-  transform: translateX(3px);
+@container (inline-size < 420px) {
+  .home-action {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .home-action kbd {
+    display: none;
+  }
+  .home-recent-sub {
+    display: none;
+  }
 }
 .home-waiting {
   display: inline-flex;
@@ -137,23 +149,6 @@
   border-radius: 50%;
   background: var(--wait);
 }
-/* Узкое окно — карточки друг под другом и уже не квадратные. */
-@media (max-width: 760px) {
-  .home-cards {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .home-card {
-    aspect-ratio: auto;
-    min-height: 260px;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .home-card,
-  .home-card-go {
-    transition: none;
-  }
-}
-
 /* «Продолжить» — последние прогоны и чаты. */
 .home-recent {
   width: 100%;
@@ -217,78 +212,6 @@
   color: var(--text-4);
 }
 
-/* «Новый проект» — строкой под карточками: тише, чем чат и задача. */
-.home-project {
-  display: flex;
-  gap: var(--s-3);
-  align-items: center;
-  width: 100%;
-  margin-top: calc(var(--s-8) * -1 + var(--s-4));
-  padding: 12px 18px 12px 12px;
-  border-radius: var(--r-l);
-  background: var(--bg-2);
-  box-shadow: inset 0 0 0 1px var(--line);
-  color: var(--text-1);
-  text-align: left;
-  animation: cardIn 0.55s var(--ease) 0.12s both;
-  transition:
-    background 0.2s var(--ease),
-    box-shadow 0.2s var(--ease);
-}
-.home-project:hover {
-  background: var(--bg-3);
-  box-shadow: inset 0 0 0 1px var(--line-on);
-}
-.home-project-icon {
-  flex: none;
-  display: grid;
-  place-items: center;
-  width: 36px;
-  height: 36px;
-  border-radius: 11px;
-  background: var(--bg-5);
-}
-.home-project-text {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.home-project-text strong {
-  font-weight: 500;
-  font-size: var(--fs-14);
-}
-.home-project-text span {
-  color: var(--text-3);
-  font-size: var(--fs-12);
-}
-.home-project-go {
-  flex: none;
-  color: var(--text-3);
-  transition: transform 0.2s var(--ease);
-}
-.home-project:hover .home-project-go {
-  transform: translateX(3px);
-  color: var(--text-1);
-}
-@media (prefers-reduced-motion: reduce) {
-  .home-project {
-    animation: none;
-  }
-}
-
-/* Горячая клавиша карточки — рядом со стрелкой; ярче при наведении. */
-.home-card-kbd {
-  position: absolute;
-  top: calc(var(--s-7, 28px) - 2px);
-  right: calc(var(--s-7, 28px) + 28px);
-  opacity: 0.7;
-  transition: opacity 0.25s var(--ease);
-}
-.home-card:hover .home-card-kbd {
-  opacity: 1;
-}
 .home-keys {
   display: flex;
   flex-wrap: wrap;

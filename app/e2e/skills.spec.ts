@@ -31,7 +31,6 @@ test('скиллы: поиск по каталогу показывает ист
   const l = await launch(box, { PURPLEFLOW_SKILLS_SEARCH_URL: url });
   const { page } = l;
   try {
-    await page.getByRole('button', { name: 'Проекты', exact: true }).click();
     await openRepoProject(page);
     await page.getByRole('tab', { name: 'Обзор' }).click();
     await page.getByRole('button', { name: 'Добавить скиллы' }).click();

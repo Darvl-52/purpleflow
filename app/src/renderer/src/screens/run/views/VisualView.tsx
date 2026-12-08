@@ -188,6 +188,7 @@ export function Lightbox({
 }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (document.querySelector('dialog:modal')) return;
       if (e.key === 'Escape') onClose();
       else if (e.key === 'ArrowLeft') onPrev?.();
       else if (e.key === 'ArrowRight') onNext?.();

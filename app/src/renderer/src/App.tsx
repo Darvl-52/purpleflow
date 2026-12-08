@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { applyTheme } from './lib/theme';
 import { Sidebar } from './components/Sidebar';
 import { WhatsNewHost } from './components/WhatsNew';
+import type { View } from './lib/reducer';
 import { useActions, useStore } from './lib/store';
 import { NewTaskScreen } from './screens/NewTask';
 import { ProjectScreen } from './screens/projects/ProjectScreen';
@@ -68,6 +69,18 @@ export function App() {
       return !c;
     });
   const { go } = useActions();
+  const mainRef = useRef<HTMLElement>(null);
+  const focusAfterSearch = useRef(false);
+  const navigateFromSearch = (view: View) => {
+    focusAfterSearch.current = true;
+    go(view);
+  };
+  useLayoutEffect(() => {
+    if (!focusAfterSearch.current) return;
+    focusAfterSearch.current = false;
+    const main = mainRef.current;
+    if (main && !main.contains(document.activeElement)) main.focus({ preventScroll: true });
+  }, [v]);
   // Тема фона меняется в настройках — окно перекрашивается сразу.
   const theme = state.settings?.windowTheme;
   useEffect(() => {
@@ -111,6 +124,7 @@ export function App() {
     if (onboarding) return;
     const mac = bridge.platform === 'darwin';
     const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
       const target = e.target instanceof Element ? e.target : null;
       // Чужое модальное окно (диалог подписки, подтверждение) — клавиши окна не уводят из-под него.
       // ⌘B работает и над ним, как раньше: диалог из боковой панели закрывается вместе с ней.
@@ -126,7 +140,7 @@ export function App() {
       }
       const id = matchShortcut(e);
       if (!id || yieldsTo(target, id, mac, e.ctrlKey)) return;
-      if (modal && id !== 'help' && id !== 'toggleSidebar') return;
+      if (document.querySelector('dialog:modal') || (modal && id !== 'help' && id !== 'toggleSidebar')) return;
       e.preventDefault();
       // Палитра и справка закрываются, когда действие уводит на другой экран.
       if (id !== 'palette' && id !== 'help') setOverlay(null);
@@ -152,7 +166,7 @@ export function App() {
       <Sidebar collapsed={collapsed} onToggle={toggle} />
       {/* Вкладки браузера чатов: живут здесь, панель «Браузер» только показывает их на своём месте. */}
       <ChatWebHost />
-      <main className="main">
+      <main className="main" ref={mainRef} tabIndex={-1}>
         {/* Полоса сверху вместо заголовка окна: за неё окно перетаскивается. */}
         <div className="main-drag drag" aria-hidden />
         <div className="screen-enter" key={viewKey}>
@@ -175,7 +189,7 @@ export function App() {
         </div>
       </main>
       <WhatsNewHost />
-      {overlay === 'palette' && <CommandPalette actions={actions} onClose={() => setOverlay(null)} />}
+      {overlay === 'palette' && <CommandPalette actions={actions} onClose={() => setOverlay(null)} onNavigate={navigateFromSearch} />}
       {overlay === 'help' && <ShortcutsHelp onClose={() => setOverlay(null)} />}
     </div>
   );

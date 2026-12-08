@@ -1,18 +1,4 @@
-/* ——— Боковая панель: «Создать» и иконки истории ——— */
-.side-create {
-  position: relative;
-}
-.side-create .side-new {
-  width: calc(100% - 2 * var(--s-3));
-}
-.side-new-chev {
-  margin-left: auto;
-  color: var(--text-3);
-  transition: transform 0.25s var(--ease);
-}
-.side-new-chev.is-open {
-  transform: rotate(180deg);
-}
+/* Общие стили всплывающих меню. */
 .side-create-scrim {
   position: fixed;
   inset: 0;

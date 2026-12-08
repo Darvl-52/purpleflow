@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { expect, test } from '@playwright/test';
-import { launch, makeSandbox, quit } from './harness';
+import { launch, makeSandbox, quit, openFromHome } from './harness';
 
 const OS_DIR = process.platform === 'darwin' ? 'mac' : process.platform === 'win32' ? 'win' : 'linux';
 const BIN = path.join(__dirname, '..', 'whisper-bin', OS_DIR, process.platform === 'win32' ? 'whisper-cli.exe' : 'whisper-cli');
@@ -16,8 +16,7 @@ test('диктовка: без модели — окно выбора; с мод
   const box = makeSandbox();
   let l = await launch(box, { PURPLEFLOW_FAKE_MIC: SPEECH });
   try {
-    await l.page.getByRole('button', { name: 'Создать', exact: true }).click();
-    await l.page.getByRole('menuitem', { name: /Чат/ }).click();
+    await openFromHome(l.page, 'chat');
     // Модели ещё нет — кнопка открывает выбор модели.
     await l.page.getByRole('button', { name: 'Диктовка', exact: true }).click();
     const dialog = l.page.getByRole('dialog', { name: 'Диктовка' });
@@ -33,8 +32,7 @@ test('диктовка: без модели — окно выбора; с мод
     fs.mkdirSync(path.join(box.profile, 'whisper-models'), { recursive: true });
     fs.copyFileSync(MODEL, path.join(box.profile, 'whisper-models', 'ggml-small-q5_1.bin'));
     l = await launch(box, { PURPLEFLOW_FAKE_MIC: SPEECH });
-    await l.page.getByRole('button', { name: 'Создать', exact: true }).click();
-    await l.page.getByRole('menuitem', { name: /Чат/ }).click();
+    await openFromHome(l.page, 'chat');
     const input = l.page.locator('.chat-compose textarea');
     await input.fill('Задача:');
     await l.page.getByRole('button', { name: 'Диктовка', exact: true }).click();

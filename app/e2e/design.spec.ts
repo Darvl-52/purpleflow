@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
-import { launch, makeSandbox, openRepoProject, quit } from './harness';
+import { launch, makeSandbox, openRepoProject, quit, openFromHome } from './harness';
 
 /** Открыть панель слева вкладкой над ней (повторное нажатие закрыло бы её). */
 async function panel(page: Page, name: 'Слои' | 'Чат' | 'Система') {
@@ -43,6 +43,15 @@ const PEN = {
   ],
 };
 
+async function connectDesignProject(page: Page) {
+  await openRepoProject(page);
+  const save = page.getByRole('button', { name: 'Сохранить для проекта', exact: true });
+  const saved = page.getByText('Сохранено для проекта', { exact: true });
+  await expect(save.or(saved)).toBeVisible();
+  if (await save.isVisible()) await save.click();
+  await expect(saved).toBeVisible();
+}
+
 test('дизайн: потерянные при переносе в общую систему ссылки — «Вернуть ссылки» в «Системе»', async () => {
   const box = makeSandbox();
   fs.mkdirSync(path.join(box.repo, 'design'));
@@ -60,10 +69,8 @@ test('дизайн: потерянные при переносе в общую �
   const l = await launch(box);
   const { page } = l;
   try {
-    await page.getByRole('button', { name: 'Проекты' }).click();
-    await openRepoProject(page);
-    await page.getByRole('button', { name: 'Создать', exact: true }).first().click();
-    await page.getByRole('menuitem', { name: /Дизайн/ }).click();
+    await connectDesignProject(page);
+    await openFromHome(page, 'design');
     await page
       .getByRole('list', { name: 'Макеты в проекте' })
       .getByRole('button', { name: /landing\.pen/ })
@@ -79,7 +86,7 @@ test('дизайн: потерянные при переносе в общую �
   }
 });
 
-test('дизайн: «Создать → Дизайн», макет из проекта, холст, слои и инспектор, чат, «Макеты» и фильтр истории', async () => {
+test('дизайн: «Новый макет» со старта, макет из проекта, холст, слои и инспектор, чат, «Макеты» и фильтр истории', async () => {
   const box = makeSandbox();
   fs.mkdirSync(path.join(box.repo, 'design'));
   const file = path.join(box.repo, 'design', 'landing.pen');
@@ -88,10 +95,8 @@ test('дизайн: «Создать → Дизайн», макет из про�
   const { page } = l;
   try {
     // Проект подключён — его макеты видны при выборе файла.
-    await page.getByRole('button', { name: 'Проекты' }).click();
-    await openRepoProject(page);
-    await page.getByRole('button', { name: 'Создать', exact: true }).first().click();
-    await page.getByRole('menuitem', { name: /Дизайн/ }).click();
+    await connectDesignProject(page);
+    await openFromHome(page, 'design');
     await expect(page.getByRole('heading', { name: 'Новый дизайн' })).toBeVisible();
     const inProject = page.getByRole('list', { name: 'Макеты в проекте' });
     await inProject.getByRole('button', { name: /landing\.pen/ }).click();
@@ -182,6 +187,7 @@ test('дизайн: «Создать → Дизайн», макет из про�
       .toBe(true);
 
     // История: строка «Дизайн», фильтр «Дизайн» — только сессии дизайна.
+    await page.getByRole('button', { name: 'Вся история', exact: true }).click();
     const history = page.getByRole('navigation', { name: 'История' });
     await expect(history.locator('.side-chat-row.is-design')).toContainText('landing');
     await page
@@ -191,8 +197,8 @@ test('дизайн: «Создать → Дизайн», макет из про�
     await expect(history.locator('.side-run')).toHaveCount(1);
 
     // Вкладка «Макеты» проекта: файл, «Продолжить» — в ту же сессию.
-    await page.getByRole('button', { name: 'Проекты' }).click();
-    await page.getByRole('menuitem', { name: 'Все проекты' }).click();
+    await page.getByRole('button', { name: 'Вся история', exact: true }).click();
+    await page.getByRole('button', { name: 'Все проекты' }).click();
     await page.locator('.project-card', { hasText: 'demo' }).first().click();
     await page.getByRole('tab', { name: /Макеты/ }).click();
     const designs = page.getByRole('region', { name: 'Макеты проекта' });
@@ -223,8 +229,7 @@ test('дизайн: «Новый макет…» создаёт файл в вы
     await l.app.evaluate(({ dialog }, f) => {
       dialog.showSaveDialog = (async () => ({ canceled: false, filePath: f })) as typeof dialog.showSaveDialog;
     }, target);
-    await page.getByRole('button', { name: 'Создать', exact: true }).first().click();
-    await page.getByRole('menuitem', { name: /Дизайн/ }).click();
+    await openFromHome(page, 'design');
     await page.getByRole('button', { name: 'Новый макет…' }).click();
     await expect(page.getByLabel('Название сессии')).toHaveValue('Лендинг');
     expect(JSON.parse(fs.readFileSync(target, 'utf8')).children[0].type).toBe('frame');
@@ -232,6 +237,11 @@ test('дизайн: «Новый макет…» создаёт файл в вы
     // Без проекта — в шапке «Без проекта».
     await page.getByRole('button', { name: 'Ещё' }).click();
     await expect(page.getByRole('menu', { name: 'Сессия' })).toContainText('Без проекта');
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('ControlOrMeta+k');
+    const palette = page.getByRole('dialog', { name: 'Быстрый переход' });
+    await palette.getByRole('combobox').fill(target);
+    await expect(palette.getByRole('option', { name: /Лендинг/ })).toHaveCount(1);
     await page.keyboard.press('Escape');
     expect(l.errors).toEqual([]);
   } finally {
@@ -248,10 +258,8 @@ test('дизайн: агент правит макет через MCP — фай
   const l = await launch(box);
   const { page } = l;
   try {
-    await page.getByRole('button', { name: 'Проекты' }).click();
-    await openRepoProject(page);
-    await page.getByRole('button', { name: 'Создать', exact: true }).first().click();
-    await page.getByRole('menuitem', { name: /Дизайн/ }).click();
+    await connectDesignProject(page);
+    await openFromHome(page, 'design');
     await page
       .getByRole('list', { name: 'Макеты в проекте' })
       .getByRole('button', { name: /landing\.pen/ })
@@ -360,10 +368,8 @@ test('дизайн: «Система» — токены, тёмная тема, 
   const card = async () => (await disk()).children[0];
   const title = async () => ((await card()).children as Record<string, unknown>[])[0];
   try {
-    await page.getByRole('button', { name: 'Проекты' }).click();
-    await openRepoProject(page);
-    await page.getByRole('button', { name: 'Создать', exact: true }).first().click();
-    await page.getByRole('menuitem', { name: /Дизайн/ }).click();
+    await connectDesignProject(page);
+    await openFromHome(page, 'design');
     await page
       .getByRole('list', { name: 'Макеты в проекте' })
       .getByRole('button', { name: /ds\.pen/ })
@@ -707,13 +713,11 @@ test('дизайн: общая система — создать из токен
   const l = await launch(box);
   const { page } = l;
   const open = async (name: RegExp) => {
-    await page.getByRole('button', { name: 'Создать', exact: true }).first().click();
-    await page.getByRole('menuitem', { name: /Дизайн/ }).click();
+    await openFromHome(page, 'design');
     await page.getByRole('list', { name: 'Макеты в проекте' }).getByRole('button', { name }).click();
   };
   try {
-    await page.getByRole('button', { name: 'Проекты' }).click();
-    await openRepoProject(page);
+    await connectDesignProject(page);
     await open(/one\.pen/);
     await expect(page.getByLabel('Название сессии')).toHaveValue('one');
 
@@ -844,10 +848,8 @@ test('дизайн: проверка согласованности — прив
   const l = await launch(box);
   const { page } = l;
   try {
-    await page.getByRole('button', { name: 'Проекты' }).click();
-    await openRepoProject(page);
-    await page.getByRole('button', { name: 'Создать', exact: true }).first().click();
-    await page.getByRole('menuitem', { name: /Дизайн/ }).click();
+    await connectDesignProject(page);
+    await openFromHome(page, 'design');
     await page
       .getByRole('list', { name: 'Макеты в проекте' })
       .getByRole('button', { name: /lint\.pen/ })
@@ -959,10 +961,8 @@ test('дизайн: свойства — растянуть и по содерж
     if (child) await page.locator('.design-tree').getByRole('button', { name: child }).click();
   };
   try {
-    await page.getByRole('button', { name: 'Проекты' }).click();
-    await openRepoProject(page);
-    await page.getByRole('button', { name: 'Создать', exact: true }).first().click();
-    await page.getByRole('menuitem', { name: /Дизайн/ }).click();
+    await connectDesignProject(page);
+    await openFromHome(page, 'design');
     await page
       .getByRole('list', { name: 'Макеты в проекте' })
       .getByRole('button', { name: /props\.pen/ })
@@ -1093,17 +1093,14 @@ test('вёрстка по макету: в новом чате с проекто
   const l = await launch(box);
   const { page } = l;
   try {
-    await page.getByRole('button', { name: 'Проекты' }).click();
-    await openRepoProject(page);
+    await connectDesignProject(page);
     await l.app.evaluate(({ dialog }, f) => {
       dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [f] })) as typeof dialog.showOpenDialog;
     }, far);
-    await page.getByRole('button', { name: 'Создать', exact: true }).first().click();
-    await page.getByRole('menuitem', { name: /Дизайн/ }).click();
+    await openFromHome(page, 'design');
     await page.getByRole('button', { name: 'Открыть файл…' }).click();
     await expect(page.locator('.design-file-chip')).toContainText('far.pen');
-    await page.getByRole('button', { name: 'Создать', exact: true }).first().click();
-    await page.getByRole('menuitem', { name: /Чат/ }).click();
+    await openFromHome(page, 'chat');
     // Черновик: проект выбран — полоса инструментов уже справа.
     await page.getByRole('button', { name: 'Проект', exact: true }).click();
     await page.getByRole('option', { name: new RegExp(path.basename(box.repo)) }).click();
@@ -1155,10 +1152,8 @@ test('вёрстка по макету: @макет в обычном чате �
   const l = await launch(box);
   const { page } = l;
   try {
-    await page.getByRole('button', { name: 'Проекты' }).click();
-    await openRepoProject(page);
-    await page.getByRole('button', { name: 'Создать', exact: true }).first().click();
-    await page.getByRole('menuitem', { name: /Чат/ }).click();
+    await connectDesignProject(page);
+    await openFromHome(page, 'chat');
     const input = page.locator('.chat-compose textarea');
     await input.fill(`ВЕРСТКА по макету @${file}`);
     await input.press('Enter');
@@ -1218,10 +1213,8 @@ test('дизайн: правка мышью — перетаскивание, р
     (await disk()).children[0].children.find((c) => c.id === 'btn01') as
       { x: number; y: number; width: number; height: number; fill: string } | undefined;
   try {
-    await page.getByRole('button', { name: 'Проекты' }).click();
-    await openRepoProject(page);
-    await page.getByRole('button', { name: 'Создать', exact: true }).first().click();
-    await page.getByRole('menuitem', { name: /Дизайн/ }).click();
+    await connectDesignProject(page);
+    await openFromHome(page, 'design');
     await page
       .getByRole('list', { name: 'Макеты в проекте' })
       .getByRole('button', { name: /m\.pen/ })
@@ -1378,10 +1371,8 @@ test('дизайн: картинки — «Выбрать…» в инспект
   const fillOf = async (id: string) =>
     (JSON.parse(await onDisk(page, file)) as typeof PEN).children[0].children.find((c) => c.id === id)?.fill as unknown;
   try {
-    await page.getByRole('button', { name: 'Проекты' }).click();
-    await openRepoProject(page);
-    await page.getByRole('button', { name: 'Создать', exact: true }).first().click();
-    await page.getByRole('menuitem', { name: /Дизайн/ }).click();
+    await connectDesignProject(page);
+    await openFromHome(page, 'design');
     await page
       .getByRole('list', { name: 'Макеты в проекте' })
       .getByRole('button', { name: /m\.pen/ })
@@ -1447,10 +1438,8 @@ test('дизайн: сохранение только явно — «Не сох
       return r.raw.children[0].children[0].content;
     }, file);
   const openSession = async (page: Page) => {
-    await page.getByRole('button', { name: 'Проекты' }).click();
-    await openRepoProject(page);
-    await page.getByRole('button', { name: 'Создать', exact: true }).first().click();
-    await page.getByRole('menuitem', { name: /Дизайн/ }).click();
+    await connectDesignProject(page);
+    await openFromHome(page, 'design');
     await page
       .getByRole('list', { name: 'Макеты в проекте' })
       .getByRole('button', { name: /s\.pen/ })
@@ -1517,10 +1506,8 @@ test('дизайн: очередь сообщений — в ленте чата
   const l = await launch(box);
   const { page } = l;
   try {
-    await page.getByRole('button', { name: 'Проекты' }).click();
-    await openRepoProject(page);
-    await page.getByRole('button', { name: 'Создать', exact: true }).first().click();
-    await page.getByRole('menuitem', { name: /Дизайн/ }).click();
+    await connectDesignProject(page);
+    await openFromHome(page, 'design');
     await page
       .getByRole('list', { name: 'Макеты в проекте' })
       .getByRole('button', { name: /q\.pen/ })
@@ -1578,10 +1565,8 @@ test('дизайн: несколько блоков — рамкой и Shift+к
   const disk = async () => JSON.parse(await onDisk(page, file)) as typeof PEN;
   const kid = async (id: string) => (await disk()).children[0].children.find((c) => c.id === id) as { x: number; y: number } | undefined;
   try {
-    await page.getByRole('button', { name: 'Проекты' }).click();
-    await openRepoProject(page);
-    await page.getByRole('button', { name: 'Создать', exact: true }).first().click();
-    await page.getByRole('menuitem', { name: /Дизайн/ }).click();
+    await connectDesignProject(page);
+    await openFromHome(page, 'design');
     await page
       .getByRole('list', { name: 'Макеты в проекте' })
       .getByRole('button', { name: /multi\.pen/ })
@@ -1680,10 +1665,8 @@ test('дизайн: ушли в чат и вернулись — холст на
   const l = await launch(box);
   const { page } = l;
   try {
-    await page.getByRole('button', { name: 'Проекты' }).click();
-    await openRepoProject(page);
-    await page.getByRole('button', { name: 'Создать', exact: true }).first().click();
-    await page.getByRole('menuitem', { name: /Дизайн/ }).click();
+    await connectDesignProject(page);
+    await openFromHome(page, 'design');
     await page
       .getByRole('list', { name: 'Макеты в проекте' })
       .getByRole('button', { name: /landing\.pen/ })
@@ -1704,8 +1687,7 @@ test('дизайн: ушли в чат и вернулись — холст на
     expect(JSON.parse(cam).zoom).toBeGreaterThan(fit.zoom * 1.5);
 
     // В чат и обратно по строке в истории.
-    await page.getByRole('button', { name: 'Создать', exact: true }).first().click();
-    await page.getByRole('menuitem', { name: /Чат/ }).click();
+    await openFromHome(page, 'chat');
     await expect(page.locator('.chat-compose textarea')).toBeVisible();
     await expect(canvas).toHaveCount(0);
     await page.getByRole('navigation', { name: 'История' }).getByText('landing').first().click();
@@ -1991,8 +1973,7 @@ test('дизайн: формат со страницами (2.26) — тот ж�
   const l = await launch(box);
   const { page } = l;
   const ask = async (name: string) => {
-    await page.getByRole('button', { name: 'Создать', exact: true }).first().click();
-    await page.getByRole('menuitem', { name: /Дизайн/ }).click();
+    await openFromHome(page, 'design');
     await page
       .getByRole('list', { name: 'Макеты в проекте' })
       .getByRole('button', { name: new RegExp(name.replace('.', '\\.')) })
@@ -2013,8 +1994,7 @@ test('дизайн: формат со страницами (2.26) — тот ж�
     return (await answer.innerText()).trim();
   };
   try {
-    await page.getByRole('button', { name: 'Проекты' }).click();
-    await openRepoProject(page);
+    await connectDesignProject(page);
     const old = await ask('old.pen');
     expect(old).toMatch(/Снимок b1: [0-9a-f]{12}/);
     expect(old).toContain('frame screen «Экран» 390×300');

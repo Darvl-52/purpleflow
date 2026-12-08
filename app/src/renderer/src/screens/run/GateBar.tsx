@@ -41,6 +41,7 @@ export function GateBar(props: {
   keys.current = props;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (document.querySelector('dialog:modal')) return;
       if (e.key !== 'Enter' || !(e.metaKey || e.ctrlKey) || e.repeat) return;
       const p = keys.current;
       if (p.busy) return;

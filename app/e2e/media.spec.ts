@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { expect, test } from '@playwright/test';
-import { launch, makeSandbox, quit } from './harness';
+import { launch, makeSandbox, quit, openFromHome } from './harness';
 
 // Картинки через MCP PurpleSchool: после входа — переключатель и модели в «Аккаунте»; в чате агент подключает сервер
 // с ключом аккаунта, а нарисованная картинка видна прямо в ответе.
@@ -107,8 +107,7 @@ test('картинки через MCP PurpleSchool: модели в аккаун
     await expect(p.getByRole('link', { name: 'Оформить подписку' })).toHaveCount(0);
 
     // Чат: агент получил сервер и ключ (в окружении), нарисованная картинка — в ответе.
-    await p.getByRole('button', { name: 'Создать', exact: true }).click();
-    await p.getByRole('menuitem', { name: /Чат/ }).click();
+    await openFromHome(p, 'chat');
     await p.locator('.chat-compose textarea').fill('Нарисуй кота НАРИСУЙ_КОТА');
     await p.keyboard.press('Enter');
     await expect(p.locator('.chat-msg.is-assistant').last()).toContainText('Нарисовал кота (ключ: env)');
@@ -165,8 +164,7 @@ test('картинки без входа: просьба нарисовать �
   const l = await launch(box, { PURPLEFLOW_API_URL: 'http://127.0.0.1:9' });
   const p = l.page;
   try {
-    await p.getByRole('button', { name: 'Создать', exact: true }).click();
-    await p.getByRole('menuitem', { name: /Чат/ }).click();
+    await openFromHome(p, 'chat');
     await p.locator('.chat-compose textarea').fill('нарисуй кота для обложки');
     await p.keyboard.press('Enter');
     const card = p.locator('.chat-msg.is-assistant').last().locator('.chat-offer');
@@ -183,8 +181,7 @@ test('«Создать» без входа: замок, подсказка на�
   const l = await launch(box, { PURPLEFLOW_API_URL: 'http://127.0.0.1:9' });
   const p = l.page;
   try {
-    await p.getByRole('button', { name: 'Создать', exact: true }).click();
-    await p.getByRole('menuitem', { name: /Чат/ }).click();
+    await openFromHome(p, 'chat');
     const gen = p.locator('.chat-compose').getByRole('button', { name: 'Создать', exact: true });
     // Замок и подсказка при наведении; в меню «Картинка» тоже с замком.
     await gen.hover();
@@ -206,8 +203,7 @@ test('«Создать» без входа: замок, подсказка на�
     await hint.getByRole('button', { name: 'Войти в PurpleSchool' }).click();
     await expect(p.getByRole('heading', { name: 'Вход в PurpleSchool' })).toBeVisible();
     // «Подключить PurpleSchool» в меню тоже ведёт ко входу.
-    await p.getByRole('button', { name: 'Создать', exact: true }).first().click();
-    await p.getByRole('menuitem', { name: /Чат/ }).click();
+    await openFromHome(p, 'chat');
     await gen.click();
     await p.getByRole('option', { name: /Подключить PurpleSchool/ }).click();
     await expect(p.getByRole('heading', { name: 'Вход в PurpleSchool' })).toBeVisible();
@@ -231,8 +227,7 @@ test('«Создать картинку»: кнопкой и командой /�
     await p.locator('form.auth input[type=password]').fill('password123');
     await p.locator('form.auth').getByRole('button', { name: 'Войти' }).click();
     await expect(p.getByRole('switch', { name: 'Картинки, видео и озвучка в чате' })).toBeVisible();
-    await p.getByRole('button', { name: 'Создать', exact: true }).click();
-    await p.getByRole('menuitem', { name: /Чат/ }).click();
+    await openFromHome(p, 'chat');
     // Кнопка «Создать» → «Картинка»: плашка режима; стороны 16:9.
     await p.locator('.chat-compose').getByRole('button', { name: 'Создать', exact: true }).click();
     await p.getByRole('option', { name: /Картинка/ }).click();

@@ -1,11 +1,11 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import {
   Bug,
   CalendarDays,
-  ChevronDown,
   ChevronRight,
   Folder,
   FolderGit2,
+  FolderOpen,
   FolderInput,
   FolderMinus,
   FolderPlus,
@@ -31,14 +31,14 @@ import {
   X,
 } from 'lucide-react';
 import type { ChatSummary, HistoryFolder, HistoryOrg, ProjectListItem, RunFile, RunSummary } from '@purpleflow/core';
+import type { State } from '../lib/reducer';
 import { useActions, useStore } from '../lib/store';
-import { shortPath, when } from '../lib/format';
+import { shortPath, when, whenCompact } from '../lib/format';
 import { MODES } from '../lib/stages';
 import { shownTools } from '../lib/tools';
 import { LimitBars } from './LimitBars';
 import { bridge, cleanErr } from '../lib/api';
 import { openWhatsNew, useUpdateState } from '../lib/update';
-import { recentProjects } from '../lib/recentProjects';
 import { UpdateButton, updatePending } from './WhatsNew';
 import { PillTabs } from './PillTabs';
 import { ChatTitleText } from './ChatTitle';
@@ -47,7 +47,7 @@ import { FileMenu, type FileMenuItem } from './diff/FileMenu';
 import { DeleteRunPrompt } from './DeleteRunPrompt';
 import { onHistorySearch } from '../lib/historySearch';
 import { triggerShortcut } from '../lib/shortcutBus';
-import { shortcutLabel, withShortcut, type ShortcutId } from '../lib/shortcuts';
+import { contextProject, shortcutLabel, withShortcut } from '../lib/shortcuts';
 import {
   addFolder,
   arrange,
@@ -344,6 +344,8 @@ export function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle:
     }
   };
   // Поиск по названию и проекту — внутри выбранного фильтра.
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [disclosures, setDisclosures] = useState<Record<string, boolean>>({});
   const [query, setQuery] = useState('');
   // Поиск — круглая кнопка справа от фильтра; открытый занимает строку фильтра.
   const [searching, setSearching] = useState(false);
@@ -355,6 +357,7 @@ export function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle:
   useEffect(
     () =>
       onHistorySearch(() => {
+        setHistoryOpen(true);
         setSearching(true);
         requestAnimationFrame(() => searchRef.current?.focus());
       }),
@@ -459,7 +462,7 @@ export function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle:
     const io = new IntersectionObserver((e) => e.some((x) => x.isIntersecting) && setLimit((l) => l + PAGE), { rootMargin: '200px' });
     io.observe(el);
     return () => io.disconnect();
-  }, [total, limit]);
+  }, [total, limit, historyOpen]);
   // Пока не подключён ни один проект — кнопка «Как начать?» открывает онбординг первого проекта.
   const [projects, setProjects] = useState<ProjectListItem[] | null>(null);
   useEffect(() => {
@@ -468,12 +471,19 @@ export function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle:
       .then(setProjects)
       .catch(() => {});
   }, [v.name, state.runs]);
+  const activePath = contextProject(state.view, state.chats, state.runs);
+  const branches = useMemo(() => projectBranches(projects ?? [], state.runs, state.chats), [projects, state.runs, state.chats]);
+  const activeBranch =
+    branches.find((branch) => branch.path === activePath)?.path ?? branches.find((branch) => branch.root === activePath)?.path;
+  useEffect(() => {
+    if (!activeBranch) return;
+    setDisclosures((prev) => (Object.hasOwn(prev, activeBranch) ? prev : { ...prev, [activeBranch]: true }));
+  }, [activeBranch]);
   const noProjects = projects?.length === 0;
-  const recent = useMemo(() => recentProjects(projects ?? [], state.chats), [projects, state.chats]);
-  const [projMenu, setProjMenu] = useState(false);
-  const openProject = (path: string | null) => {
-    setProjMenu(false);
-    go(path ? { name: 'project', path } : { name: 'projects' });
+  const toggleBranch = (branch: Branch, open: boolean) => {
+    setDisclosures((prev) => ({ ...prev, [branch.path]: !open }));
+    // Раскрытие дерева не должно закрывать редактор или сбрасывать черновик.
+    if (!open && branch.path && v.name === 'home') go({ name: 'home', project: branch.path, projectLabel: branch.title });
   };
   const waiting = state.runs.filter((r) => r.status === 'waiting').length;
   const active = useMemo(() => {
@@ -488,7 +498,6 @@ export function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle:
   }, [state.runs, state.chats, waiting]);
   const mac = bridge.platform === 'darwin';
   const toggleTitle = withShortcut(`${collapsed ? 'Показать' : 'Скрыть'} панель`, 'toggleSidebar', mac);
-  const [menu, setMenu] = useState(false);
   const historyMenuKey = useRef(0);
   const openHistoryMenu = useCallback((entry: HistoryMenu) => {
     setHistoryOverlay({ menu: entry, menuKey: ++historyMenuKey.current });
@@ -547,11 +556,6 @@ export function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle:
     ];
   };
   if (collapsed && historyOverlay) setHistoryOverlay(null);
-  const create = (kind: 'task' | 'chat' | 'design') => {
-    setMenu(false);
-    go(kind === 'task' ? { name: 'new' } : kind === 'design' ? { name: 'design' } : { name: 'chat' });
-  };
-
   if (collapsed) {
     // Свёрнутая панель — узкая колонка иконок: главное под рукой, настройки внизу.
     const rail = (title: string, icon: ReactNode, onClick: () => void, on = false, extra?: ReactNode) => (
@@ -571,20 +575,8 @@ export function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle:
         )}
         <span className="side-rail-sep" />
         {rail('Главная', <House size={18} />, () => go({ name: 'home' }), v.name === 'home')}
-        {rail(
-          withShortcut('Новый чат', 'newChat', mac),
-          <MessageSquare size={18} />,
-          () => go({ name: 'chat' }),
-          v.name === 'chat' && !v.chatId,
-        )}
-        {rail(withShortcut('Новая задача', 'newTask', mac), <Workflow size={18} />, () => go({ name: 'new' }), v.name === 'new')}
-        {rail(
-          withShortcut('Новый дизайн', 'newDesign', mac),
-          <PenTool size={18} />,
-          () => go({ name: 'design' }),
-          v.name === 'design' && !v.chatId,
-        )}
         {rail('Проекты', <FolderGit2 size={18} />, () => go({ name: 'projects' }), v.name === 'projects' || v.name === 'project')}
+        {rail('Поиск', <Search size={18} />, () => triggerShortcut('palette'))}
         <span className="grow" />
         {/* Что сейчас в работе: задачи (идут, в очереди, ждут вас) и чаты, где агент отвечает. Клик — раскрыть панель со списком. */}
         {active.total > 0 && (
@@ -593,7 +585,12 @@ export function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle:
             className={`side-rail-active ${active.waiting ? 'is-waiting' : ''}`}
             aria-label={`В работе: ${active.total}`}
             title={active.title}
-            onClick={onToggle}
+            onClick={() => {
+              closeSearch();
+              setFilterState('all');
+              setHistoryOpen(true);
+              onToggle();
+            }}
           >
             <span className="side-rail-active-ring" aria-hidden />
             <span className="side-rail-active-num">{active.total}</span>
@@ -610,7 +607,7 @@ export function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle:
           ) : undefined,
         )}
         {rail(withShortcut('Горячие клавиши', 'help', mac), <Keyboard size={18} />, () => triggerShortcut('help'))}
-        {rail(withShortcut('Настройки', 'settings', mac), <Settings size={18} />, () => go({ name: 'settings' }), v.name === 'settings')}
+        {rail('Настройки', <Settings size={18} />, () => go({ name: 'settings' }), v.name === 'settings')}
       </nav>
     );
   }
@@ -628,180 +625,38 @@ export function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle:
         </button>
       </div>
 
-      {/* Как строка фильтра ниже: широкая таблетка «Создать» и круглая кнопка «Проекты» справа. Главная — по логотипу. */}
-      <div className="side-actions">
-        <div className="side-create side-create-new">
-          <button
-            title="Создать чат, дизайн или задачу"
-            aria-label="Создать"
-            className={`side-new ${v.name === 'new' || ((v.name === 'chat' || v.name === 'design') && !v.chatId) ? 'is-on' : ''}`}
-            aria-haspopup="menu"
-            aria-expanded={menu}
-            onClick={() => setMenu(!menu)}
-          >
-            <Plus size={16} />
-            <span className="side-new-label">Создать</span>
-            <ChevronDown size={14} className={`side-new-chev ${menu ? 'is-open' : ''}`} />
-          </button>
-          {menu && (
-            <>
-              <div className="side-create-scrim" onClick={() => setMenu(false)} />
-              <div className="side-create-menu" role="menu">
-                <button role="menuitem" onClick={() => create('chat')}>
-                  <span className="side-kind is-chat">
-                    <MessageSquare size={15} />
-                  </span>
-                  <span>
-                    <strong>Чат</strong>
-                    <small>Вопросы и небольшие правки без конвейера</small>
-                  </span>
-                  <MenuKbd id="newChat" />
-                </button>
-                <button role="menuitem" onClick={() => create('design')}>
-                  <span className="side-kind is-chat">
-                    <PenTool size={15} />
-                  </span>
-                  <span>
-                    <strong>Дизайн</strong>
-                    <small>Макет .pen: правите вы и агент</small>
-                  </span>
-                  <MenuKbd id="newDesign" />
-                </button>
-                <button role="menuitem" onClick={() => create('task')}>
-                  <span className="side-kind is-run">
-                    <Workflow size={15} />
-                  </span>
-                  <span>
-                    <strong>Задача</strong>
-                    <small>План, реализация, тесты, ревью и приёмка</small>
-                  </span>
-                  <MenuKbd id="newTask" />
-                </button>
-              </div>
-            </>
+      <nav className="side-nav" aria-label="Рабочее пространство">
+        <button
+          type="button"
+          className={`side-nav-link ${v.name === 'home' && !v.project ? 'is-on' : ''}`}
+          onClick={() => {
+            closeSearch();
+            setHistoryOpen(false);
+            go({ name: 'home' });
+          }}
+        >
+          <House size={16} aria-hidden /> Старт
+        </button>
+        <button type="button" className="side-nav-link" onClick={() => triggerShortcut('palette')} aria-haspopup="dialog">
+          <Search size={16} aria-hidden /> Поиск <kbd aria-hidden>{shortcutLabel('palette', mac)}</kbd>
+        </button>
+        <button
+          type="button"
+          className="side-nav-link"
+          aria-pressed={historyOpen}
+          onClick={() => {
+            closeSearch();
+            setHistoryOpen(!historyOpen);
+          }}
+        >
+          <LayoutList size={16} aria-hidden /> Вся история
+          {waiting > 0 && (
+            <span className="side-nav-count" title="Ждут вашего решения">
+              {waiting}
+            </span>
           )}
-        </div>
-        <div className="side-create">
-          <button
-            className={`side-round ${v.name === 'projects' || v.name === 'project' || projMenu ? 'is-on' : ''}`}
-            aria-label="Проекты"
-            title="Проекты"
-            aria-haspopup={recent.length ? 'menu' : undefined}
-            aria-expanded={recent.length ? projMenu : undefined}
-            // Проектов ещё нет — сразу на экран «Проекты»: там «Новый проект» и «Открыть папку…».
-            onClick={() => (recent.length ? setProjMenu(!projMenu) : go({ name: 'projects' }))}
-          >
-            <FolderGit2 size={16} />
-          </button>
-          {projMenu && (
-            <>
-              <div className="side-create-scrim" onClick={() => setProjMenu(false)} />
-              <div className="side-create-menu side-projects-menu" role="menu" aria-label="Последние проекты">
-                {recent.map((p) => (
-                  <button
-                    key={p.path}
-                    role="menuitem"
-                    className={v.name === 'project' && v.path === p.path ? 'is-on' : ''}
-                    title={p.root ?? p.path}
-                    onClick={() => openProject(p.path)}
-                  >
-                    <span className="side-kind">
-                      <FolderGit2 size={14} />
-                    </span>
-                    <span className="side-project-name">
-                      <strong>{projectName(p.root ?? p.path)}</strong>
-                      <small>{shortPath(p.root ?? p.path)}</small>
-                    </span>
-                    {p.active > 0 && (
-                      <span className="side-project-active" title="Идут, ждут решения или в очереди">
-                        {p.active}
-                      </span>
-                    )}
-                  </button>
-                ))}
-                <div className="side-menu-sep" />
-                <button
-                  role="menuitem"
-                  className="side-projects-all"
-                  onClick={() => {
-                    setProjMenu(false);
-                    go({ name: 'addProject' });
-                  }}
-                >
-                  <FolderPlus size={14} /> Новый проект
-                </button>
-                <button role="menuitem" className="side-projects-all" onClick={() => openProject(null)}>
-                  <LayoutGrid size={14} /> Все проекты
-                </button>
-              </div>
-            </>
-          )}
-        </div>
-      </div>
-
-      <div className={`side-filter ${searching ? 'is-searching' : ''}`}>
-        {searching ? (
-          <div className="side-search">
-            <Search size={14} aria-hidden />
-            <input
-              ref={searchRef}
-              autoFocus
-              type="search"
-              value={query}
-              placeholder={filter === 'tasks' ? 'Найти задачу' : filter === 'chats' ? 'Найти чат' : 'Найти чат или задачу'}
-              aria-label="Поиск по истории"
-              spellCheck={false}
-              onChange={(e) => setQuery(e.target.value)}
-              onKeyDown={(e) => e.key === 'Escape' && closeSearch()}
-              // Ушли из пустого поиска — снова фильтр.
-              onBlur={() => !query.trim() && setSearching(false)}
-            />
-            <button
-              type="button"
-              className="side-search-clear"
-              aria-label="Закрыть поиск"
-              // Не терять фокус до клика: иначе blur закроет поиск раньше.
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={closeSearch}
-            >
-              <X size={13} />
-            </button>
-          </div>
-        ) : (
-          <>
-            <PillTabs<Filter>
-              className="tabs"
-              value={filter}
-              onChange={setFilter}
-              minLevel={1}
-              items={[
-                { id: 'all', label: 'Все', icon: <LayoutList size={14} /> },
-                { id: 'chats', label: 'Чаты', icon: <MessageSquare size={14} /> },
-                { id: 'design', label: 'Дизайн', icon: <PenTool size={14} /> },
-                {
-                  id: 'tasks',
-                  label: 'Задачи',
-                  icon: <Workflow size={14} />,
-                  extra: waiting ? (
-                    <span className="tab-badge is-wait" title="Ждут вашего решения">
-                      {waiting}
-                    </span>
-                  ) : undefined,
-                },
-              ]}
-            />
-            <button
-              type="button"
-              className="side-round"
-              aria-label="Поиск по истории"
-              title={withShortcut('Найти чат или задачу', 'search', mac)}
-              onClick={() => setSearching(true)}
-            >
-              <Search size={15} />
-            </button>
-          </>
-        )}
-      </div>
+        </button>
+      </nav>
 
       {historyOverlay && 'error' in historyOverlay && (
         <p className="side-empty pop-error side-error" role="alert">
@@ -816,72 +671,171 @@ export function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle:
           </button>
         </p>
       )}
-      <nav className="side-list tab-enter" key={filter} aria-label="История">
-        {!state.runsLoaded && (
-          <div className="side-loading" aria-busy="true">
-            <span className="spinner" />
-            <span>Загружаю историю…</span>
-          </div>
-        )}
-        {!state.runsLoaded && [0, 1, 2].map((i) => <div key={i} className="side-skel" style={{ animationDelay: `${i * 0.15}s` }} />)}
-        {state.runsLoaded && groups.length === 0 && <p className="side-empty">{query.trim() ? 'Ничего не нашлось.' : EMPTY[filter]}</p>}
-        {groups.map((g, i) => (
-          <section
-            key={g.id}
-            aria-label={g.kind === 'folder' ? `Папка «${g.title}»` : g.title}
-            className={`side-group is-${g.kind} ${g.kind === 'waiting' ? 'is-attention' : ''} ${dropOn === g.id ? 'is-drop' : ''}`}
-            {...dropZone(g)}
-          >
-            {g.kind === 'folder' && g.folder ? (
-              <FolderHead
-                folder={g.folder}
-                count={g.count}
-                renaming={renaming === g.folder.id}
-                onToggle={() => updateOrg((o) => toggleFolder(o, g.folder!.id))}
-                onRename={(name) => {
-                  setRenaming(null);
-                  if (name !== null) updateOrg((o) => renameFolder(o, g.folder!.id, name));
-                }}
-                onMenu={openFolderMenu}
-              />
+      {historyOpen ? (
+        <>
+          <div className={`side-filter ${searching ? 'is-searching' : ''}`}>
+            {searching ? (
+              <div className="side-search">
+                <Search size={14} aria-hidden />
+                <input
+                  ref={searchRef}
+                  autoFocus
+                  type="search"
+                  value={query}
+                  placeholder={filter === 'tasks' ? 'Найти задачу' : filter === 'chats' ? 'Найти чат' : 'Найти чат или задачу'}
+                  aria-label="Поиск по истории"
+                  spellCheck={false}
+                  onChange={(e) => setQuery(e.target.value)}
+                  onKeyDown={(e) => e.key === 'Escape' && closeSearch()}
+                />
+                <button
+                  type="button"
+                  className="side-search-clear"
+                  aria-label="Закрыть поиск"
+                  // Не терять фокус до клика: иначе blur закроет поиск раньше.
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={closeSearch}
+                >
+                  <X size={13} />
+                </button>
+              </div>
             ) : (
-              <div className="side-group-head">
-                <h4>
-                  {g.kind === 'pinned' && <Pin size={11} aria-hidden />}
-                  {g.title}
-                </h4>
-                {(i === firstPlain || (firstPlain < 0 && i === groups.length - 1 && g.kind !== 'folder')) && groupControls}
+              <>
+                <PillTabs<Filter>
+                  className="tabs"
+                  value={filter}
+                  onChange={setFilter}
+                  minLevel={1}
+                  items={[
+                    { id: 'all', label: 'Все', icon: <LayoutList size={14} /> },
+                    { id: 'chats', label: 'Чаты', icon: <MessageSquare size={14} /> },
+                    { id: 'design', label: 'Дизайн', icon: <PenTool size={14} /> },
+                    {
+                      id: 'tasks',
+                      label: 'Задачи',
+                      icon: <Workflow size={14} />,
+                      extra: waiting ? (
+                        <span className="tab-badge is-wait" title="Ждут вашего решения">
+                          {waiting}
+                        </span>
+                      ) : undefined,
+                    },
+                  ]}
+                />
+                <button
+                  type="button"
+                  className="side-round"
+                  aria-label="Поиск по истории"
+                  title={withShortcut('Найти чат или задачу', 'search', mac)}
+                  onClick={() => setSearching(true)}
+                >
+                  <Search size={15} />
+                </button>
+              </>
+            )}
+          </div>
+
+          <nav className="side-list tab-enter" key={filter} aria-label="История">
+            {!state.runsLoaded && (
+              <div className="side-loading" aria-busy="true">
+                <span className="spinner" />
+                <span>Загружаю историю…</span>
               </div>
             )}
-            {g.kind === 'folder' && !g.folder?.collapsed && g.count === 0 && (
-              <p className="side-folder-empty">Перетащите сюда чат или задачу — или «В папку» в меню записи</p>
+            {!state.runsLoaded && [0, 1, 2].map((i) => <div key={i} className="side-skel" style={{ animationDelay: `${i * 0.15}s` }} />)}
+            {state.runsLoaded && groups.length === 0 && <p className="side-empty">{query.trim() ? 'Ничего не нашлось.' : EMPTY[filter]}</p>}
+            {groups.map((g, i) => (
+              <section
+                key={g.id}
+                aria-label={g.kind === 'folder' ? `Папка «${g.title}»` : g.title}
+                className={`side-group is-${g.kind} ${g.kind === 'waiting' ? 'is-attention' : ''} ${dropOn === g.id ? 'is-drop' : ''}`}
+                {...dropZone(g)}
+              >
+                {g.kind === 'folder' && g.folder ? (
+                  <FolderHead
+                    folder={g.folder}
+                    count={g.count}
+                    renaming={renaming === g.folder.id}
+                    onToggle={() => updateOrg((o) => toggleFolder(o, g.folder!.id))}
+                    onRename={(name) => {
+                      setRenaming(null);
+                      if (name !== null) updateOrg((o) => renameFolder(o, g.folder!.id, name));
+                    }}
+                    onMenu={openFolderMenu}
+                  />
+                ) : (
+                  <div className="side-group-head">
+                    <h4>
+                      {g.kind === 'pinned' && <Pin size={11} aria-hidden />}
+                      {g.title}
+                    </h4>
+                    {(i === firstPlain || (firstPlain < 0 && i === groups.length - 1 && g.kind !== 'folder')) && groupControls}
+                  </div>
+                )}
+                {g.kind === 'folder' && !g.folder?.collapsed && g.count === 0 && (
+                  <p className="side-folder-empty">Перетащите сюда чат или задачу — или «В папку» в меню записи</p>
+                )}
+                {g.items.map((it) =>
+                  it.kind === 'run' ? (
+                    <RunRow
+                      key={it.run.id}
+                      r={it.run}
+                      on={v.name === 'run' && v.runId === it.run.id}
+                      sub={groupBy === 'project' ? when(it.at) : undefined}
+                      openMenu={openHistoryMenu}
+                    />
+                  ) : (
+                    <ChatRow
+                      key={it.chat.id}
+                      c={it.chat}
+                      on={(v.name === 'chat' || v.name === 'design') && v.chatId === it.chat.id}
+                      sub={groupBy === 'project' ? when(it.at) : undefined}
+                      openMenu={openHistoryMenu}
+                    />
+                  ),
+                )}
+              </section>
+            ))}
+            {state.runsLoaded && groups.length > 0 && firstPlain < 0 && groups[groups.length - 1].kind === 'folder' && (
+              <div className="side-group-head side-group-tail">{groupControls}</div>
             )}
-            {g.items.map((it) =>
-              it.kind === 'run' ? (
-                <RunRow
-                  key={it.run.id}
-                  r={it.run}
-                  on={v.name === 'run' && v.runId === it.run.id}
-                  sub={groupBy === 'project' ? when(it.at) : undefined}
-                  openMenu={openHistoryMenu}
-                />
-              ) : (
-                <ChatRow
-                  key={it.chat.id}
-                  c={it.chat}
-                  on={(v.name === 'chat' || v.name === 'design') && v.chatId === it.chat.id}
-                  sub={groupBy === 'project' ? when(it.at) : undefined}
-                  openMenu={openHistoryMenu}
-                />
-              ),
-            )}
-          </section>
-        ))}
-        {state.runsLoaded && groups.length > 0 && firstPlain < 0 && groups[groups.length - 1].kind === 'folder' && (
-          <div className="side-group-head side-group-tail">{groupControls}</div>
-        )}
-        {total > limit && <div ref={more} className="side-more" aria-hidden />}
-      </nav>
+            {total > limit && <div ref={more} className="side-more" aria-hidden />}
+          </nav>
+        </>
+      ) : (
+        <nav className="side-list side-tree" aria-label="История">
+          <div className="side-tree-heading">
+            <h2>Проекты</h2>
+            <button
+              type="button"
+              className="side-icon side-add-project"
+              title="Добавить проект"
+              aria-label="Добавить проект"
+              onClick={() => go({ name: 'addProject' })}
+            >
+              <Plus size={16} aria-hidden />
+            </button>
+          </div>
+          {projects?.length === 0 && !branches.some((branch) => branch.path) && (
+            <p className="side-tree-empty">Подключите папку проекта, чтобы видеть его чаты, задачи и макеты.</p>
+          )}
+          {branches.map((branch) => (
+            <ProjectBranch
+              key={branch.path}
+              branch={branch}
+              selected={branch.path === activeBranch}
+              open={disclosures[branch.path] ?? (!branch.path || branch.path === activeBranch)}
+              onToggle={(open) => toggleBranch(branch, open)}
+              view={v}
+              openMenu={openHistoryMenu}
+            />
+          ))}
+          <button type="button" className="side-nav-link side-all-projects" onClick={() => go({ name: 'projects' })}>
+            <LayoutGrid size={14} aria-hidden /> Все проекты
+          </button>
+        </nav>
+      )}
+
       {historyOverlay && 'menu' in historyOverlay && (
         <FileMenu
           key={historyOverlay.menuKey}
@@ -1022,6 +976,119 @@ export function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle:
 }
 
 /** Заголовок папки: свернуть или развернуть, число записей, меню (⋯, правая кнопка, Shift+F10); имя меняется прямо здесь. */
+type Branch = { path: string; root: string; title: string; items: Item[] };
+
+function projectBranches(projects: ProjectListItem[], runs: RunSummary[], chats: ChatSummary[]): Branch[] {
+  const branches = new Map<string, Branch>();
+  const aliases = new Map<string, string>();
+  for (const { path, root = path } of projects) {
+    branches.set(path, { path, root, title: projectName(root), items: [] });
+    if (root !== path) aliases.set(root, path);
+  }
+  const items: Item[] = [
+    ...runs.map((run): Item => ({ kind: 'run', run, at: run.updatedAt })),
+    ...chats.map((chat): Item => ({ kind: 'chat', chat, at: chat.updatedAt })),
+  ].sort((a, b) => b.at.localeCompare(a.at));
+  for (const item of items) {
+    const sourcePath = (item.kind === 'run' ? item.run.projectPath : item.chat.projectPath) ?? '';
+    const path = branches.has(sourcePath) ? sourcePath : (aliases.get(sourcePath) ?? sourcePath);
+    let branch = branches.get(path);
+    if (!branch) {
+      branch = { path, root: path, title: path ? projectName(path) : NO_PROJECT, items: [] };
+      branches.set(path, branch);
+    }
+    branch.items.push(item);
+  }
+  const without = branches.get('');
+  branches.delete('');
+  return without ? [...branches.values(), without] : [...branches.values()];
+}
+
+function ProjectBranch({
+  branch,
+  selected,
+  open,
+  onToggle,
+  view,
+  openMenu,
+}: {
+  branch: Branch;
+  selected: boolean;
+  open: boolean;
+  onToggle: (open: boolean) => void;
+  view: State['view'];
+  openMenu: OpenHistoryMenu;
+}) {
+  const id = useId();
+  const [limit, setLimit] = useState(PAGE);
+  const [visited, setVisited] = useState(open);
+  useEffect(() => {
+    if (open) setVisited(true);
+  }, [open]);
+  const Icon = open ? FolderOpen : Folder;
+  const waiting = branch.items.filter((item) => item.kind === 'run' && item.run.status === 'waiting').length;
+  return (
+    <div className={`side-branch ${branch.path ? '' : 'is-unfiled'}`}>
+      <button
+        type="button"
+        className={`side-branch-button ${selected ? 'is-on' : ''}`}
+        aria-expanded={open}
+        aria-controls={id}
+        title={branch.path ? shortPath(branch.root) : undefined}
+        onClick={() => onToggle(open)}
+      >
+        <ChevronRight className="side-branch-chevron" size={14} aria-hidden />
+        <Icon className="side-branch-folder" size={16} aria-hidden />
+        <span className="side-branch-title">{branch.title}</span>
+        {waiting > 0 && (
+          <span className="side-nav-count" aria-label={`Ждут решения: ${waiting}`} title="Ждут решения">
+            {waiting}
+          </span>
+        )}
+      </button>
+      <div className="side-branch-fold" data-open={open} inert={!open} id={id}>
+        <div className="side-branch-clip">
+          <div className="side-branch-items">
+            {(open || visited) &&
+              (branch.items.length ? (
+                branch.items
+                  .slice(0, limit)
+                  .map((item) =>
+                    item.kind === 'run' ? (
+                      <RunRow
+                        key={`run:${item.run.id}`}
+                        r={item.run}
+                        on={view.name === 'run' && view.runId === item.run.id}
+                        openMenu={openMenu}
+                        compact
+                        sub={whenCompact(item.at)}
+                      />
+                    ) : (
+                      <ChatRow
+                        key={`chat:${item.chat.id}`}
+                        c={item.chat}
+                        on={(view.name === 'chat' || view.name === 'design') && view.chatId === item.chat.id}
+                        openMenu={openMenu}
+                        compact
+                        sub={whenCompact(item.at)}
+                      />
+                    ),
+                  )
+              ) : (
+                <p className="side-tree-empty">Пока нет записей</p>
+              ))}
+            {(open || visited) && branch.items.length > limit && (
+              <button type="button" className="side-nav-link" onClick={() => setLimit((value) => value + PAGE)}>
+                Показать ещё
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function FolderHead({
   folder,
   count,
@@ -1111,11 +1178,24 @@ function FolderHead({
 
 /** Прогон задачи: иконка flow, цвет — статус. */
 /** sub — подпись под названием вместо проекта: в группах по проектам там дата. */
-const RunRow = memo(function RunRow({ r, on, sub, openMenu }: { r: RunSummary; on: boolean; sub?: string; openMenu: OpenHistoryMenu }) {
+const RunRow = memo(function RunRow({
+  r,
+  on,
+  sub,
+  compact,
+  openMenu,
+}: {
+  r: RunSummary;
+  on: boolean;
+  sub?: string;
+  compact?: boolean;
+  openMenu: OpenHistoryMenu;
+}) {
   const { go } = useActions();
   return (
     <button
       className={`side-run st-${r.status} ${on ? 'is-on' : ''}`}
+      aria-current={on ? 'page' : undefined}
       disabled={r.missing}
       title={
         r.missing ? `run.json не найден: ${r.runJsonPath}` : `Задача · ${r.title}\n${shortPath(r.projectPath)} · ${STATUS_WORD[r.status]}`
@@ -1129,22 +1209,42 @@ const RunRow = memo(function RunRow({ r, on, sub, openMenu }: { r: RunSummary; o
       </span>
       <span className="side-run-text">
         <span className="side-run-title">{r.title}</span>
-        <span className="side-run-sub">
-          <span className="side-run-project">{r.missing ? 'run.json не найден' : (sub ?? projectName(r.projectPath))}</span>
-          {!r.missing && <span className="side-run-mode">{MODES.find((m) => m.id === (r.mode ?? 'task'))?.title}</span>}
-        </span>
+        {!compact && (
+          <span className="side-run-sub">
+            <span className="side-run-project">{r.missing ? 'run.json не найден' : (sub ?? projectName(r.projectPath))}</span>
+            {!r.missing && <span className="side-run-mode">{MODES.find((m) => m.id === (r.mode ?? 'task'))?.title}</span>}
+          </span>
+        )}
       </span>
+      {compact && (
+        <span className="side-branch-time" title={when(r.updatedAt)}>
+          {sub}
+        </span>
+      )}
     </button>
   );
 });
 
-const ChatRow = memo(function ChatRow({ c, on, sub, openMenu }: { c: ChatSummary; on: boolean; sub?: string; openMenu: OpenHistoryMenu }) {
+const ChatRow = memo(function ChatRow({
+  c,
+  on,
+  sub,
+  compact,
+  openMenu,
+}: {
+  c: ChatSummary;
+  on: boolean;
+  sub?: string;
+  compact?: boolean;
+  openMenu: OpenHistoryMenu;
+}) {
   const { go } = useActions();
   // Сессия дизайна — тоже чат, но с макетом: свой значок, подпись и экран.
   const kind = c.design ? 'Дизайн' : 'Чат';
   return (
     <button
       className={`side-run side-chat-row ${c.design ? 'is-design' : ''} ${c.busy ? 'st-running' : c.last === 'error' ? 'st-stopped' : c.last === 'ok' ? 'st-finished' : 'st-new'} ${on ? 'is-on' : ''}`}
+      aria-current={on ? 'page' : undefined}
       title={`${kind} · ${c.title}\n${c.design ? shortPath(c.design.file) : c.projectPath ? shortPath(c.projectPath) : 'без проекта'}`}
       onClick={() => go(c.design ? { name: 'design', chatId: c.id } : { name: 'chat', chatId: c.id })}
       {...historyMenuHandlers({ kind: 'chat', id: c.id, title: c.title, design: Boolean(c.design) }, openMenu)}
@@ -1158,11 +1258,18 @@ const ChatRow = memo(function ChatRow({ c, on, sub, openMenu }: { c: ChatSummary
       </span>
       <span className="side-run-text">
         <ChatTitleText className="side-run-title" title={c.title} titling={c.titling} />
-        <span className="side-run-sub">
-          <span className="side-run-project">{sub ?? (c.projectPath ? projectName(c.projectPath) : 'без проекта')}</span>
-          <span className="side-run-mode">{kind}</span>
-        </span>
+        {!compact && (
+          <span className="side-run-sub">
+            <span className="side-run-project">{sub ?? (c.projectPath ? projectName(c.projectPath) : 'без проекта')}</span>
+            <span className="side-run-mode">{kind}</span>
+          </span>
+        )}
       </span>
+      {compact && (
+        <span className="side-branch-time" title={when(c.updatedAt)}>
+          {sub}
+        </span>
+      )}
     </button>
   );
 });
@@ -1184,6 +1291,3 @@ export function Mark({ size = 30 }: { size?: number }) {
 }
 
 /** Сочетание клавиш справа в пункте меню «Создать». */
-function MenuKbd({ id }: { id: ShortcutId }) {
-  return <kbd className="side-menu-kbd">{shortcutLabel(id, bridge.platform === 'darwin')}</kbd>;
-}

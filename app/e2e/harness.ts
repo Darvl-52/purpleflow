@@ -133,12 +133,16 @@ export async function quit(l: Launched) {
   await l.app.close();
 }
 
-/** С экрана «Проекты»: мастер «Новый проект» → папка песочницы (диалог подменён) → «Настроить вручную» — экран проекта. */
+/** Создание перенесено в центр, на «Старт». */
+export async function openFromHome(page: Page, kind: 'chat' | 'design' | 'task') {
+  await page.getByRole('button', { name: 'Старт', exact: true }).click();
+  const name = { chat: /^Новый чат/, design: /^Новый макет/, task: /^Создать задачу/ }[kind];
+  await page.getByRole('button', { name }).click();
+}
+
+/** Подключить папку песочницы и перейти к настройкам проекта. */
 export async function openRepoProject(page: Page) {
-  // «Проекты» в панели при недавних проектах открывает меню — там «Новый проект» пунктом меню.
-  const item = page.getByRole('menuitem', { name: 'Новый проект' });
-  if (await item.isVisible()) await item.click();
-  else await page.getByRole('button', { name: 'Новый проект', exact: true }).first().click();
+  await page.getByRole('button', { name: 'Добавить проект', exact: true }).click();
   await page.getByRole('button', { name: 'Выбрать папку…' }).click();
   await page.getByRole('button', { name: 'Настроить вручную' }).click();
 }

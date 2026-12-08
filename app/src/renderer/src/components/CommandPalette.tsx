@@ -1,259 +1,323 @@
-// Палитра команд (⌘K): действия, история чатов и задач, проекты и вкладки настроек — одним полем поиска с клавиатуры.
+import {
+  Folder,
+  FolderPlus,
+  House,
+  Keyboard,
+  LayoutGrid,
+  PanelLeft,
+  MessageSquare,
+  PenTool,
+  Search,
+  Settings,
+  Workflow,
+  X,
+  type LucideIcon,
+} from 'lucide-react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import type { ProjectListItem } from '@purpleflow/core';
-import { FolderGit2, House, Keyboard, MessageSquare, PanelLeft, PenTool, Search, Settings, Workflow, type LucideIcon } from 'lucide-react';
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
-import { createPortal } from 'react-dom';
 import { bridge } from '../lib/api';
-import { shortPath, when } from '../lib/format';
-import { recentProjects } from '../lib/recentProjects';
-import { matchesQuery, shortcutLabel, type ShortcutId } from '../lib/shortcuts';
-import { useStore, type SettingsTab } from '../lib/store';
-import { useDialogClose } from '../lib/useDialogClose';
+import { shortPath, when, whenCompact } from '../lib/format';
+import { contextProject, matchShortcut, shortcutLabel, type ShortcutId } from '../lib/shortcuts';
+import type { View } from '../lib/reducer';
+import { useStore } from '../lib/store';
+import { projectName } from '../screens/projects/common';
 
-export interface PaletteItem {
-  id: string;
-  group: string;
+type Result = {
+  key: string;
   title: string;
-  hint?: string;
-  icon: ReactNode;
+  context?: string;
+  detail?: string;
+  at?: string;
+  icon: LucideIcon;
+  view?: View;
+  action?: ShortcutId;
   shortcut?: ShortcutId;
-  /** Для поиска, сверх названия и подсказки. */
   keywords?: string;
-  run: () => void;
+};
+const SEARCH_LIMIT = 30;
+const RECENT_LIMIT = 12;
+const LIST = 'global-search-results';
+const optionId = (result: Result) => `${LIST}-${encodeURIComponent(result.key)}`;
+
+function actions(project: string | undefined): Result[] {
+  return [
+    {
+      key: 'chat',
+      shortcut: 'newChat',
+      title: 'Новый чат',
+      icon: MessageSquare,
+      view: { name: 'chat', project },
+      keywords: 'создать разговор',
+    },
+    { key: 'new', shortcut: 'newTask', title: 'Создать задачу', icon: Workflow, view: { name: 'new', project }, keywords: 'новая задача' },
+    {
+      key: 'design',
+      shortcut: 'newDesign',
+      title: 'Новый макет',
+      icon: PenTool,
+      view: { name: 'design', project },
+      keywords: 'создать дизайн холст',
+    },
+    { key: 'add', title: 'Добавить проект', icon: FolderPlus, view: { name: 'addProject' }, keywords: 'новый проект подключить папку' },
+    { key: 'home', title: 'На старт', icon: House, view: { name: 'home' }, keywords: 'главная' },
+    { key: 'projects', title: 'Все проекты', icon: LayoutGrid, view: { name: 'projects' } },
+    { key: 'search', title: 'Поиск по истории', icon: Search, action: 'search' },
+    { key: 'toggle', title: 'Скрыть или показать панель', icon: PanelLeft, action: 'toggleSidebar' },
+    { key: 'help', title: 'Горячие клавиши', icon: Keyboard, action: 'help' },
+    { key: 'settings', title: 'Настройки', icon: Settings, view: { name: 'settings' } },
+    { key: 'account', title: 'Настройки: Аккаунт', icon: Settings, view: { name: 'settings', tab: 'account' } },
+    { key: 'models', title: 'Настройки: Модели', icon: Settings, view: { name: 'settings', tab: 'models' } },
+    { key: 'tools', title: 'Настройки: Инструменты', icon: Settings, view: { name: 'settings', tab: 'tools' } },
+    { key: 'stats', title: 'Настройки: Статистика', icon: Settings, view: { name: 'settings', tab: 'stats' } },
+    { key: 'window', title: 'Настройки: Приложение', icon: Settings, view: { name: 'settings', tab: 'window' } },
+  ];
 }
 
-/** Сколько записей истории показывать, пока запрос пуст, и сколько — при поиске. */
-const RECENT = 6;
-const FOUND = 30;
-
-const icon = (I: LucideIcon) => <I size={15} />;
-
-export function CommandPalette({ onClose: closeNow, actions }: { onClose: () => void; actions: Record<ShortcutId, () => void> }) {
-  const { closing, close } = useDialogClose(closeNow);
-  const { state, go } = useStore();
-  const mac = bridge.platform === 'darwin';
-  const [query, setQuery] = useState('');
-  const [active, setActive] = useState(0);
-  const [projects, setProjects] = useState<ProjectListItem[]>([]);
+export function CommandPalette({
+  actions: shortcutActions,
+  onClose,
+  onNavigate,
+}: {
+  actions: Record<ShortcutId, () => void>;
+  onClose: () => void;
+  onNavigate: (view: View) => void;
+}) {
+  const { state } = useStore();
+  const dialog = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLInputElement>(null);
-  const list = useRef<HTMLDivElement>(null);
-  const listId = useId();
+  const [query, setQuery] = useState('');
+  const [selectedKey, setSelectedKey] = useState<string>();
+  const [projects, setProjects] = useState<ProjectListItem[]>([]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    const el = dialog.current;
+    if (!el) return;
+    if (!el.open) el.showModal();
     input.current?.focus();
-    void bridge.core
-      .listProjects()
-      .then(setProjects)
-      .catch(() => {});
   }, []);
 
-  // Действие выполняется после закрытия: экран, который оно откроет, не должен мигнуть под уходящим окном.
-  const runAndClose = (fn: () => void) => () => {
-    closeNow();
-    fn();
-  };
-
-  const items = useMemo<PaletteItem[]>(() => {
-    const act = (id: ShortcutId, title: string, I: LucideIcon, hint?: string, keywords?: string): PaletteItem => ({
-      id: `act-${id}`,
-      group: 'Действия',
-      title,
-      hint,
-      icon: icon(I),
-      shortcut: id,
-      keywords,
-      run: runAndClose(actions[id]),
-    });
-    const out: PaletteItem[] = [
-      act('newChat', 'Новый чат', MessageSquare, 'Вопросы и небольшие правки', 'создать chat'),
-      act('newTask', 'Новая задача', Workflow, 'План, реализация, проверки и приёмка', 'создать task прогон'),
-      act('newDesign', 'Новый дизайн', PenTool, 'Макет .pen', 'создать design макет'),
-      act('search', 'Поиск по истории', Search, 'Чаты и задачи в боковой панели', 'найти'),
-      act('toggleSidebar', 'Скрыть или показать панель', PanelLeft, undefined, 'sidebar боковая'),
-      act('help', 'Горячие клавиши', Keyboard, 'Все сочетания клавиш', 'shortcuts клавиатура'),
-      {
-        id: 'go-home',
-        group: 'Действия',
-        title: 'Главная',
-        icon: icon(House),
-        keywords: 'home',
-        run: runAndClose(() => go({ name: 'home' })),
-      },
-      {
-        id: 'go-projects',
-        group: 'Действия',
-        title: 'Проекты',
-        icon: icon(FolderGit2),
-        keywords: 'projects',
-        run: runAndClose(() => go({ name: 'projects' })),
-      },
-    ];
-    const tabs: [SettingsTab, string, string][] = [
-      ['account', 'Аккаунт', 'PurpleSchool, прокси, ключи'],
-      ['models', 'Модели', 'агенты, пресеты, роли'],
-      ['tools', 'Инструменты', 'claude, codex, git, пути'],
-      ['stats', 'Статистика', 'расход, прогоны'],
-      ['window', 'Приложение', 'тема, окно, уведомления'],
-    ];
-    for (const [tab, title, hint] of tabs)
-      out.push({
-        id: `settings-${tab}`,
-        group: 'Настройки',
-        title: `Настройки: ${title}`,
-        hint,
-        icon: icon(Settings),
-        shortcut: tab === 'account' ? 'settings' : undefined,
-        keywords: 'settings',
-        run: runAndClose(() => go({ name: 'settings', tab })),
-      });
-    for (const p of recentProjects(projects, state.chats, 50)) {
-      const name =
-        shortPath(p.root ?? p.path)
-          .split('/')
-          .pop() ?? p.path;
-      out.push({
-        id: `project-${p.path}`,
-        group: 'Проекты',
-        title: name,
-        hint: shortPath(p.root ?? p.path),
-        icon: icon(FolderGit2),
-        keywords: 'проект',
-        run: runAndClose(() => go({ name: 'project', path: p.path })),
-      });
-    }
-    // История — свежие сверху: чаты и задачи вместе.
-    const history = [
-      ...state.chats.map((c) => ({
-        at: c.updatedAt,
-        item: {
-          id: `chat-${c.id}`,
-          group: 'История',
-          title: c.title || 'Без названия',
-          hint: `${c.design ? 'Дизайн' : 'Чат'} · ${c.projectPath ? shortPath(c.projectPath) : 'без проекта'} · ${when(c.updatedAt)}`,
-          icon: icon(c.design ? PenTool : MessageSquare),
-          run: runAndClose(() => go(c.design ? { name: 'design', chatId: c.id } : { name: 'chat', chatId: c.id })),
-        } satisfies PaletteItem,
-      })),
-      ...state.runs
-        .filter((r) => !r.missing)
-        .map((r) => ({
-          at: r.updatedAt,
-          item: {
-            id: `run-${r.id}`,
-            group: 'История',
-            title: r.title,
-            hint: `Задача · ${shortPath(r.projectPath)} · ${when(r.updatedAt)}`,
-            icon: icon(Workflow),
-            run: runAndClose(() => go({ name: 'run', runId: r.id })),
-          } satisfies PaletteItem,
-        })),
-    ]
-      .sort((a, b) => b.at.localeCompare(a.at))
-      .map((x) => x.item);
-    return [...out, ...history];
-    // runAndClose и actions стабильны на время жизни окна.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [projects, state.chats, state.runs]);
-
-  const shown = useMemo(() => {
-    const q = query.trim();
-    if (!q) {
-      // Пусто: действия и несколько последних записей истории; проекты и настройки — по поиску.
-      const history = items.filter((x) => x.group === 'История').slice(0, RECENT);
-      return [...items.filter((x) => x.group === 'Действия'), ...history];
-    }
-    const found = items.filter((x) => matchesQuery(`${x.title} ${x.hint ?? ''} ${x.keywords ?? ''}`, q));
-    const history = found.filter((x) => x.group === 'История').slice(0, FOUND);
-    return [...found.filter((x) => x.group !== 'История'), ...history];
-  }, [items, query]);
-
-  useEffect(() => setActive(0), [query]);
   useEffect(() => {
-    list.current?.querySelector<HTMLElement>(`[data-i="${active}"]`)?.scrollIntoView({ block: 'nearest' });
-  }, [active]);
+    let live = true;
+    void bridge.core
+      .listProjects()
+      .then((items) => {
+        if (live) setProjects(items);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, []);
 
-  const onKey = (e: React.KeyboardEvent) => {
-    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-      e.preventDefault();
-      const step = e.key === 'ArrowDown' ? 1 : -1;
-      setActive((a) => (shown.length ? (a + step + shown.length) % shown.length : 0));
-    } else if (e.key === 'Enter') {
-      e.preventDefault();
-      shown[active]?.run();
-    } else if (e.key === 'Escape') {
-      e.preventDefault();
-      close();
+  const groups = useMemo<{ title: string; items: Result[] }[]>(() => {
+    const byPath = new Map<string, Result>();
+    for (const { path, root } of projects) {
+      const folder: Result = {
+        key: `folder:${path}`,
+        title: projectName(root ?? path),
+        icon: Folder,
+        view: { name: 'project', path },
+        detail: shortPath(root ?? path),
+        keywords: `${root ?? ''} ${path}`,
+      };
+      byPath.set(path, folder);
+      if (root) byPath.set(root, folder);
+    }
+    const context = (path?: string) => (path ? (byPath.get(path)?.title ?? projectName(path)) : 'Без проекта');
+    const toProject = (path?: string) => {
+      if (path && !byPath.has(path))
+        byPath.set(path, {
+          key: `folder:${path}`,
+          title: projectName(path),
+          icon: Folder,
+          view: { name: 'project', path },
+          detail: shortPath(path),
+          keywords: path,
+        });
+    };
+    const sessions = [
+      ...state.runs
+        .filter((run) => !run.missing)
+        .map((run) => {
+          toProject(run.projectPath);
+          return {
+            key: `task:${run.id}`,
+            title: run.title,
+            context: context(run.projectPath),
+            icon: Workflow,
+            view: { name: 'run', runId: run.id },
+            at: run.updatedAt,
+            detail: shortPath(run.projectPath),
+            keywords: `задача ${run.projectPath}`,
+          } satisfies Result & { at: string };
+        }),
+      ...state.chats.map((chat) => {
+        toProject(chat.projectPath);
+        return {
+          key: `session:${chat.id}`,
+          title: chat.title || 'Без названия',
+          context: context(chat.projectPath),
+          icon: chat.design ? PenTool : MessageSquare,
+          view: { name: chat.design ? 'design' : 'chat', chatId: chat.id },
+          at: chat.updatedAt,
+          detail: chat.design?.file ? shortPath(chat.design.file) : chat.projectPath && shortPath(chat.projectPath),
+          keywords: `${chat.design ? 'макет дизайн' : 'чат'} ${chat.projectPath ?? ''} ${chat.design?.file ?? ''}`,
+        } satisfies Result & { at: string };
+      }),
+    ];
+    sessions.sort((a, b) => b.at.localeCompare(a.at));
+    const terms = query.toLowerCase().trim().split(/\s+/).filter(Boolean);
+    const matches = (item: Result) => {
+      const text = `${item.title} ${item.context ?? ''} ${item.keywords ?? ''}`.toLowerCase();
+      return terms.every((term) => text.includes(term));
+    };
+    return [
+      {
+        title: terms.length ? 'Записи' : 'Недавние записи',
+        items: sessions.filter(matches).slice(0, terms.length ? SEARCH_LIMIT : RECENT_LIMIT),
+      },
+      { title: 'Проекты', items: [...new Set(byPath.values())].filter(matches).slice(0, terms.length ? SEARCH_LIMIT : RECENT_LIMIT) },
+      { title: 'Действия', items: actions(contextProject(state.view, state.chats, state.runs)).filter(matches) },
+    ].filter((group) => group.items.length > 0);
+  }, [projects, query, state]);
+  const results = groups.flatMap((group) => group.items);
+  const active = results.find((result) => result.key === selectedKey) ?? results[0];
+  const activeId = active && optionId(active);
+  useEffect(() => {
+    if (activeId) document.getElementById(activeId)?.scrollIntoView({ block: 'nearest' });
+  }, [activeId]);
+
+  const dismiss = (action?: ShortcutId) => {
+    dialog.current?.close();
+    onClose();
+    if (action) shortcutActions[action]();
+  };
+  const choose = (result: Result) => {
+    dismiss(result.action);
+    if (result.view) onNavigate(result.view);
+  };
+  const navigate = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.nativeEvent.isComposing || !results.length) return;
+    if (event.key === 'Enter' && active) {
+      event.preventDefault();
+      choose(active);
+    } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      const current = results.indexOf(active);
+      const next = results[(current + (event.key === 'ArrowDown' ? 1 : -1) + results.length) % results.length];
+      setSelectedKey(next.key);
     }
   };
 
-  let lastGroup = '';
-  return createPortal(
-    <div className={`qs-scrim palette-scrim ${closing ? 'is-closing' : ''}`} onMouseDown={(e) => e.target === e.currentTarget && close()}>
-      <div className="qs palette" role="dialog" aria-modal aria-label="Команды и поиск">
-        <div className="palette-search">
-          <Search size={16} />
-          <input
-            ref={input}
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={onKey}
-            placeholder="Команда, чат, задача или проект…"
-            spellCheck={false}
-            role="combobox"
-            aria-label="Команда или поиск"
-            aria-expanded
-            aria-controls={listId}
-            aria-activedescendant={shown[active] ? `${listId}-${active}` : undefined}
-          />
-          <kbd>Esc</kbd>
-        </div>
-        <div className="palette-list" ref={list} role="listbox" id={listId} aria-label="Результаты">
-          {!shown.length && <p className="palette-empty">Ничего не найдено</p>}
-          {shown.map((it, i) => {
-            const head = it.group !== lastGroup ? it.group : null;
-            lastGroup = it.group;
-            return (
-              <div key={it.id} role="presentation">
-                {head && (
-                  <div className="palette-group" aria-hidden>
-                    {head}
-                  </div>
-                )}
-                <div
-                  id={`${listId}-${i}`}
-                  role="option"
-                  aria-selected={i === active}
-                  data-i={i}
-                  className={`palette-item ${i === active ? 'is-active' : ''}`}
-                  onMouseMove={() => i !== active && setActive(i)}
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={it.run}
-                >
-                  <span className="palette-icon">{it.icon}</span>
-                  <span className="palette-text">
-                    <span className="palette-title">{it.title}</span>
-                    {it.hint && <span className="palette-hint">{it.hint}</span>}
-                  </span>
-                  {it.shortcut && <kbd>{shortcutLabel(it.shortcut, mac)}</kbd>}
-                </div>
+  return (
+    <dialog
+      ref={dialog}
+      className="command-palette"
+      aria-labelledby="global-search-title"
+      onCancel={(event) => {
+        event.preventDefault();
+        dismiss();
+      }}
+      onKeyDown={(event) => {
+        // Не передаём клавиши диалога обработчикам фонового экрана.
+        event.stopPropagation();
+        const shortcut = matchShortcut(event.nativeEvent);
+        if (shortcut === 'palette' || shortcut === 'search' || shortcut === 'help') {
+          event.preventDefault();
+          dismiss(shortcut === 'palette' ? undefined : shortcut);
+        }
+      }}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) dismiss();
+      }}
+    >
+      <div className="command-palette-body">
+        <header className="command-palette-head">
+          <h2 id="global-search-title">Быстрый переход</h2>
+          <button type="button" className="side-icon" aria-label="Закрыть быстрый переход" onClick={() => dismiss()}>
+            <X size={15} aria-hidden />
+          </button>
+          <label className="command-palette-field">
+            <Search size={17} aria-hidden />
+            <input
+              ref={input}
+              role="combobox"
+              aria-label="Поиск по записям, проектам и действиям"
+              aria-autocomplete="list"
+              aria-expanded
+              aria-controls={LIST}
+              aria-activedescendant={activeId}
+              placeholder="Чат, задача, макет, проект или действие…"
+              value={query}
+              spellCheck={false}
+              onChange={(event) => {
+                setQuery(event.target.value);
+                setSelectedKey(undefined);
+              }}
+              onKeyDown={navigate}
+            />
+          </label>
+        </header>
+        <div id={LIST} className="command-palette-results" role="listbox" aria-label="Результаты поиска">
+          {groups.map(({ title, items }, group) => (
+            <div role="group" key={title} aria-labelledby={`${LIST}-group-${group}`}>
+              <div id={`${LIST}-group-${group}`} className="command-palette-group">
+                {title}
               </div>
-            );
-          })}
+              {items.map((result) => (
+                <div
+                  id={optionId(result)}
+                  key={result.key}
+                  role="option"
+                  aria-selected={result === active}
+                  className="command-palette-option"
+                  title={[result.title, result.detail, result.at && when(result.at)].filter(Boolean).join(' · ')}
+                  onMouseMove={() => setSelectedKey(result.key)}
+                  onClick={() => choose(result)}
+                >
+                  <result.icon size={16} aria-hidden />
+                  <span className="command-palette-title">{result.title}</span>
+                  {result.context && <span className="command-palette-context">{result.context}</span>}
+                  {!result.at && result.detail && (
+                    <span className="command-palette-context" aria-hidden>
+                      {result.detail}
+                    </span>
+                  )}
+                  {result.at && (
+                    <time className="command-palette-date" dateTime={result.at}>
+                      {whenCompact(result.at)}
+                    </time>
+                  )}
+                  {(result.shortcut || result.action) && (
+                    <kbd className="command-palette-context" aria-hidden>
+                      {shortcutLabel((result.shortcut ?? result.action)!, bridge.platform === 'darwin')}
+                    </kbd>
+                  )}
+                  <span className="command-palette-enter" aria-hidden>
+                    ↵
+                  </span>
+                </div>
+              ))}
+            </div>
+          ))}
         </div>
-        <footer className="palette-foot">
+        {!results.length && (
+          <p className="command-palette-empty" role="status">
+            Ничего не нашлось. Попробуйте другое название.
+          </p>
+        )}
+        <footer className="command-palette-help">
           <span>
-            <kbd>↑</kbd>
-            <kbd>↓</kbd> выбрать
+            <kbd>↑ ↓</kbd> выбрать
           </span>
           <span>
-            <kbd>↵</kbd> открыть
+            <kbd>Enter</kbd> открыть
           </span>
           <span>
-            <kbd>{shortcutLabel('help', mac)}</kbd> все клавиши
+            <kbd>Esc</kbd> закрыть
           </span>
         </footer>
       </div>
-    </div>,
-    document.body,
+    </dialog>
   );
 }

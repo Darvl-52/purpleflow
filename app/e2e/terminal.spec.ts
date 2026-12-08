@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { launch, makeSandbox, quit } from './harness';
+import { launch, makeSandbox, quit, openFromHome } from './harness';
 
 // Терминал в панели чата: настоящая оболочка в PTY (node-pty), живёт при переключении инструментов.
 const screenText = (page: Page) => page.locator('.term-host:visible .xterm-rows').innerText();
@@ -9,8 +9,7 @@ test('терминал чата: оболочка в папке проекта, 
   const l = await launch(box);
   try {
     const page = l.page;
-    await page.getByRole('button', { name: 'Создать', exact: true }).click();
-    await page.getByRole('menuitem', { name: /Чат/ }).click();
+    await openFromHome(page, 'chat');
     await page.locator('.chat-compose textarea').fill('Привет');
     await page.keyboard.press('Enter');
     await page.locator('.chat-msg.is-assistant').waitFor();

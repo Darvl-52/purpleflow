@@ -17,7 +17,6 @@ test('дифф: картинка — было и стало рядом, а не 
   const l = await launch(box);
   const { page } = l;
   try {
-    await page.getByRole('button', { name: 'Проекты', exact: true }).click();
     await openRepoProject(page);
     await page.getByRole('tab', { name: 'Git' }).click();
     await page.getByRole('list', { name: 'История коммитов' }).getByRole('listitem').filter({ hasText: 'Новый логотип' }).click();

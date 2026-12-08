@@ -54,7 +54,6 @@ test('mcp: список проекта, поиск в реестре с поля
   const l = await launch(box, { PURPLEFLOW_MCP_REGISTRY_URL: url, HOME: home });
   const { page } = l;
   try {
-    await page.getByRole('button', { name: 'Проекты', exact: true }).click();
     await openRepoProject(page);
     await page.getByRole('tab', { name: 'Обзор' }).click();
     const panel = page.locator('.overview-mcp');

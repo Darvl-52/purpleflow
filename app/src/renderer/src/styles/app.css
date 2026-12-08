@@ -8,6 +8,7 @@
 @import './screens.css';
 @import './browser.css';
 @import './sidebar.css';
+@import './command-palette.css';
 @import './overlays.css';
 @import './toast.css';
 @import './projects.css';

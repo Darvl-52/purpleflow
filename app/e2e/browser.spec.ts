@@ -1,7 +1,7 @@
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { expect, test } from '@playwright/test';
-import { launch, makeSandbox, quit } from './harness';
+import { launch, makeSandbox, quit, openFromHome } from './harness';
 
 test('browser: phone mode settles after one reload and returns to desktop', async () => {
   const hits: string[] = [];
@@ -15,8 +15,7 @@ test('browser: phone mode settles after one reload and returns to desktop', asyn
   const l = await launch(box);
   try {
     const page = l.page;
-    await page.getByRole('button', { name: 'Создать', exact: true }).click();
-    await page.getByRole('menuitem', { name: /Чат/ }).click();
+    await openFromHome(page, 'chat');
     await page.locator('.chat-compose textarea').fill('Привет');
     await page.keyboard.press('Enter');
     await page.locator('.chat-msg.is-assistant').waitFor();

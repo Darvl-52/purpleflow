@@ -36,6 +36,12 @@ export function when(iso: string): string {
   return d.toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' }) + `, ${time}`;
 }
 
+/** Подпись в узкой панели: время за сегодня, день без времени для более старых записей. */
+export function whenCompact(iso: string): string {
+  const [day, time] = when(iso).split(', ');
+  return day === 'сегодня' ? (time ?? day) : day;
+}
+
 export const STATUS_LABEL: Record<RunStatus, string> = {
   queued: 'В очереди',
   running: 'Идёт',
