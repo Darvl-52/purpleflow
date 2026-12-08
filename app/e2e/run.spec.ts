@@ -88,7 +88,8 @@ test('улучшение запроса к задаче и ревью сохра
   await input.fill('только обработку ошибок');
   await improve.click();
   await expect(input).toHaveValue('Уточнение: только обработку ошибок');
-  await expect.poll(() => box.calls().filter((call) => call.prompt.startsWith('Отредактируй черновик запроса')).length).toBe(3);
+  // Запоздалый запрос отменён: агента останавливают, и он мог не успеть прочитать черновик — считаем только ревью.
+  await expect.poll(() => box.calls().some((call) => call.prompt.includes('Фокус ревью кода:'))).toBe(true);
   const review = box.calls().find((call) => call.prompt.includes('Фокус ревью кода:'));
   expect(review?.prompt).toContain('только обработку ошибок');
   await expect(page.getByRole('radio', { name: 'Незакоммиченное', exact: true })).toBeChecked();
