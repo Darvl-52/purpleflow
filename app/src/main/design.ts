@@ -696,6 +696,26 @@ type Json = Record<string, unknown>;
 const text = (t: string, isError = false) => ({ content: [{ type: 'text', text: t }], ...(isError ? { isError: true } : {}) });
 
 const pathProp = { type: 'string', description: 'Адрес узла: id или «экземпляр/узел» для узла внутри экземпляра компонента' };
+/** Сколько знаков каркаса отдаём прямо в ответ: дальше — файлом. Каркас экрана бывает в 30 тыс. знаков, и он едет
+ *  в каждом следующем запросе агента. */
+const CODE_INLINE = 8000;
+
+/** Каркас в ответ — целиком, если короткий; иначе файл (свой out или временный) и его начало. */
+function codeBody(code: string, format: string, out: string | null): string[] {
+  if (!out && code.length <= CODE_INLINE) return [code];
+  const file =
+    out ?? path.join(app.getPath('temp'), 'purpleflow-design-code', `${crypto.randomUUID()}.${format === 'jsx' ? 'tsx' : format}`);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, code);
+  if (out && code.length <= CODE_INLINE) return [`Записано: ${file}`, '', code];
+  const head = code.slice(0, 2000);
+  return [
+    `Каркас — ${code.length} знаков, записан в файл: ${file}. Читай его частями (Read с offset/limit) там, где верстаешь.`,
+    '',
+    `Начало:\n${head.slice(0, head.lastIndexOf('\n') > 0 ? head.lastIndexOf('\n') : head.length)}\n…`,
+  ];
+}
+
 export const DESIGN_TOOLS: { name: string; description: string; inputSchema: Json; write?: boolean }[] = [
   {
     name: 'design_overview',
@@ -805,11 +825,10 @@ export const DESIGN_TOOLS: { name: string; description: string; inputSchema: Jso
   },
   {
     name: 'design_code',
-    description:
-      'Каркас кода фрейма или блока по макету: точная раскладка (flex, gap, padding, размеры, «растянуть»/«по содержимому»), цвета, скругления, тени, текст. Значения, привязанные к токенам, — CSS-переменными var(--имя) (их выгружает design_tokens). format: html (по умолчанию, стили в style), jsx (React), css (классы + отдельный CSS). Это заготовка: перенеси в стек проекта (его компоненты, классы, Tailwind), не вставляй вслепую.',
+    description: `Каркас кода фрейма или блока по макету: точная раскладка (flex, gap, padding, размеры, «растянуть»/«по содержимому»), цвета, скругления, тени, текст. Значения, привязанные к токенам, — CSS-переменными var(--имя) (их выгружает design_tokens). format: html (по умолчанию, стили в style), jsx (React), css (классы + отдельный CSS). Это заготовка: перенеси в стек проекта (его компоненты, классы, Tailwind), не вставляй вслепую. Для верстки, а не чтобы изучать стиль макета — для этого design_screenshot и design_node. Большой каркас (больше ~${CODE_INLINE} знаков) ложится в файл: ответ — путь и начало, читай файл частями. out — свой путь файла (абсолютный или от папки макета).`,
     inputSchema: {
       type: 'object',
-      properties: { path: pathProp, format: { type: 'string', enum: ['html', 'jsx', 'css'] } },
+      properties: { path: pathProp, format: { type: 'string', enum: ['html', 'jsx', 'css'] }, out: { type: 'string' } },
       required: ['path'],
     },
   },
@@ -1283,8 +1302,11 @@ async function callTool(ctx: Ctx, name: string, args: Json) {
             : 'Токенов нет — значения вписаны прямо.',
           info.images?.length ? `Картинки (пути от макета): ${info.images.join(', ')}` : '',
           '',
-          new TextDecoder().decode(r.data),
-          info.css ? `\nCSS:\n${info.css}` : '',
+          ...codeBody(
+            `${new TextDecoder().decode(r.data)}${info.css ? `\n\nCSS:\n${info.css}` : ''}`,
+            format,
+            args.out ? fromMockup(args.out) : null,
+          ),
         ]
           .filter((x) => x !== '')
           .join('\n'),
