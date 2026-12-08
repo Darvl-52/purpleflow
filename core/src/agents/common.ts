@@ -67,6 +67,11 @@ export interface AgentRunOptions {
   mcp?: ExtraMcp[];
   /** claude: запретить правку этих файлов инструментами (макет .pen правится только через MCP дизайна). */
   denyEdit?: string[];
+  /**
+   * Не подгружать инструкции проекта (CLAUDE.md, AGENTS.md) в каждый запрос: в сессии дизайна они не нужны, а большой
+   * AGENTS.md — десятки тысяч токенов на каждом шаге. Агент может прочитать их сам, если понадобится.
+   */
+  noProjectDocs?: boolean;
   /** codex: ID сессии (thread), чтобы продолжить её в следующем ходе чата. */
   onSession?: (id: string) => void;
 }

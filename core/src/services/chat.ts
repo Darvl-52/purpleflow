@@ -692,6 +692,7 @@ async function turn(k: Kernel, chat: ChatFile, batch: ChatMessage[], compact = f
       cwd,
       ...(mcp.length ? { mcp } : {}),
       ...(denyEdit.length ? { denyEdit } : {}),
+      ...(designUrl ? { noProjectDocs: true } : {}),
       env: browser?.env ?? k.opts.env,
       model,
       effort,

@@ -783,3 +783,13 @@ test('MCP дизайна у всех агентов чата: claude — в --mc
   assert.deepEqual(acpMcp(mcp), [{ type: 'http', name: 'purpleflow-design', url: mcp[0].url, headers: [] }]);
   assert.deepEqual(JSON.parse(opencodeConfig({ mcp })!).mcp, { 'purpleflow-design': { type: 'remote', url: mcp[0].url, enabled: true } });
 });
+
+test('сессия дизайна: инструкции проекта (CLAUDE.md, AGENTS.md) не грузятся — claude исключает их, codex обнуляет project_doc', () => {
+  assert.deepEqual(claudeSettings({ noProjectDocs: true }).claudeMdExcludes, ['**/CLAUDE.md', '**/CLAUDE.local.md', '**/AGENTS.md']);
+  assert.equal(claudeSettings({}).claudeMdExcludes, undefined);
+  const args = claudeArgs({ noProjectDocs: true });
+  assert.ok(JSON.parse(args[args.indexOf('--settings') + 1]).claudeMdExcludes);
+  const cx = codexArgs({ cwd: '/w', sandbox: 'read-only', noProjectDocs: true }, { lastFile: '/l' });
+  assert.equal(cx[cx.indexOf('project_doc_max_bytes=0') - 1], '-c');
+  assert.ok(!codexArgs({ cwd: '/w', sandbox: 'read-only' }, { lastFile: '/l' }).includes('project_doc_max_bytes=0'));
+});

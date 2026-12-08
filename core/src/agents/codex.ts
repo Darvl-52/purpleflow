@@ -65,6 +65,7 @@ export function codexArgs(
     | 'media'
     | 'mcp'
     | 'addDirs'
+    | 'noProjectDocs'
   >,
   extra: { schemaFile?: string; lastFile: string },
 ): string[] {
@@ -98,6 +99,8 @@ export function codexArgs(
     args.push('-c', `sandbox_workspace_write.writable_roots=${JSON.stringify(o.addDirs)}`);
   if (o.model) args.push('-m', o.model);
   if (o.effort) args.push('-c', `model_reasoning_effort="${o.effort}"`);
+  // AGENTS.md проекта — не в контекст (сессия дизайна).
+  if (o.noProjectDocs) args.push('-c', 'project_doc_max_bytes=0');
   // MCP PurpleSchool (картинки): ключ — из окружения, его инструменты платные только по просьбе человека — вызывать без подтверждения.
   if (o.media?.url) {
     args.push(

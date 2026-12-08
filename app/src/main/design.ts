@@ -6,6 +6,7 @@
 //
 // MCP: http://127.0.0.1:<порт>/mcp/<чат>/<ход>/<файл>/<подпись> — путь подписан ключом запуска, ядро строит его
 // само (core/src/designbridge.ts); «ход» — id ответа агента: по нему отменяются все правки этого хода.
+import { ScoutWatch } from './designScout';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -670,6 +671,8 @@ const key = crypto.randomBytes(32);
 const sign = (s: string) => crypto.createHmac('sha256', key).update(s).digest('hex').slice(0, 32);
 
 export const designBridge = (): { port: number; key: string } | null => (port ? { port, key: key.toString('hex') } : null);
+
+const scout = new ScoutWatch();
 
 interface Ctx {
   session: string;
@@ -1640,7 +1643,15 @@ async function rpc(ctx: Ctx, m: { id?: number | string; method: string; params?:
     case 'tools/call': {
       const name = String(m.params?.name ?? '');
       try {
-        return reply(await callTool(ctx, name, (m.params?.arguments as Json) ?? {}));
+        const res = (await callTool(ctx, name, (m.params?.arguments as Json) ?? {})) as {
+          content: { type: string; text?: string }[];
+          isError?: boolean;
+        };
+        // Разведка без правок затянулась — напоминание прямо в ответе. Ошибка правки — не правка.
+        const write = (DESIGN_TOOLS.find((t) => t.name === name)?.write ?? false) && !res.isError;
+        const nudge = ctx.readonly ? null : scout.note(`${ctx.session}/${ctx.turn}`, name, write);
+        if (nudge) res.content = [...res.content, { type: 'text', text: nudge.trim() }];
+        return reply(res);
       } catch (e) {
         return reply(text(e instanceof Error ? e.message : String(e), true));
       }

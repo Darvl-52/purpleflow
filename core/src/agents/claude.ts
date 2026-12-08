@@ -42,6 +42,7 @@ export function claudeArgs(
     | 'media'
     | 'mcp'
     | 'denyEdit'
+    | 'noProjectDocs'
     | 'proxy'
   >,
   /** Файл с настройками запуска: с прокси в них ключ, а аргументы процесса видны всем в списке процессов. */
@@ -66,7 +67,7 @@ export function claudeArgs(
  * (сторонний провайдер, Bedrock, свой токен) — а галочка прокси должна вести через нас при любых настройках.
  */
 export function claudeSettings(
-  o: Pick<AgentRunOptions, 'userConfig' | 'sandbox' | 'sandboxSockets' | 'denyEdit' | 'proxy'>,
+  o: Pick<AgentRunOptions, 'userConfig' | 'sandbox' | 'sandboxSockets' | 'denyEdit' | 'noProjectDocs' | 'proxy'>,
 ): Record<string, unknown> {
   const settings: Record<string, unknown> = {};
   if (o.proxy?.baseUrl) {
@@ -108,6 +109,8 @@ export function claudeSettings(
     const perms = (settings.permissions ?? {}) as { deny?: string[] };
     settings.permissions = { ...perms, deny: [...(perms.deny ?? []), ...deny] };
   }
+  // Инструкции проекта и пользователя (CLAUDE.md с его @-импортами, AGENTS.md) — мимо контекста.
+  if (o.noProjectDocs) settings.claudeMdExcludes = ['**/CLAUDE.md', '**/CLAUDE.local.md', '**/AGENTS.md'];
   return settings;
 }
 
