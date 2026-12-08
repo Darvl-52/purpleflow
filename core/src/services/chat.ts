@@ -368,14 +368,6 @@ function systemPrompt(k: Kernel, chat: ChatFile, cwd: string): string {
 /** Инструменты MCP дизайна (см. app/src/main/design.ts): вызываются без подтверждения. */
 export const DESIGN_TOOL_NAMES = [
   'design_overview',
-  'design_tree',
-  'design_node',
-  'design_find',
-  'design_screenshot',
-  'design_set',
-  'design_insert',
-  'design_move',
-  'design_remove',
   'design_variable',
   'design_themes',
   'design_lint',
@@ -387,9 +379,6 @@ export const DESIGN_TOOL_NAMES = [
   'design_compare',
   'design_check',
   'design_component',
-  'design_style',
-  'design_clone',
-  'design_repeats',
   'design_execute',
 ];
 

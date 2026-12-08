@@ -34,6 +34,6 @@ export class ScoutWatch {
     // Старые ходы — не копить: хватит последних.
     if (this.runs.size > 200) this.runs.delete(this.runs.keys().next().value!);
     if (n < SCOUT_LIMIT || (n - SCOUT_LIMIT) % EVERY) return null;
-    return `\n\n[PurpleFlow] Это ${n}-й вызов разведки в этом ходе без единой правки макета. Хватит изучать: начни править сейчас — design_clone похожего экрана с новыми текстами, дальше design_set / design_insert. Недостающее досмотришь по ходу на скриншоте результата.`;
+    return `\n\n[PurpleFlow] Это ${n}-й вызов разведки в этом ходе без единой правки макета. Хватит изучать: начни править сейчас — design_execute: Copy похожего экрана с новыми текстами, правки, Check и TakeScreenshot одним скриптом. Недостающее досмотришь по ходу на скриншоте результата.`;
   }
 }

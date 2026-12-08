@@ -536,7 +536,14 @@ if (/ДИЗАЙН_СКРИПТ/.test(prompt)) {
   const bad = await call({ input: `Update(s, {name: 'Сломано'})\nUpdate('nope', {x: 1})` });
   const editId = /editId "(\w+)"/.exec(bad.text)?.[1];
   const fixed = await call({ editId, edits: [{ find: `'nope', {x: 1}`, replace: 's, {width: 375}' }] });
-  reply([ok.text.replace(/\n/g, ' | '), `картинок ${ok.images}`, bad.text.split('\n')[0], fixed.text.split('\n')[0]].join(' ## '));
+  const list = await fetch(server.url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: ++n, method: 'tools/list' }),
+  }).then((r) => r.json());
+  const names = (list.result?.tools ?? []).map((t) => t.name);
+  const seen = `видно: execute=${names.includes('design_execute')} set=${names.includes('design_set')} tree=${names.includes('design_tree')} image=${names.includes('design_image')}`;
+  reply([ok.text.replace(/\n/g, ' | '), `картинок ${ok.images}`, bad.text.split('\n')[0], fixed.text.split('\n')[0], seen].join(' ## '));
 }
 
 // ДИЗАЙН_ОБРАЗЕЦ: быстрый старт — сводка стиля экрана, два узла одним вызовом и копия экрана с новым текстом.

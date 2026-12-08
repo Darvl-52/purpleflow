@@ -1786,7 +1786,7 @@ test('дизайн: агент — сводка стиля экрана, узл�
   }
 });
 
-test('дизайн: design_execute — копия, проверка раскладки и скриншот одним вызовом; упавший скрипт откатан и починен по editId; одна отмена', async () => {
+test('дизайн: design_execute — копия, проверка раскладки и скриншот одним вызовом, поузловые инструменты скрыты; упавший скрипт откатан и починен по editId; одна отмена', async () => {
   const box = makeSandbox();
   fs.mkdirSync(path.join(box.repo, 'design'));
   const file = path.join(box.repo, 'design', 'exec.pen');
@@ -1834,7 +1834,9 @@ test('дизайн: design_execute — копия, проверка раскла
     expect(said).toMatch(/«Широкий» 0,\d+ 900×20: частично обрезан родителем «Экран 3D»/);
     expect(said).toContain('картинок 1');
     expect(said).toMatch(/Ошибка: Нет узла nope/);
-    expect(said).toMatch(/## Готово: правок 2\.$/m);
+    expect(said).toMatch(/## Готово: правок 2\. ## /);
+    // Сессии «Дизайна» видны скрипт и то, чего в нём нет; поузловые инструменты скрыты.
+    expect(said).toContain('видно: execute=true set=false tree=false image=true');
     type N = { id: string; name?: string; x?: number; content?: string; children?: N[] };
     const copy = async () => (JSON.parse(await onDisk(page, file)) as { children: N[] }).children.find((c) => c.id !== 'screen');
     await expect.poll(async () => (await copy())?.name).toBe('Сломано');

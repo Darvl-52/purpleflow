@@ -570,7 +570,7 @@ function compareContent(r: Extract<RenderResult, { ok: true }>, shot: boolean): 
         ? `Страница ${(i.heightDelta ?? 0) > 0 ? 'выше' : 'ниже'} макета на ${Math.abs(i.heightDelta ?? 0)} px (в единицах макета).`
         : 'Высота совпадает.',
       i.regions?.length
-        ? `Где больше всего отличий (x,y w×h в макете — смотри design_tree/design_node этих мест):\n${i.regions.map((g) => `- ${g.x},${g.y} ${g.w}×${g.h}: ${g.share}%`).join('\n')}`
+        ? `Где больше всего отличий (x,y w×h в макете — смотри эти места в макете):\n${i.regions.map((g) => `- ${g.x},${g.y} ${g.w}×${g.h}: ${g.share}%`).join('\n')}`
         : 'Крупных областей с отличиями нет.',
     );
   }
@@ -737,6 +737,25 @@ function codeBody(code: string, format: string, out: string | null): string[] {
   ];
 }
 
+/**
+ * Что сессия «Дизайна» больше не видит: всё это делает design_execute одним скриптом, а описание каждого инструмента
+ * уходило в контекст на каждом шаге. Вызов по имени работает (старые сессии, проверки); верстальщику (только чтение)
+ * инструменты чтения по-прежнему видны — его промпты на них.
+ */
+export const DESIGN_LEGACY_TOOLS = new Set([
+  'design_tree',
+  'design_node',
+  'design_find',
+  'design_set',
+  'design_insert',
+  'design_move',
+  'design_remove',
+  'design_clone',
+  'design_repeats',
+  'design_style',
+  'design_screenshot',
+]);
+
 export const DESIGN_TOOLS: { name: string; description: string; inputSchema: Json; write?: boolean }[] = [
   {
     name: 'design_execute',
@@ -867,7 +886,7 @@ API: Get(path,{depth}) — узел (дети до depth, по умолчани�
     name: 'design_themes',
     write: true,
     description:
-      'Оси тем документа: { "mode": ["light", "dark"] } (первое значение — по умолчанию); null — убрать темы. library: "ds" — темы общей системы. Тему фрейма задаёт его свойство theme через design_set (при общей системе — ось с псевдонимом: { "ds:mode": "dark" }).',
+      'Оси тем документа: { "mode": ["light", "dark"] } (первое значение — по умолчанию); null — убрать темы. library: "ds" — темы общей системы. Тему фрейма задаёт его свойство theme (Update в design_execute) (при общей системе — ось с псевдонимом: { "ds:mode": "dark" }).',
     inputSchema: { type: 'object', properties: { value: {}, library: { type: 'string' } }, required: ['value'] },
   },
   {
@@ -899,7 +918,7 @@ API: Get(path,{depth}) — узел (дети до depth, по умолчани�
   },
   {
     name: 'design_code',
-    description: `Каркас кода фрейма или блока по макету: точная раскладка (flex, gap, padding, размеры, «растянуть»/«по содержимому»), цвета, скругления, тени, текст. Значения, привязанные к токенам, — CSS-переменными var(--имя) (их выгружает design_tokens). format: html (по умолчанию, стили в style), jsx (React), css (классы + отдельный CSS). Это заготовка: перенеси в стек проекта (его компоненты, классы, Tailwind), не вставляй вслепую. Для верстки, а не чтобы изучать стиль макета — для этого design_screenshot и design_node. Большой каркас (больше ~${CODE_INLINE} знаков) ложится в файл: ответ — путь и начало, читай файл частями. out — свой путь файла (абсолютный или от папки макета).`,
+    description: `Каркас кода фрейма или блока по макету: точная раскладка (flex, gap, padding, размеры, «растянуть»/«по содержимому»), цвета, скругления, тени, текст. Значения, привязанные к токенам, — CSS-переменными var(--имя) (их выгружает design_tokens). format: html (по умолчанию, стили в style), jsx (React), css (классы + отдельный CSS). Это заготовка: перенеси в стек проекта (его компоненты, классы, Tailwind), не вставляй вслепую. Для верстки, а не чтобы изучать стиль макета — для этого Style и TakeScreenshot в design_execute. Большой каркас (больше ~${CODE_INLINE} знаков) ложится в файл: ответ — путь и начало, читай файл частями. out — свой путь файла (абсолютный или от папки макета).`,
     inputSchema: {
       type: 'object',
       properties: { path: pathProp, format: { type: 'string', enum: ['html', 'jsx', 'css'] }, out: { type: 'string' } },
@@ -1183,7 +1202,7 @@ async function callTool(ctx: Ctx, name: string, args: Json) {
           }
         }
       } else frames.push(...raw.children.slice(0, MAX).map(frameLine));
-      if (raw.children.length > MAX) frames.push(`…ещё ${raw.children.length - MAX} — найди через design_find`);
+      if (raw.children.length > MAX) frames.push(`…ещё ${raw.children.length - MAX} — найди обходом Get в design_execute`);
       const vars = varLines((raw.variables ?? {}) as Json);
       // Общая система: её токены, темы и компоненты — с псевдонимом («$ds:имя», ref «ds:id», тема «ds:mode»).
       const libLines: string[] = [];
@@ -1706,7 +1725,9 @@ async function rpc(ctx: Ctx, m: { id?: number | string; method: string; params?:
       return reply({});
     case 'tools/list':
       return reply({
-        tools: DESIGN_TOOLS.filter((t) => !ctx.readonly || !t.write || t.name === 'design_lint').map(({ write: _w, ...t }) => (void _w, t)),
+        tools: DESIGN_TOOLS.filter((t) => (ctx.readonly ? !t.write || t.name === 'design_lint' : !DESIGN_LEGACY_TOOLS.has(t.name))).map(
+          ({ write: _w, ...t }) => (void _w, t),
+        ),
       });
     case 'tools/call': {
       const name = String(m.params?.name ?? '');

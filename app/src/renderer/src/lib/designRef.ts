@@ -25,7 +25,7 @@ export function blockRef(n: PenNode, file: string): { label: string; full: strin
   if (text) lines.push(`- текст: «${text.length > 160 ? `${text.slice(0, 159)}…` : text}»`);
   if (n.$.component) lines.push(`- экземпляр компонента ${n.$.component}`);
   lines.push(`- размер: ${Math.round(n.$.w)}×${Math.round(n.$.h)}, на холсте: ${Math.round(n.$.ax)}, ${Math.round(n.$.ay)}`);
-  lines.push(`- свойства — design_node с адресом \`${path}\``);
+  lines.push(`- свойства — по этому адресу инструментами дизайна`);
   // Путь к макету: вставили блок в обычный чат или задачу — макет подключится к агенту (только чтение).
   lines.push(`- файл макета: \`${file}\``);
   // Пробелы в имени — внутри «»: так метку узнаёт поле ввода.
