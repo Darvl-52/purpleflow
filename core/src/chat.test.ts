@@ -100,6 +100,11 @@ test('чат на claude: ответ кусками, шаги инструмен
   // Первый ход — новая сессия с системным промптом, модель — как у первой роли claude.
   assert.ok(calls[0].sessionId && !calls[0].resume);
   assert.match(calls[0].systemPrompt ?? '', /чате PurpleFlow/);
+  assert.match(
+    calls[0].systemPrompt ?? '',
+    /прикладывает к сообщениям.*лежат в .*files: потерял путь вложения/,
+    'папка вложений — в системном промпте: переживает сжатие контекста',
+  );
   assert.equal(calls[0].model, 'sonnet');
   assert.equal(calls[0].partial, true);
   assert.equal(calls[0].tools, undefined, 'с правками инструменты не ограничены');

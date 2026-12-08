@@ -68,12 +68,9 @@ export function styleDigest(root: RawNode, names: (ref: string) => string | unde
       if (f && d > 0) bump(fills, f);
       if (n.type === 'icon') bump(icons, `${val(n.library ?? '')}${n.width !== undefined ? ` ${val(n.width)}` : ''}`.trim());
     }
-    const s = paint((n.stroke as Record<string, unknown> | undefined)?.fill ?? n.stroke);
-    if (s)
-      bump(
-        strokes,
-        `${s}${(n.stroke as Record<string, unknown> | undefined)?.thickness !== undefined ? ` ${val((n.stroke as Record<string, unknown>).thickness)}px` : ''}`,
-      );
+    // Обводка в .pen — цвет в stroke, толщина — в strokeWidth.
+    const s = paint(n.stroke);
+    if (s) bump(strokes, `${s}${n.strokeWidth !== undefined ? ` ${val(n.strokeWidth)}px` : ''}`);
     if (n.cornerRadius !== undefined && n.cornerRadius !== 0) bump(radii, val(n.cornerRadius));
     if (n.padding !== undefined && n.padding !== 0) bump(paddings, val(n.padding));
     if (n.gap !== undefined && n.gap !== 0) bump(gaps, val(n.gap));

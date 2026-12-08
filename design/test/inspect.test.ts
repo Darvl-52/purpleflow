@@ -25,7 +25,8 @@ const screen = (): RawNode => ({
       cornerRadius: 16,
       padding: [12, 16],
       gap: 8,
-      stroke: { fill: '$line', thickness: 1 },
+      stroke: '$line',
+      strokeWidth: 1,
       effect: { type: 'shadow', color: '#0000001a', blur: 12 },
       children: [
         { id: 'cap', type: 'text', content: 'Галерея', fontFamily: 'Inter', fontSize: 15, fontWeight: '400', fill: '$ink' },
