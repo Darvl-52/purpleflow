@@ -3,7 +3,6 @@ import {
   ArrowUp,
   CornerDownLeft,
   PenTool,
-  Brain,
   ChevronDown,
   Clock,
   Eye,
@@ -37,7 +36,6 @@ import { trialModelOf, trialOptions, useTrialLock } from '../lib/trial';
 import { onCoreEvent, useStore } from '../lib/store';
 import { shortPath } from '../lib/format';
 import { enabledList } from '../lib/tools';
-import { EFFORT_LEVELS, effortOf, effortOptions } from '../lib/effort';
 import { ACCESS_OPTIONS, accessOf, accessPatch, type ChatAccess } from '../lib/chatAccess';
 import { GenLoginHint, GenMenu, GenPill, genFromText, genPrompt, type GenMode } from '../components/ComposeGen';
 import { PICK_MARK, clipRefs, expandPicks, insertPick, pickToken, refToken, splitPicks, type PickedElement } from '../lib/pickElement';
@@ -915,13 +913,9 @@ export function ChatScreen({
                 {pill && (
                   <ComposePlus
                     locked={!signedIn}
-                    effort={EFFORT_LEVELS[conf.agent].length > 0 ? effortOf(conf.agent, conf.effort) : null}
-                    effortOptions={effortOptions(conf.agent)}
                     onFiles={() => fileInput.current?.click()}
                     onFolder={() => void pickDir()}
                     onImage={() => startGen('image')}
-                    onEffort={(effort) => void setConf({ effort })}
-                    disabled={busy}
                   />
                 )}
                 <div className="compose-field">
@@ -1041,21 +1035,10 @@ export function ChatScreen({
                   options={trial ? trialOptions(enabled, trial) : modelOptions}
                   missing={(a) => !toolOk(a)}
                   disabled={busy}
+                  effort={conf.effort ?? ''}
+                  onEffort={(effort) => void setConf({ effort })}
                   onPick={(agent, model) => void setConf(agent === conf.agent ? { model } : { agent, model })}
                 />
-                {!pill && EFFORT_LEVELS[conf.agent].length > 0 && (
-                  <Select<string>
-                    className={`chat-effort${effortOf(conf.agent, conf.effort) ? '' : ' is-default'}`}
-                    ariaLabel="Уровень рассуждений"
-                    title="Уровень рассуждений (effort): выше — дольше и дороже, но тщательнее"
-                    icon={<Brain size={14} />}
-                    value={effortOf(conf.agent, conf.effort)}
-                    minWidth={280}
-                    disabled={busy}
-                    onChange={(effort) => void setConf({ effort })}
-                    options={effortOptions(conf.agent)}
-                  />
-                )}
                 <span className="chat-compose-end">
                   <PromptImproveButton improvement={improvement} disabled={!(original ?? typedImage?.text ?? text).trim()} />
                   <DictationButton
@@ -1377,25 +1360,17 @@ function UserMessage({ m, skills }: { m: ChatMessage; skills: ReadonlySet<string
   );
 }
 
-/** «+» у поля в одну строку: вложения, папка, картинка и уровень рассуждений — одним меню над полем. */
+/** «+» у поля в одну строку: вложения, папка и картинка — одним меню над полем. Рассуждения — в меню модели. */
 function ComposePlus({
   locked,
-  effort,
-  effortOptions: levels,
   onFiles,
   onFolder,
   onImage,
-  onEffort,
-  disabled,
 }: {
   locked: boolean;
-  effort: string | null;
-  effortOptions: { value: string; label: ReactNode; hint?: ReactNode }[];
   onFiles: () => void;
   onFolder: () => void;
   onImage: () => void;
-  onEffort: (e: string) => void;
-  disabled?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLSpanElement>(null);
@@ -1411,7 +1386,7 @@ function ComposePlus({
         className={`chat-attach compose-plus-btn ${open ? 'is-open' : ''}`}
         aria-label="Вложения и настройки"
         aria-expanded={open}
-        title="Файлы, папка, картинка, рассуждения"
+        title="Файлы, папка, картинка"
         onClick={() => setOpen(!open)}
       >
         <Plus size={17} />
@@ -1428,28 +1403,6 @@ function ComposePlus({
             {locked ? <Lock size={14} /> : <ImagePlus size={14} />} Картинка
             {locked && <small>нужен вход в PurpleSchool</small>}
           </button>
-          {effort !== null && (
-            <>
-              <span className="compose-plus-sep" />
-              <span className="compose-plus-head">
-                <Brain size={13} /> Рассуждения
-              </span>
-              {levels.map((o) => (
-                <button
-                  key={o.value}
-                  type="button"
-                  role="menuitemradio"
-                  aria-checked={effort === o.value}
-                  disabled={disabled}
-                  className={effort === o.value ? 'is-on' : ''}
-                  onClick={act(() => onEffort(o.value))}
-                >
-                  <span className="compose-plus-dot" aria-hidden />
-                  {o.label}
-                </button>
-              ))}
-            </>
-          )}
         </div>
       )}
     </span>

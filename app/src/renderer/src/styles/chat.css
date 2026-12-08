@@ -827,14 +827,65 @@ input.chat-title:focus {
 .chat-compose-bar .chat-mode.is-full {
   color: var(--wait);
 }
-/* Уровень рассуждений — рядом с моделью; «как в CLI» приглушён: флаг не передаётся. */
-.chat-compose-bar .chat-effort {
-  height: 30px;
-  font-size: var(--fs-12);
-  font-family: var(--font-code);
+/* Уровень рассуждений: строка кнопок — внизу меню модели и в карточках ролей; «CLI» — флаг не передаётся. */
+.effort-bar {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
 }
-.chat-compose-bar .chat-effort.is-default {
+.effort-bar-head {
+  display: inline-flex;
+  flex: none;
+  gap: 6px;
+  align-items: center;
   color: var(--text-3);
+  font-size: var(--fs-12);
+}
+.effort-bar-opts {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--line-2);
+}
+.effort-bar-opt {
+  height: 24px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--text-2);
+  font-family: var(--font-code);
+  font-size: var(--fs-12);
+  cursor: pointer;
+}
+.effort-bar-opt.is-default {
+  font-family: var(--font-ui);
+}
+.effort-bar-opt:hover:not(:disabled) {
+  color: var(--text-1);
+}
+.effort-bar-opt.is-on {
+  background: var(--pop-bg);
+  color: var(--text-1);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.18);
+}
+.effort-bar-opt:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+/* В меню модели — подвалом под колонками. */
+.amp-effort {
+  flex: none;
+  padding: 8px 12px 10px 16px;
+  border-top: 1px solid var(--line-2);
+  background: var(--pop-bg);
+}
+.amp-effort-value {
+  color: var(--text-3);
+  font-family: var(--font-code);
 }
 .amp-sep {
   color: var(--text-4);
@@ -1440,12 +1491,10 @@ button.dd:hover:not(:disabled),
 .role-model {
   width: 100%;
 }
-/* Уровень рассуждений роли — под моделью, по ширине карточки. */
+/* Уровень рассуждений роли — под моделью, тем же рядом кнопок, что в меню модели чата. */
 .role-effort {
   width: 100%;
   margin-top: 8px;
-  font-family: var(--font-code);
-  font-size: var(--fs-12);
 }
 .base-branch-select {
   max-width: 240px;
@@ -3320,13 +3369,11 @@ button.dd.chat-gen-menu:hover:not(:disabled),
     padding: 0 8px;
   }
 }
+/* Узкое поле — уровень на кнопке модели прячем: он виден в меню. */
 @container compose (max-width: 420px) {
-  .chat-compose-bar .chat-effort .dd-value,
-  .chat-compose-bar .chat-effort .dd-chev {
+  .amp .amp-effort-sep,
+  .amp .amp-effort-value {
     display: none;
-  }
-  .chat-compose-bar .chat-effort {
-    padding: 0 8px;
   }
 }
 /* Ошибка над плавающим полем — на своей подложке, чтобы читалась поверх ленты. */

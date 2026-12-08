@@ -1,5 +1,6 @@
 // Одна кнопка «агент · модель» под полем чата. Меню в два уровня: слева агенты со знаками нейросетей, справа — модели
-// выбранного агента; поиск сверху ищет по всем агентам сразу. Выбор модели выбирает и агента.
+// выбранного агента; поиск сверху ищет по всем агентам сразу. Выбор модели выбирает и агента. Внизу меню — уровень
+// рассуждений (тот же EffortBar, что в настройках ролей); выбранный уровень виден на кнопке после модели.
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, ChevronDown, ChevronRight, Search } from 'lucide-react';
@@ -7,7 +8,9 @@ import type { AgentKind } from '@purpleflow/core';
 import { familyLabel, familyOf, modelName, pickerSections, type PickItem } from '../lib/agentPicker';
 import { PROXY_ONLY_BADGE, proxyOnly } from '../lib/models';
 import { useStore } from '../lib/store';
+import { effortOf } from '../lib/effort';
 import { usePopover, useOutside, type DropOption } from './Dropdown';
+import { EffortBar } from './EffortBar';
 import { SubscriptionGate } from './ModelInput';
 import { AgentLogo } from './VendorIcon';
 
@@ -30,6 +33,8 @@ export function AgentModelPicker({
   options,
   missing,
   disabled,
+  effort,
+  onEffort,
   onPick,
 }: {
   /** Включённые агенты — разделы списка. */
@@ -42,6 +47,9 @@ export function AgentModelPicker({
   options: Record<AgentKind, DropOption<string>[]>;
   missing: (a: AgentKind) => boolean;
   disabled?: boolean;
+  /** Уровень рассуждений чата; '' — как в CLI. Без onEffort строки уровней в меню нет. */
+  effort?: string;
+  onEffort?: (effort: string) => void;
   onPick: (agent: AgentKind, model: string) => void;
 }) {
   const { state } = useStore();
@@ -84,6 +92,18 @@ export function AgentModelPicker({
 
   useEffect(() => {
     if (open) input.current?.focus();
+  }, [open]);
+  // Escape закрывает меню, где бы ни был фокус: после клика по уровню рассуждений он уже не в поле поиска.
+  useEffect(() => {
+    if (!open) return;
+    const onEsc = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      setOpen(false);
+      btn.current?.focus();
+    };
+    document.addEventListener('keydown', onEsc);
+    return () => document.removeEventListener('keydown', onEsc);
   }, [open]);
   useEffect(() => {
     list.current?.querySelector<HTMLElement>(`[data-i="${active}"]`)?.scrollIntoView({ block: 'nearest' });
@@ -135,7 +155,7 @@ export function AgentModelPicker({
     } else if (e.key === 'Enter') {
       e.preventDefault();
       if (flat[active]) pick(flat[active]);
-    } else if (e.key === 'Escape' || e.key === 'Tab') {
+    } else if (e.key === 'Tab') {
       setOpen(false);
       btn.current?.focus();
     }
@@ -167,6 +187,14 @@ export function AgentModelPicker({
         <span className={`amp-model ${model ? '' : 'is-default'}`} title={model || fallback || undefined}>
           {model || fallback ? modelName(model || fallback) : 'по умолчанию'}
         </span>
+        {onEffort && effortOf(agent, effort) && (
+          <>
+            <span className="amp-sep amp-effort-sep">·</span>
+            <span className="amp-effort-value" title="Уровень рассуждений">
+              {effortOf(agent, effort)}
+            </span>
+          </>
+        )}
         <ChevronDown size={14} className="dd-chev" />
       </button>
       {open &&
@@ -267,6 +295,11 @@ export function AgentModelPicker({
                 ))}
               </div>
             </div>
+            {onEffort && (
+              <div className="amp-effort">
+                <EffortBar agent={agent} value={effort} disabled={disabled} onChange={onEffort} />
+              </div>
+            )}
           </div>,
           pop.container,
         )}

@@ -1651,30 +1651,6 @@ body.is-scrubbing {
   color: var(--text-4);
   font-size: 11px;
 }
-.compose-plus-sep {
-  height: 1px;
-  margin: 4px 6px;
-  background: var(--line-2);
-}
-.compose-plus-head {
-  display: flex;
-  gap: 6px;
-  align-items: center;
-  padding: 6px 10px 4px;
-  color: var(--text-4);
-  font-size: 11.5px;
-}
-.compose-plus-dot {
-  width: 7px;
-  height: 7px;
-  margin: 0 3px;
-  border-radius: 50%;
-  box-shadow: inset 0 0 0 1.5px var(--text-4);
-}
-.compose-plus-menu > button.is-on .compose-plus-dot {
-  background: var(--accent);
-  box-shadow: none;
-}
 /* Ответ агента — над полем ввода. */
 .design-chat-bar {
   bottom: 84px;

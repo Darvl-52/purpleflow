@@ -36,7 +36,7 @@ test('настройки моделей применяются сразу и с�
     const { page } = launched;
     const planner = page.getByRole('combobox', { name: 'Модель: Планировщик' });
     const reviewer = page.getByRole('combobox', { name: 'Модель: Ревьюер' });
-    const effort = page.getByRole('button', { name: 'Уровень рассуждений: Ревьюер' });
+    const effort = page.getByRole('radiogroup', { name: 'Уровень рассуждений: Ревьюер' });
     const settings = () => page.evaluate(() => (window as unknown as AppWindow).purpleflow.settings.get());
 
     await page.emulateMedia({ reducedMotion: 'no-preference' });
@@ -105,8 +105,7 @@ test('настройки моделей применяются сразу и с�
     try {
       await reviewer.fill('gpt-review-local');
       await expect.poll(settings).toMatchObject({ models: { reviewer: 'gpt-6-sol' } });
-      await effort.click();
-      await page.getByRole('option', { name: /^как в CLI/ }).click();
+      await effort.getByRole('radio', { name: 'CLI', exact: true }).click();
       await expect(page.getByRole('status').filter({ hasText: 'Не удалось сохранить' })).toBeVisible();
       await expect(notice).toBeHidden();
       await expect.poll(settings).toMatchObject({ models: { reviewer: 'gpt-6-sol' }, efforts: { reviewer: 'high' } });
@@ -139,7 +138,9 @@ test('настройки моделей применяются сразу и с�
     await openModels(launched);
     await expect(launched.page.getByRole('combobox', { name: 'Модель: Планировщик' })).toHaveValue('gpt-6-luna');
     await expect(launched.page.getByRole('combobox', { name: 'Модель: Ревьюер' })).toHaveValue('gpt-review-local');
-    await expect(launched.page.getByRole('button', { name: 'Уровень рассуждений: Ревьюер' })).toHaveText('как в CLI');
+    await expect(
+      launched.page.getByRole('radiogroup', { name: 'Уровень рассуждений: Ревьюер' }).getByRole('radio', { name: 'CLI', exact: true }),
+    ).toHaveAttribute('aria-checked', 'true');
     await expect(launched.page.getByRole('spinbutton', { name: /Одновременно прогонов/ })).toHaveValue('6');
     const reopened = launched.page;
     await reopened.getByRole('button', { name: 'Быстрая настройка' }).click();

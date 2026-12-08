@@ -611,20 +611,26 @@ test('Git (просмотр): ветки, история с графом и ди
   }
 });
 
-test('чат: уровень рассуждений рядом с моделью уходит claude флагом --effort', async () => {
+test('чат: уровень рассуждений — в меню модели, виден на кнопке и уходит claude флагом --effort', async () => {
   const box = makeSandbox();
   const l = await launch(box);
   const { page } = l;
   try {
     await page.getByRole('button', { name: 'Создать', exact: true }).click();
     await page.getByRole('menuitem', { name: /Чат/ }).click();
-    const effort = page.getByRole('button', { name: 'Уровень рассуждений' });
-    // По умолчанию — как в CLI: флаг не передаётся.
-    await expect(effort).toContainText('как в CLI');
-    await effort.click();
-    await page.getByRole('option', { name: /^high/ }).click();
-    await expect(effort).toContainText('high');
+    const picker = page.getByRole('button', { name: 'Агент и модель' });
+    // По умолчанию — как в CLI: флаг не передаётся, на кнопке уровня нет.
+    await expect(picker).not.toContainText('high');
+    await picker.click();
+    const bar = page.getByRole('radiogroup', { name: 'Уровень рассуждений' });
+    await expect(bar.getByRole('radio', { name: 'CLI', exact: true })).toHaveAttribute('aria-checked', 'true');
+    // Уровень выбирается, не закрывая меню: можно тут же выбрать и модель.
+    await bar.getByRole('radio', { name: 'high', exact: true }).click();
+    await expect(bar.getByRole('radio', { name: 'high', exact: true })).toHaveAttribute('aria-checked', 'true');
     if (process.env.PURPLEFLOW_SHOTS) await page.screenshot({ path: path.join(box.root, '..', 'pf-chat-effort.png') });
+    await page.keyboard.press('Escape');
+    await expect(bar).toBeHidden();
+    await expect(picker).toContainText('high');
 
     const input = page.locator('.chat-compose textarea');
     await input.fill('подумай');
@@ -632,10 +638,12 @@ test('чат: уровень рассуждений рядом с моделью
     await expect(page.locator('.chat-msg.is-user')).toContainText('подумай');
     await expect.poll(() => box.calls().at(-1)?.args.join(' ') ?? '').toContain('--effort high');
 
-    // В настройках — тот же выбор у каждой роли на claude.
+    // В настройках — тот же ряд кнопок у каждой роли на claude.
     await page.getByRole('button', { name: 'Настройки' }).click();
     await page.getByRole('tab', { name: 'Модели' }).click();
-    await expect(page.getByRole('button', { name: 'Уровень рассуждений: Исполнитель' })).toContainText('как в CLI');
+    await expect(
+      page.getByRole('radiogroup', { name: 'Уровень рассуждений: Исполнитель' }).getByRole('radio', { name: 'CLI', exact: true }),
+    ).toHaveAttribute('aria-checked', 'true');
     expect(l.errors).toEqual([]);
   } finally {
     await quit(l);
