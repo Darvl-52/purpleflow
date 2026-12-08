@@ -52,6 +52,14 @@ import { multiRepoOf } from './repos.js';
 const HISTORY = 12;
 /** Как часто отправлять в окно ответ, который ещё пишется. */
 const FLUSH_MS = 120;
+/**
+ * Сжатие контекста — один долгий запрос к модели без событий: CLI молчит, пока не придёт пересказ. Обычно это минута-
+ * три; если запрос оборвался по дороге (прокси, сеть), CLI ждёт до общего таймаута агента — полчаса с плашкой
+ * «Сжимаю…». Столько молчания при сжатии — сбой: ход останавливаем и говорим, что делать.
+ */
+export const compactWatch = { limitMs: 10 * 60_000 };
+export const COMPACT_STUCK =
+  'Сжатие контекста не закончилось за 10 минут — запрос к модели, похоже, оборвался. Отправьте сообщение ещё раз: сжатие начнётся заново. Если переписка очень большая, дешевле начать новый чат.';
 
 const chatsDir = (k: Kernel) => path.join(k.opts.dataDir, 'chats');
 const chatFile = (k: Kernel, id: string) => path.join(chatsDir(k), `${id}.json`);
@@ -560,7 +568,19 @@ async function turn(k: Kernel, chat: ChatFile, batch: ChatMessage[], compact = f
       trace('chat: flush', e);
     }
   };
+  // Сторож сжатия: началось — заводим, пришло любое следующее событие — снимаем.
+  let compactTimer: NodeJS.Timeout | null = null;
+  let compactStuck = false;
   const onStep = (st: AgentStep) => {
+    if (compactTimer) clearTimeout(compactTimer);
+    compactTimer = null;
+    if (st.kind === 'notice' && st.key === 'compact' && st.text.startsWith('Сжимаю')) {
+      st = { ...st, since: new Date().toISOString() };
+      compactTimer = setTimeout(() => {
+        compactStuck = true;
+        void killGroup(group(id));
+      }, compactWatch.limitMs);
+    }
     applyStep(acc, st);
     if (!timer) timer = setTimeout(flushLater, FLUSH_MS);
   };
@@ -789,7 +809,14 @@ async function turn(k: Kernel, chat: ChatFile, batch: ChatMessage[], compact = f
     res = { ok: false, text: '', usage: emptyUsage(), error: (e as Error).message };
   } finally {
     if (timer) clearTimeout(timer);
+    if (compactTimer) clearTimeout(compactTimer);
     uiTurns.delete(id);
+  }
+  // Остановили мы, а не человек: сжатие зависло. Плашка «Сжимаю…» — ошибкой, ход — с ошибкой, а не «прерван».
+  if (compactStuck) {
+    for (const [i, p] of parts.entries())
+      if (p.kind === 'notice' && p.key === 'compact') parts[i] = { kind: 'notice', level: 'error', key: 'compact', text: COMPACT_STUCK };
+    res = { ...res, ok: false, stopped: false, error: COMPACT_STUCK };
   }
 
   // Сжатие прошло, но CLI не сообщил о нём (старая версия) — всё равно говорим, что сделано.

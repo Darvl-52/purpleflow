@@ -528,6 +528,10 @@ input.chat-title:focus {
   font-size: var(--fs-12);
   line-height: 1.5;
 }
+.chat-notice-time {
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
 .chat-notice svg {
   flex: none;
   margin-top: 2px;

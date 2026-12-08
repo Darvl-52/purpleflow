@@ -57,7 +57,8 @@ export type ChatPart =
   | { kind: 'thinking'; text: string }
   | ChatToolPart
   | { kind: 'todos'; items: ChatTodo[] }
-  | { kind: 'notice'; level: 'info' | 'warn' | 'error'; text: string; key?: string }
+  /** since — когда началось то, о чём уведомление (сжатие контекста): окно показывает, сколько оно уже идёт. */
+  | { kind: 'notice'; level: 'info' | 'warn' | 'error'; text: string; key?: string; since?: string }
   | { kind: 'question'; id?: string; questions: ChatQuestion[] }
   | ChatPermissionPart
   | ChatOfferPart

@@ -87,7 +87,7 @@ export type AgentStep =
   | { kind: 'todos'; items: ChatTodo[] }
   | { kind: 'question'; id?: string; questions: ChatQuestion[] }
   | { kind: 'permission'; id: string; text: string; detail?: string; reason: string; state: PermissionState }
-  | { kind: 'notice'; level: 'info' | 'warn' | 'error'; text: string; key?: string }
+  | { kind: 'notice'; level: 'info' | 'warn' | 'error'; text: string; key?: string; since?: string }
   /** Карточка интерфейса (ui_show): присылает не агент, а ядро — по вызову инструмента. */
   | { kind: 'ui'; id: string; surface: ChatUiSurface }
   /**

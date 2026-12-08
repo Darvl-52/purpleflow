@@ -8,7 +8,8 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { Orchestrator } from './orchestrator.js';
 import { setChatWebBridge } from './webbridge.js';
-import { cleanTitle, wantsImage } from './services/chat.js';
+import { COMPACT_STUCK, cleanTitle, compactWatch, wantsImage } from './services/chat.js';
+import { run } from './proc.js';
 import { REF_TTL_MS, uploadRefs, type RefCacheEntry } from './services/mediarefs.js';
 import type { CoreSettings } from './types.js';
 import { claudeArgs } from './agents/claude.js';
@@ -212,6 +213,44 @@ test('claude в правках чата: песочница bash с закрыт
   assert.equal(both.length, 1);
   assert.equal(both[0].disableAllHooks, true);
   assert.equal(both[0].sandbox.enabled, true);
+});
+
+test('чат: зависшее сжатие контекста — ход останавливается с понятной ошибкой; у плашки «Сжимаю…» — время начала', async () => {
+  const limit = compactWatch.limitMs;
+  compactWatch.limitMs = 300;
+  let since: string | undefined;
+  const claude = async (o: AgentRunOptions) => {
+    if (o.prompt !== '/compact') {
+      o.onStep?.({ kind: 'text', text: 'ок', delta: true });
+      return { ok: true, text: 'ок', usage: emptyUsage() };
+    }
+    o.onStep?.({ kind: 'notice', level: 'info', key: 'compact', text: 'Сжимаю контекст переписки…' });
+    // Запрос сжатия оборвался: CLI молчит. Сторож убивает процессы хода — как «Стоп».
+    const r = await run('sleep', ['30'], { cwd: os.tmpdir(), env: process.env, group: o.group });
+    return r.killed
+      ? { ok: false, stopped: true, text: '', usage: emptyUsage(), error: 'Остановлено' }
+      : { ok: true, text: '', usage: emptyUsage() };
+  };
+  try {
+    const core = makeCore({ claude });
+    const chat = await core.createChat({ agent: 'claude' });
+    await core.sendChat(chat.id, 'Привет');
+    await untilIdle(core, chat.id);
+    await core.compactChat(chat.id);
+    for (let i = 0; i < 100 && !since; i++) {
+      const p = (await core.getChat(chat.id))!.chat.messages[2]?.parts?.[0];
+      if (p?.kind === 'notice') since = p.since;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    assert.ok(since && Number.isFinite(Date.parse(since)), 'у плашки сжатия есть время начала');
+    const after = await untilIdle(core, chat.id);
+    const m = after.messages[2];
+    assert.equal(m.error, COMPACT_STUCK);
+    assert.equal(m.stopped, undefined, 'не «прервано человеком»');
+    assert.deepEqual(m.parts, [{ kind: 'notice', level: 'error', key: 'compact', text: COMPACT_STUCK }]);
+  } finally {
+    compactWatch.limitMs = limit;
+  }
 });
 
 test('чат: сообщения во время ответа встают в очередь и уходят по одному, каждое своим ходом; прерванный ответ, удаление из очереди', async () => {

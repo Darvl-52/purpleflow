@@ -97,7 +97,7 @@ export function applyStep(a: ChatAnswer, st: AgentStep): void {
       return;
     }
     case 'notice': {
-      const next: ChatPart = defined({ kind: 'notice', level: st.level, text: st.text, key: st.key });
+      const next: ChatPart = defined({ kind: 'notice', level: st.level, text: st.text, key: st.key, since: st.since });
       const i = st.key ? parts.findIndex((p) => p.kind === 'notice' && p.key === st.key) : -1;
       if (i >= 0) parts[i] = next;
       else parts.push(next);

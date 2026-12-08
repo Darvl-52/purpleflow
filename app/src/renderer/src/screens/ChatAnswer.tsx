@@ -1,5 +1,5 @@
 // Ответ агента в чате: текст, размышления, вызовы с итогами и шагами субагентов, план, уведомления, вопросы.
-import { Fragment, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import {
   Brain,
   Check,
@@ -87,7 +87,7 @@ export function AssistantMessage({
           case 'todos':
             return <Todos key={i} items={b.items} />;
           case 'notice':
-            return <Notice key={i} level={b.level} text={b.text} />;
+            return <Notice key={i} level={b.level} text={b.text} since={live ? b.since : undefined} />;
           case 'question':
             return <QuestionCard key={i} questions={b.questions} answerable={answerable} onAnswer={onAnswer} />;
           case 'permission':
@@ -290,13 +290,34 @@ function Todos({ items }: { items: Extract<ChatPart, { kind: 'todos' }>['items']
   );
 }
 
-function Notice({ level, text }: { level: 'info' | 'warn' | 'error'; text: string }) {
+function Notice({ level, text, since }: { level: 'info' | 'warn' | 'error'; text: string; since?: string }) {
   const Icon = level === 'error' ? CircleAlert : level === 'warn' ? TriangleAlert : Info;
   return (
     <p className={`chat-notice is-${level}`}>
       <Icon size={13} />
-      <span>{text}</span>
+      <span>
+        {text}
+        {since && <Elapsed since={since} />}
+      </span>
     </p>
+  );
+}
+
+/** Сколько идёт долгое молчаливое дело (сжатие контекста): «· 3:12», раз в секунду. */
+function Elapsed({ since }: { since: string }) {
+  const start = Date.parse(since);
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
+  if (!Number.isFinite(start)) return null;
+  const sec = Math.max(0, Math.floor((now - start) / 1000));
+  return (
+    <span className="chat-notice-time">
+      {' '}
+      · {Math.floor(sec / 60)}:{String(sec % 60).padStart(2, '0')}
+    </span>
   );
 }
 
