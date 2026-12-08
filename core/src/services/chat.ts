@@ -377,6 +377,9 @@ export const DESIGN_TOOL_NAMES = [
   'design_assets',
   'design_compare',
   'design_check',
+  'design_component',
+  'design_style',
+  'design_clone',
 ];
 
 /** Блок системного промпта сессии дизайна: что за макет и как его править. live — редактор доступен (есть мост MCP). */

@@ -509,6 +509,27 @@ if (/ДИЗАЙН_СТРАНИЦЫ/.test(prompt)) {
   reply(parts.join(' | '));
 }
 
+// ДИЗАЙН_ОБРАЗЕЦ: быстрый старт — сводка стиля экрана, два узла одним вызовом и копия экрана с новым текстом.
+if (/ДИЗАЙН_ОБРАЗЕЦ/.test(prompt)) {
+  const cfg = opt('--mcp-config');
+  const server = cfg ? JSON.parse(cfg).mcpServers?.['purpleflow-design'] : null;
+  if (!server) reply('MCP дизайна не подключён');
+  let n = 0;
+  const call = async (name, args) => {
+    const r = await fetch(server.url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: ++n, method: 'tools/call', params: { name, arguments: args } }),
+    });
+    const j = await r.json();
+    return j.result?.content?.[0]?.text ?? JSON.stringify(j.error);
+  };
+  const style = await call('design_style', { path: 'screen' });
+  const nodes = await call('design_node', { paths: ['screen', 'ttl', 'nope'] });
+  const clone = await call('design_clone', { path: 'screen', changes: { screen: { name: 'Экран 3D' } }, texts: { Изображения: '3D' } });
+  reply([style.replace(/\n\s*/g, ' / '), `Узлы: ${nodes.split('\n').length} — ${nodes.split('\n')[2]}`, clone].join(' | '));
+}
+
 // ДИЗАЙН_СИСТЕМА: агент видит общую систему в обзоре и заводит в ней токен «ds:accent» — правка уходит в её файл.
 if (/ДИЗАЙН_СИСТЕМА/.test(prompt)) {
   const cfg = opt('--mcp-config');

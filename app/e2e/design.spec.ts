@@ -1712,6 +1712,80 @@ test('дизайн: ушли в чат и вернулись — холст на
   }
 });
 
+test('дизайн: агент — сводка стиля экрана, узлы пачкой, копия экрана по образцу с новым текстом', async () => {
+  const box = makeSandbox();
+  fs.mkdirSync(path.join(box.repo, 'design'));
+  const file = path.join(box.repo, 'design', 'tools.pen');
+  fs.writeFileSync(
+    file,
+    JSON.stringify({
+      version: '2.25',
+      variables: { ink: { type: 'color', value: '#111111' } },
+      children: [
+        {
+          type: 'frame',
+          id: 'screen',
+          name: 'Экран',
+          x: 0,
+          y: 0,
+          width: 375,
+          height: 300,
+          fill: '#FFFFFF',
+          layout: 'vertical',
+          padding: 16,
+          gap: 12,
+          children: [
+            {
+              type: 'text',
+              id: 'ttl',
+              name: 'Заголовок',
+              content: 'Изображения',
+              fontFamily: 'Inter',
+              fontSize: 22,
+              fontWeight: '600',
+              fill: '$ink',
+            },
+            { type: 'frame', id: 'card', width: 'fill_container', height: 80, fill: '#F4F4F5', cornerRadius: 16 },
+          ],
+        },
+      ],
+    }),
+  );
+  const l = await launch(box);
+  const { page } = l;
+  try {
+    await page.getByRole('button', { name: 'Проекты' }).click();
+    await openRepoProject(page);
+    await page.getByRole('button', { name: 'Создать', exact: true }).first().click();
+    await page.getByRole('menuitem', { name: /Дизайн/ }).click();
+    await page
+      .getByRole('list', { name: 'Макеты в проекте' })
+      .getByRole('button', { name: /tools\.pen/ })
+      .click();
+    await expect(page.locator('.design-tree .design-layer-row[data-path="screen"]')).toBeVisible({ timeout: 30_000 });
+    await panel(page, 'Чат');
+    await composer(page).fill('Сделай новый экран ДИЗАЙН_ОБРАЗЕЦ');
+    await composer(page).press('Enter');
+    const answer = page.locator('.design-side-chat .chat-msg.is-assistant').last();
+    await expect(answer).toContainText('Копия screen', { timeout: 30_000 });
+    const said = await answer.innerText();
+    expect(said).toContain('frame screen «Экран» 375×300, vertical, отступы 16, шаг 12, фон #FFFFFF');
+    expect(said).toContain('Inter 22 600 ×1 — «Изображения»');
+    expect(said).toContain('Скругления: 16');
+    expect(said).toContain('Узлы: 3 — nope: Нет узла nope');
+    type N = { id: string; name?: string; x?: number; content?: string; children?: N[] };
+    const copy = async () => (JSON.parse(await onDisk(page, file)) as { children: N[] }).children.find((c) => c.name === 'Экран 3D');
+    await expect.poll(async () => (await copy())?.x).toBe(475);
+    const c = (await copy())!;
+    expect(c.children?.[0].content).toBe('3D');
+    expect(c.children?.[0].id).not.toBe('ttl');
+    expect(l.errors).toEqual([]);
+  } finally {
+    await quit(l);
+    box.cleanup();
+  }
+});
+
 test('дизайн: формат со страницами (2.26) — тот же макет, что 2.25; две страницы — переключатель и узлы второй по id', async () => {
   const box = makeSandbox();
   fs.mkdirSync(path.join(box.repo, 'design'));

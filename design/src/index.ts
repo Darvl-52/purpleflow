@@ -63,3 +63,4 @@ export {
   type ElementDiff,
   type ElementsResult,
 } from './compareElements';
+export { cloneOps, styleDigest, type CloneOptions } from './inspect';

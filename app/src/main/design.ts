@@ -18,6 +18,7 @@ import { ELEMENTS_SNIPPET, type ElementsResult } from '../../../design/src/compa
 import type { PenFile } from '../../../design/src/types';
 import { normalizePen, pagesOf } from '../../../design/src/pages';
 import { detachOps, instanceNode, makeComponentOps, toLibraryOps, unmakeComponentOps } from '../../../design/src/components';
+import { cloneOps, styleDigest } from '../../../design/src/inspect';
 import { applyOps, OpError, penFormat, stringifyPen, touched, type DesignOp, type RawNode, type RawPen } from '../../../design/src/ops';
 
 export interface Batch {
@@ -696,6 +697,7 @@ type Json = Record<string, unknown>;
 const text = (t: string, isError = false) => ({ content: [{ type: 'text', text: t }], ...(isError ? { isError: true } : {}) });
 
 const pathProp = { type: 'string', description: 'Адрес узла: id или «экземпляр/узел» для узла внутри экземпляра компонента' };
+const pathsProp = { type: 'array', items: { type: 'string' }, description: 'Несколько адресов — одним вызовом' };
 /** Сколько знаков каркаса отдаём прямо в ответ: дальше — файлом. Каркас экрана бывает в 30 тыс. знаков, и он едет
  *  в каждом следующем запросе агента. */
 const CODE_INLINE = 8000;
@@ -725,13 +727,39 @@ export const DESIGN_TOOLS: { name: string; description: string; inputSchema: Jso
   {
     name: 'design_tree',
     description:
-      'Дерево узла отступами, узел — строкой: тип id «имя» размер, раскладка, @x,y, "текст", →компонент. depth — глубина (по умолчанию 2, до 8), глубже — «(+N внутри)»; не больше 300 строк.',
-    inputSchema: { type: 'object', properties: { path: pathProp, depth: { type: 'number' } }, required: ['path'] },
+      'Дерево узла отступами, узел — строкой: тип id «имя» размер, раскладка, @x,y, "текст", →компонент. depth — глубина (по умолчанию 2, до 8), глубже — «(+N внутри)»; не больше 300 строк. Несколько веток сразу — paths (до 10): один вызов вместо нескольких.',
+    inputSchema: { type: 'object', properties: { path: pathProp, paths: pathsProp, depth: { type: 'number' } } },
   },
   {
     name: 'design_node',
-    description: 'Все свойства узла как в файле (с $переменными), без детей; длинный контур вектора — сокращённо.',
+    description:
+      'Все свойства узла как в файле (с $переменными), без детей; длинный контур вектора — сокращённо. Несколько узлов сразу — paths (до 20): один вызов вместо нескольких.',
+    inputSchema: { type: 'object', properties: { path: pathProp, paths: pathsProp } },
+  },
+  {
+    name: 'design_style',
+    description:
+      'Сводка стиля экрана или блока одним ответом: стили текста (шрифт, кегль, начертание, интерлиньяж) с примером, цвета текста, заливок и обводок, скругления, отступы и шаги, тени, компоненты и иконки — с числом использований, токенами как $имя. Чтобы повторить стиль образца — это вместо обхода узлов по одному и design_code.',
     inputSchema: { type: 'object', properties: { path: pathProp }, required: ['path'] },
+  },
+  {
+    name: 'design_clone',
+    write: true,
+    description:
+      'Копия экрана или блока по образцу — быстрый старт нового экрана в стиле макета: новые id, экземпляры внутри остаются экземплярами (копия компонента — обычный узел). Фрейм верхнего уровня встаёт правее образца (или x, y), блок — следом за образцом (или parent, index). changes — правки по id узлов образца: { "<id>": { content, fill, … } }, id самого образца — корень копии; texts — замена текстов по всей копии: { "было": "стало" }. Ответ — id копии и новые id узлов, которые правил.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: pathProp,
+        parent: { type: ['string', 'null'] },
+        index: { type: 'number' },
+        x: { type: 'number' },
+        y: { type: 'number' },
+        changes: { type: 'object' },
+        texts: { type: 'object' },
+      },
+      required: ['path'],
+    },
   },
   {
     name: 'design_find',
@@ -919,6 +947,21 @@ function findRaw(raw: RawPen, id: string): RawNode | undefined {
   return walk(raw.children);
 }
 
+/** Один адрес (path) или несколько (paths, не больше max): ответ по каждому, ошибка у одного — строкой, не всем ответом. */
+function each(args: Json, max: number, one: (p: string) => string, sep: string): string {
+  const list = Array.isArray(args.paths) && args.paths.length ? args.paths.map(String) : args.path !== undefined ? [String(args.path)] : [];
+  if (!list.length) throw new OpError('Нужен path или paths');
+  if (list.length === 1) return one(list[0]);
+  const shown = list.slice(0, max).map((p) => {
+    try {
+      return one(p);
+    } catch (e) {
+      return `${p}: ${(e as Error).message}`;
+    }
+  });
+  return shown.join(sep) + (list.length > max ? `${sep}…ещё ${list.length - max} — следующим вызовом` : '');
+}
+
 /** Узел по адресу; внутри экземпляра — узел компонента с переопределениями экземпляра поверх. */
 function nodeAt(raw: RawPen, p: string): RawNode {
   const [head, ...sub] = p.split('/').filter(Boolean);
@@ -1064,6 +1107,8 @@ async function callTool(ctx: Ctx, name: string, args: Json) {
   else if (name === 'design_insert') focus([args.parent], true);
   else if (name === 'design_remove' && Array.isArray(args.paths)) focus(args.paths, true);
   else if (name === 'design_component') focus([args.path ?? args.parent], true);
+  else if (name === 'design_style' || name === 'design_clone') focus([args.path]);
+  else if ((name === 'design_tree' || name === 'design_node') && Array.isArray(args.paths)) focus(args.paths);
   switch (name) {
     case 'design_overview': {
       const comps: string[] = [];
@@ -1133,10 +1178,39 @@ async function callTool(ctx: Ctx, name: string, args: Json) {
         ].join('\n'),
       );
     }
-    case 'design_tree':
-      return text(outline(nodeAt(raw, String(args.path)), Math.max(0, Math.min(8, Number(args.depth ?? 2)))));
+    case 'design_tree': {
+      const depth = Math.max(0, Math.min(8, Number(args.depth ?? 2)));
+      return text(each(args, 10, (p) => outline(nodeAt(raw, p), depth), '\n\n'));
+    }
     case 'design_node':
-      return text(JSON.stringify(nodeProps(nodeAt(raw, String(args.path)))));
+      return text(each(args, 20, (p) => JSON.stringify(nodeProps(nodeAt(raw, p))), '\n'));
+    case 'design_style': {
+      const libs = importsRaw();
+      const nameOf = (ref: string) => {
+        const [alias, id] = ref.includes(':') ? ref.split(':') : [null, ref];
+        const src = alias ? (libs[alias] as unknown as RawPen | undefined) : raw;
+        return src ? (findRaw(src, id)?.name as string | undefined) : undefined;
+      };
+      return text(styleDigest(nodeAt(raw, String(args.path)), nameOf));
+    }
+    case 'design_clone': {
+      const r = cloneOps(raw, String(args.path), {
+        parent: args.parent === undefined ? undefined : args.parent === null ? null : String(args.parent),
+        index: typeof args.index === 'number' ? args.index : undefined,
+        x: typeof args.x === 'number' ? args.x : undefined,
+        y: typeof args.y === 'number' ? args.y : undefined,
+        changes: args.changes && typeof args.changes === 'object' ? (args.changes as Record<string, Json>) : undefined,
+        texts: args.texts && typeof args.texts === 'object' ? (args.texts as Record<string, string>) : undefined,
+      });
+      const b = applyBatch(ctx.file, { session: ctx.session, by: 'agent', turn: ctx.turn, ops: r.ops });
+      focus([r.root], true);
+      const changed = Object.keys((args.changes as Json | undefined) ?? {})
+        .map((id) => `${id}→${r.ids.get(id)}`)
+        .join(', ');
+      return text(
+        `Готово, версия ${b.version}. Копия ${String(args.path)} — ${r.root}, узлов ${r.ids.size}.${changed ? ` Правленные: ${changed}.` : ''} Дальше — design_tree ${r.root}.`,
+      );
+    }
     case 'design_find': {
       const q = String(args.query ?? '').toLowerCase();
       const type = args.type ? String(args.type) : '';
