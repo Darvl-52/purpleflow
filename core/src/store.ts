@@ -14,8 +14,14 @@ interface IndexEntry {
 export function writeAtomic(file: string, data: string) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, data);
-  fs.renameSync(tmp, file);
+  try {
+    fs.writeFileSync(tmp, data);
+    fs.renameSync(tmp, file);
+  } catch (e) {
+    // Недописанный tmp (например, при заполненном диске) не оставляем рядом с файлом.
+    fs.rmSync(tmp, { force: true });
+    throw e;
+  }
 }
 
 /**
@@ -25,6 +31,7 @@ export function writeAtomic(file: string, data: string) {
 export class RunStore {
   private indexFile: string;
   private logsDir: string;
+  private logFailed = false;
 
   constructor(private dataDir: string) {
     this.indexFile = path.join(dataDir, 'runs.json');
@@ -257,8 +264,15 @@ export class RunStore {
     return path.join(this.logsDir, `${id}.log`);
   }
 
+  /** Лог агента — не данные прогона: при сбое записи (диск заполнен) прогон не роняем, вывод всё равно уходит в окно. */
   appendLog(id: string, text: string): void {
-    fs.appendFileSync(this.logFile(id), text);
+    try {
+      fs.appendFileSync(this.logFile(id), text);
+      this.logFailed = false;
+    } catch (e) {
+      if (!this.logFailed) trace('appendLog', e);
+      this.logFailed = true;
+    }
   }
 
   readLog(id: string, maxBytes = 2 * 1024 * 1024): string {

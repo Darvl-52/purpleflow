@@ -13,6 +13,7 @@ import type { Kernel } from '../kernel.js';
 import { resolveForge } from '../forge.js';
 import { killGroup } from '../proc.js';
 import { writeAtomic } from '../store.js';
+import { trace } from '../trace.js';
 import { applyStep, partsText, settleParts, type ChatAnswer } from '../chatparts.js';
 import type {
   AgentKind,
@@ -551,9 +552,17 @@ async function turn(k: Kernel, chat: ChatFile, batch: ChatMessage[], compact = f
     sync();
     save(k, chat);
   };
+  // Промежуточная запись по таймеру: исключение из setTimeout роняет ядро целиком. Итог хода сохранится (или сообщит об ошибке) в конце.
+  const flushLater = () => {
+    try {
+      flush();
+    } catch (e) {
+      trace('chat: flush', e);
+    }
+  };
   const onStep = (st: AgentStep) => {
     applyStep(acc, st);
-    if (!timer) timer = setTimeout(flush, FLUSH_MS);
+    if (!timer) timer = setTimeout(flushLater, FLUSH_MS);
   };
   /** Сразу в окно: карточка запроса не должна ждать следующего куска ответа. */
   const flushNow = () => {

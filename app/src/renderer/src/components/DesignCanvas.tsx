@@ -345,6 +345,8 @@ export const DesignCanvas = forwardRef<DesignCanvasApi, Props>(function DesignCa
     let target: { x: number; y: number; w: number; h: number } | null = null;
     for (const n of a?.nodes ?? []) {
       const b = box(n);
+      // Блок без размеров (ещё не измерен или удалён агентом) — NaN навсегда застрял бы в g.box и ронял каждый кадр.
+      if (![b.x, b.y, b.w, b.h].every(Number.isFinite)) continue;
       target = target
         ? {
             x: Math.min(target.x, b.x),
@@ -357,7 +359,7 @@ export const DesignCanvas = forwardRef<DesignCanvasApi, Props>(function DesignCa
     // Перелетает к следующему блоку за ~250 мс; в мире, а не на экране — поэтому не дёргается при прокрутке.
     if (target) {
       const q = g.box ? 1 - Math.exp(-dt / 90) : 1;
-      const p = g.box ?? target;
+      const p = g.box && [g.box.x, g.box.y, g.box.w, g.box.h].every(Number.isFinite) ? g.box : target;
       g.box = {
         x: p.x + (target.x - p.x) * q,
         y: p.y + (target.y - p.y) * q,
